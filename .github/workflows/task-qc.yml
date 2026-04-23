@@ -1,0 +1,518 @@
+name: Task QC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**'
+      - '!tasks/_template/**'
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to task directory (e.g., tasks/my_task)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  detect-tasks:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    if: github.event_name == 'pull_request_target'
+    outputs:
+      tasks: ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+    steps:
+      - name: Checkout fork at PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Find changed task directories
+        id: find
+        run: |
+          # Get all changed files under tasks/ (excluding _template)
+          CHANGED=$(git diff --name-only ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} | grep '^tasks/' | grep -v '^tasks/_template/' || true)
+
+          if [ -z "$CHANGED" ]; then
+            echo "No task files changed"
+            echo "has_tasks=false" >> $GITHUB_OUTPUT
+            echo 'tasks=[]' >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          # Extract unique task directory names (tasks/<name>)
+          TASK_DIRS=$(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u)
+          echo "Found task directories:"
+          echo "$TASK_DIRS"
+
+          # Build JSON array
+          JSON="["
+          FIRST=true
+          for DIR in $TASK_DIRS; do
+            if [ "$FIRST" = true ]; then
+              FIRST=false
+            else
+              JSON="$JSON,"
+            fi
+            JSON="$JSON\"$DIR\""
+          done
+          JSON="$JSON]"
+
+          echo "tasks=$JSON" >> $GITHUB_OUTPUT
+          echo "has_tasks=true" >> $GITHUB_OUTPUT
+
+  validate-structure:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: detect-tasks
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-tasks.outputs.has_tasks == 'true')
+    outputs:
+      valid_tasks: ${{ steps.validate.outputs.valid_tasks }}
+      has_valid: ${{ steps.validate.outputs.has_valid }}
+    steps:
+      - name: Checkout fork at PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Validate Harbor task structure
+        id: validate
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            TASK_DIRS='["${{ inputs.task_path }}"]'
+          else
+            TASK_DIRS='${{ needs.detect-tasks.outputs.tasks }}'
+          fi
+
+          echo "Validating task directories: $TASK_DIRS"
+
+          VALID_TASKS="["
+          FIRST=true
+          ALL_PASSED=true
+          REPORT=""
+
+          for TASK_DIR in $(echo "$TASK_DIRS" | tr -d '[]"' | tr ',' ' '); do
+            echo ""
+            echo "=========================================="
+            echo "Validating: $TASK_DIR"
+            echo "=========================================="
+
+            ERRORS=""
+            TASK_NAME=$(basename "$TASK_DIR")
+
+            # 1. task.toml must exist
+            if [ ! -f "$TASK_DIR/task.toml" ]; then
+              ERRORS="$ERRORS\n  - Missing task.toml"
+            else
+              echo "  ✓ task.toml exists"
+              # Check required fields
+              if ! grep -q '\[task\]' "$TASK_DIR/task.toml"; then
+                ERRORS="$ERRORS\n  - task.toml missing [task] section"
+              fi
+              if ! grep -q 'name' "$TASK_DIR/task.toml"; then
+                ERRORS="$ERRORS\n  - task.toml missing task name"
+              fi
+            fi
+
+            # 2. instruction.md must exist
+            if [ ! -f "$TASK_DIR/instruction.md" ]; then
+              ERRORS="$ERRORS\n  - Missing instruction.md"
+            else
+              WORD_COUNT=$(wc -w < "$TASK_DIR/instruction.md" | tr -d ' ')
+              if [ "$WORD_COUNT" -lt 50 ]; then
+                ERRORS="$ERRORS\n  - instruction.md too short ($WORD_COUNT words, need >= 50)"
+              else
+                echo "  ✓ instruction.md exists ($WORD_COUNT words)"
+              fi
+            fi
+
+            # 3. environment/ directory with Dockerfile or docker-compose.yaml
+            if [ ! -d "$TASK_DIR/environment" ]; then
+              ERRORS="$ERRORS\n  - Missing environment/ directory"
+            elif [ ! -f "$TASK_DIR/environment/Dockerfile" ] && [ ! -f "$TASK_DIR/environment/docker-compose.yaml" ] && [ ! -f "$TASK_DIR/environment/docker-compose.yml" ]; then
+              ERRORS="$ERRORS\n  - environment/ missing Dockerfile or docker-compose.yaml"
+            else
+              echo "  ✓ environment/ exists with container definition"
+            fi
+
+            # 4. tests/ directory with test.sh
+            if [ ! -d "$TASK_DIR/tests" ]; then
+              ERRORS="$ERRORS\n  - Missing tests/ directory"
+            elif [ ! -f "$TASK_DIR/tests/test.sh" ]; then
+              ERRORS="$ERRORS\n  - tests/ missing test.sh"
+            else
+              echo "  ✓ tests/test.sh exists"
+              # Check test.sh writes reward
+              if ! grep -q 'reward' "$TASK_DIR/tests/test.sh"; then
+                ERRORS="$ERRORS\n  - tests/test.sh does not appear to produce a reward file"
+              fi
+            fi
+
+            # 5. data/ directory with at least one PDF
+            if [ ! -d "$TASK_DIR/data" ]; then
+              ERRORS="$ERRORS\n  - Missing data/ directory (must contain research paper PDFs)"
+            else
+              PDF_COUNT=$(find "$TASK_DIR/data" -name '*.pdf' | wc -l | tr -d ' ')
+              if [ "$PDF_COUNT" -eq 0 ]; then
+                ERRORS="$ERRORS\n  - data/ directory has no PDF files"
+              else
+                echo "  ✓ data/ exists with $PDF_COUNT PDF(s)"
+              fi
+            fi
+
+            # 6. solution/ directory with solve.sh (recommended)
+            if [ ! -d "$TASK_DIR/solution" ]; then
+              echo "  ⚠ No solution/ directory (oracle agent won't work)"
+            elif [ ! -f "$TASK_DIR/solution/solve.sh" ]; then
+              echo "  ⚠ solution/ missing solve.sh (oracle agent won't work)"
+            else
+              echo "  ✓ solution/solve.sh exists"
+            fi
+
+            # 7. Must not be the template itself
+            if [ "$TASK_NAME" = "_template" ]; then
+              ERRORS="$ERRORS\n  - Cannot submit _template as a task"
+            fi
+
+            # Report
+            if [ -n "$ERRORS" ]; then
+              echo ""
+              echo "  ✗ FAILED:"
+              echo -e "$ERRORS"
+              ALL_PASSED=false
+              REPORT="$REPORT\n### ❌ \`$TASK_DIR\`\n$ERRORS\n"
+            else
+              echo ""
+              echo "  ✓ PASSED"
+              if [ "$FIRST" = true ]; then
+                FIRST=false
+              else
+                VALID_TASKS="$VALID_TASKS,"
+              fi
+              VALID_TASKS="$VALID_TASKS\"$TASK_DIR\""
+              REPORT="$REPORT\n### ✅ \`$TASK_DIR\` — structure valid\n"
+            fi
+          done
+
+          VALID_TASKS="$VALID_TASKS]"
+          echo "valid_tasks=$VALID_TASKS" >> $GITHUB_OUTPUT
+
+          if [ "$VALID_TASKS" = "[]" ]; then
+            echo "has_valid=false" >> $GITHUB_OUTPUT
+          else
+            echo "has_valid=true" >> $GITHUB_OUTPUT
+          fi
+
+          # Write report for PR comment
+          echo -e "# 🔍 Task Structure Validation\n$REPORT" > /tmp/structure_report.md
+
+          if [ "$ALL_PASSED" = false ]; then
+            echo ""
+            echo "Some tasks failed validation. See errors above."
+            exit 1
+          fi
+
+      - name: Upload structure report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: structure-report
+          path: /tmp/structure_report.md
+          retention-days: 7
+
+      - name: Post PR comment with structure results
+        if: always() && github.event_name == 'pull_request_target'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = '/tmp/structure_report.md';
+
+            if (!fs.existsSync(reportPath)) {
+              console.log('No structure report found');
+              return;
+            }
+
+            const report = fs.readFileSync(reportPath, 'utf8');
+            const prNumber = context.payload.pull_request.number;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+
+            const botComment = comments.find(c =>
+              c.user.type === 'Bot' && c.body.includes('Task Structure Validation')
+            );
+
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: report
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body: report
+              });
+            }
+
+  harbor-eval:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [detect-tasks, validate-structure]
+    if: needs.validate-structure.result == 'success' && needs.validate-structure.outputs.has_valid == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJson(needs.validate-structure.outputs.valid_tasks) }}
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout fork at PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch secrets from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Harbor
+        run: pip install harbor
+
+      - name: Run Harbor eval with GPT-5
+        id: harbor
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          TASK_NAME=$(basename "$TASK_DIR")
+          echo "Running Harbor eval on $TASK_DIR..."
+          echo "  Agent: GPT-5 | Judge: Claude Sonnet 4.6"
+          echo "  Scoring: 30% programmatic + 70% LLM judge"
+
+          harbor run \
+            -p "$TASK_DIR" \
+            -a "openai-cua" \
+            -m "gpt-5" \
+            --env docker \
+            2>&1 | tee /tmp/harbor_output.txt
+
+          EXIT_CODE=${PIPESTATUS[0]}
+
+          # Extract reward from output
+          REWARD=$(grep -oP 'Mean: \K[0-9.]+' /tmp/harbor_output.txt | tail -1 || echo "N/A")
+          echo "reward=$REWARD" >> $GITHUB_OUTPUT
+          echo "task_name=$TASK_NAME" >> $GITHUB_OUTPUT
+          echo "task_dir=$TASK_DIR" >> $GITHUB_OUTPUT
+
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            echo "Harbor run failed with exit code $EXIT_CODE"
+            exit 1
+          fi
+
+          echo "Harbor eval completed. Reward: $REWARD"
+
+      - name: Extract detailed scoring breakdown
+        id: breakdown
+        if: always()
+        run: |
+          TASK_NAME="${{ steps.harbor.outputs.task_name }}"
+
+          # Find the latest job's reward_details.json
+          DETAILS_FILE=$(find jobs/ -name 'reward_details.json' -path "*${TASK_NAME}*" 2>/dev/null | sort | tail -1)
+
+          if [ -z "$DETAILS_FILE" ]; then
+            # Try broader search
+            DETAILS_FILE=$(find jobs/ -name 'reward_details.json' 2>/dev/null | sort | tail -1)
+          fi
+
+          if [ -n "$DETAILS_FILE" ] && [ -f "$DETAILS_FILE" ]; then
+            echo "Found reward details: $DETAILS_FILE"
+            cat "$DETAILS_FILE"
+
+            FINAL=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('final_reward', 'N/A'))")
+            PROG_SCORE=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('components',{}).get('programmatic',{}).get('score', 'N/A'))")
+            LLM_SCORE=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('components',{}).get('llm_judge',{}).get('score', 'N/A'))")
+
+            echo "final_reward=$FINAL" >> $GITHUB_OUTPUT
+            echo "prog_score=$PROG_SCORE" >> $GITHUB_OUTPUT
+            echo "llm_score=$LLM_SCORE" >> $GITHUB_OUTPUT
+            echo "has_details=true" >> $GITHUB_OUTPUT
+          else
+            echo "No reward_details.json found"
+            echo "has_details=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Run structural checks (CI-only, does not affect reward)
+        id: structural
+        if: always()
+        run: |
+          TASK_DIR="${{ steps.harbor.outputs.task_dir }}"
+          TASK_NAME="${{ steps.harbor.outputs.task_name }}"
+
+          # Find agent output directory from the latest harbor run
+          AGENT_OUTPUT=$(find jobs/ -type d -name 'results' -path "*${TASK_NAME}*" 2>/dev/null | sort | tail -1)
+          if [ -z "$AGENT_OUTPUT" ]; then
+            AGENT_OUTPUT=$(find jobs/ -type d -name 'results' 2>/dev/null | sort | tail -1)
+          fi
+
+          if [ -z "$AGENT_OUTPUT" ] || [ ! -d "$AGENT_OUTPUT" ]; then
+            echo "No agent output directory found — skipping structural checks"
+            echo "structural_report=Agent produced no output directory" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
+          echo "Running structural checks on: $AGENT_OUTPUT"
+
+          python3 .github/scripts/check_structural.py \
+            --output "$AGENT_OUTPUT" \
+            --result-file /tmp/structural_result.json 2>&1 || true
+
+          if [ -f /tmp/structural_result.json ]; then
+            STRUCT_SCORE=$(python3 -c "import json; print(json.load(open('/tmp/structural_result.json')).get('score', 'N/A'))")
+            PASSED=$(python3 -c "import json; print(json.load(open('/tmp/structural_result.json')).get('passed', '?'))")
+            TOTAL=$(python3 -c "import json; print(json.load(open('/tmp/structural_result.json')).get('total', '?'))")
+            echo "structural_score=$STRUCT_SCORE" >> $GITHUB_OUTPUT
+            echo "structural_passed=$PASSED" >> $GITHUB_OUTPUT
+            echo "structural_total=$TOTAL" >> $GITHUB_OUTPUT
+            echo "has_structural=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_structural=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Upload Harbor results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harbor-results-${{ steps.harbor.outputs.task_name }}
+          path: jobs/
+          retention-days: 30
+
+      - name: Post eval results to PR
+        if: always() && github.event_name == 'pull_request_target'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const taskName = '${{ steps.harbor.outputs.task_name }}';
+            const harborSuccess = '${{ steps.harbor.outcome }}' === 'success';
+            const reward = '${{ steps.harbor.outputs.reward }}';
+
+            // Scoring breakdown
+            const hasDetails = '${{ steps.breakdown.outputs.has_details }}' === 'true';
+            const finalReward = '${{ steps.breakdown.outputs.final_reward }}';
+            const progScore = '${{ steps.breakdown.outputs.prog_score }}';
+            const llmScore = '${{ steps.breakdown.outputs.llm_score }}';
+
+            // Structural (CI-only)
+            const hasStructural = '${{ steps.structural.outputs.has_structural }}' === 'true';
+            const structScore = '${{ steps.structural.outputs.structural_score }}';
+            const structPassed = '${{ steps.structural.outputs.structural_passed }}';
+            const structTotal = '${{ steps.structural.outputs.structural_total }}';
+
+            const emoji = harborSuccess ? '✅' : '❌';
+            const lines = [
+              `## ${emoji} Harbor Eval: \`${taskName}\``,
+              '',
+              '### Configuration',
+              '| Setting | Value |',
+              '|---------|-------|',
+              '| **Agent Model** | GPT-5 |',
+              '| **Judge Model** | Claude Sonnet 4.6 |',
+              '| **Agent** | openai-cua |',
+              '',
+            ];
+
+            if (hasDetails) {
+              lines.push(
+                '### Reward Breakdown',
+                '| Component | Weight | Score | Weighted |',
+                '|-----------|--------|-------|----------|',
+                `| **Programmatic** | 30% | ${progScore} | ${(0.30 * parseFloat(progScore)).toFixed(4)} |`,
+                `| **LLM Judge** (Sonnet 4.6) | 70% | ${llmScore} | ${(0.70 * parseFloat(llmScore)).toFixed(4)} |`,
+                `| **Final Reward** | | | **${finalReward}** |`,
+                '',
+              );
+            } else {
+              lines.push(
+                '### Reward',
+                `**Final:** ${reward}`,
+                '',
+              );
+            }
+
+            if (hasStructural) {
+              lines.push(
+                '### Structural Compliance (CI-only, not part of reward)',
+                `| Checks Passed | Score |`,
+                `|---------------|-------|`,
+                `| ${structPassed}/${structTotal} | ${structScore} |`,
+                '',
+              );
+            }
+
+            lines.push(
+              harborSuccess
+                ? '> Task evaluation completed successfully. See artifacts for detailed results.'
+                : '> ⚠️ Task evaluation failed. Check the workflow logs for details.',
+            );
+
+            const body = lines.join('\n');
+
+            const prNumber = context.payload.pull_request.number;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+
+            const marker = `Harbor Eval: \`${taskName}\``;
+            const botComment = comments.find(c =>
+              c.user.type === 'Bot' && c.body.includes(marker)
+            );
+
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body: body
+              });
+            }

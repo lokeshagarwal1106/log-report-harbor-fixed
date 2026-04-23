@@ -1,0 +1,55 @@
+name: Sync Forks
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+on:
+    push:
+        branches: [main]
+    workflow_dispatch:
+        inputs:
+            fork_filter:
+                description: 'Comma-separated fork owners to sync (empty = all)'
+                required: false
+                default: ''
+            dry_run:
+                description: 'Dry run (preview changes without applying)'
+                type: boolean
+                default: false
+
+jobs:
+    sync-forks:
+        # Only run in the main repo, not in forks
+        if: github.repository == 'mercor-code-envs/scicode-template'
+        runs-on: blacksmith-2vcpu-ubuntu-2404
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Set up Python
+              uses: actions/setup-python@v5
+              with:
+                  python-version: '3.11'
+
+            - name: Install dependencies
+              run: pip install PyGithub requests
+
+            - name: Sync all forks
+              env:
+                  GITHUB_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+              run: |
+                  ARGS="--skip-errors"
+
+                  # Add fork filter if specified
+                  if [ -n "${{ github.event.inputs.fork_filter }}" ]; then
+                    ARGS="$ARGS --forks ${{ github.event.inputs.fork_filter }}"
+                  fi
+
+                  # Add dry-run flag if specified
+                  if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+                    ARGS="$ARGS --dry-run"
+                  fi
+
+                  echo "Running: python .github/scripts/sync_forks.py $ARGS"
+                  python .github/scripts/sync_forks.py $ARGS

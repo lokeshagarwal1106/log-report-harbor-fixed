@@ -1,0 +1,239 @@
+name: Paper Screening QC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**/data/*.pdf'
+      - '!tasks/_template/**'
+
+  workflow_dispatch:
+    inputs:
+      task_dir:
+        description: 'Path to task directory (e.g., tasks/my_task). Must contain data/*.pdf files.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+
+jobs:
+  check-pdf-changed:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    if: github.event_name == 'pull_request_target'
+    outputs:
+      has_pdf_changes: ${{ steps.check.outputs.has_pdf_changes }}
+      task_dirs: ${{ steps.check.outputs.task_dirs }}
+    steps:
+      - name: Check if latest push changed any PDFs in task data/ folders
+        id: check
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: files } = await github.rest.pulls.listFiles({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.payload.pull_request.number,
+              per_page: 100,
+            });
+
+            // Find PDFs under tasks/*/data/ that were added or modified
+            const pdfFiles = files.filter(f =>
+              f.filename.match(/^tasks\/[^/]+\/data\/.*\.pdf$/) &&
+              !f.filename.startsWith('tasks/_template/') &&
+              (f.status === 'added' || f.status === 'modified')
+            );
+
+            if (pdfFiles.length === 0) {
+              console.log('No PDF files were added or modified in task data/ folders - skipping');
+              core.setOutput('has_pdf_changes', 'false');
+              core.setOutput('task_dirs', '[]');
+              return;
+            }
+
+            // Extract unique task directories (tasks/<name>)
+            const taskDirs = [...new Set(
+              pdfFiles.map(f => f.filename.split('/').slice(0, 2).join('/'))
+            )];
+
+            console.log(`Found ${pdfFiles.length} changed PDF(s) in ${taskDirs.length} task(s):`);
+            pdfFiles.forEach(f => console.log(`  ${f.status}: ${f.filename}`));
+            console.log(`Task directories: ${taskDirs.join(', ')}`);
+
+            core.setOutput('has_pdf_changes', 'true');
+            core.setOutput('task_dirs', JSON.stringify(taskDirs));
+
+  prepare:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: check-pdf-changed
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.check-pdf-changed.outputs.has_pdf_changes == 'true')
+    outputs:
+      task_dirs: ${{ steps.resolve.outputs.task_dirs }}
+
+    steps:
+      - name: Checkout fork at PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Resolve task directories
+        id: resolve
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            TASK_DIR="${{ inputs.task_dir }}"
+            if [ ! -d "$TASK_DIR/data" ]; then
+              echo "::error::No data/ directory found in $TASK_DIR"
+              exit 1
+            fi
+            echo "task_dirs=$TASK_DIR" >> $GITHUB_OUTPUT
+          else
+            echo 'task_dirs=${{ needs.check-pdf-changed.outputs.task_dirs }}' >> $GITHUB_OUTPUT
+          fi
+
+      - name: Collect task data/ folders for artifact
+        run: |
+          mkdir -p /tmp/task-data
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            TASK_DIR="${{ inputs.task_dir }}"
+            TASK_NAME=$(basename "$TASK_DIR")
+            mkdir -p "/tmp/task-data/$TASK_NAME/data"
+            cp "$TASK_DIR"/data/*.pdf "/tmp/task-data/$TASK_NAME/data/" 2>/dev/null || echo "::warning::No PDFs in $TASK_DIR/data/"
+          else
+            TASK_DIRS='${{ needs.check-pdf-changed.outputs.task_dirs }}'
+            for TASK_DIR in $(echo "$TASK_DIRS" | tr -d '[]"' | tr ',' ' '); do
+              TASK_NAME=$(basename "$TASK_DIR")
+              mkdir -p "/tmp/task-data/$TASK_NAME/data"
+              cp "$TASK_DIR"/data/*.pdf "/tmp/task-data/$TASK_NAME/data/" 2>/dev/null || echo "::warning::No PDFs in $TASK_DIR/data/"
+            done
+          fi
+          echo "Collected task data:"
+          find /tmp/task-data -name '*.pdf' | head -20
+
+      - name: Upload task data artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-data
+          path: /tmp/task-data/
+          retention-days: 1
+
+  screen-paper:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [check-pdf-changed, prepare]
+    if: needs.prepare.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.check-pdf-changed.outputs.has_pdf_changes == 'true')
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout base repository (no fork code)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+
+      - name: Download task data artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: task-data
+          path: /tmp/task-data
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch secrets from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install pymupdf openai
+
+      - name: Screen task literature
+        id: screen
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+        run: |
+          # Build space-separated list of task dirs from /tmp/task-data/
+          TASK_DIRS=$(find /tmp/task-data -mindepth 1 -maxdepth 1 -type d | tr '\n' ' ')
+          echo "Screening task directories: $TASK_DIRS"
+
+          python .github/scripts/screen_paper.py \
+            --task-dir "$TASK_DIRS" \
+            --output screening_report.md
+
+          if grep -q '"overall_verdict": "REJECT"' screening_report.json 2>/dev/null; then
+            echo "has_rejection=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_rejection=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Post PR comment
+        if: github.event_name == 'pull_request_target'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            if (!fs.existsSync('screening_report.md')) {
+              console.log('No screening report found');
+              return;
+            }
+
+            const report = fs.readFileSync('screening_report.md', 'utf8');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+            });
+
+            const botComment = comments.find(c =>
+              c.user.type === 'Bot' && c.body.includes('Literature Screening Report')
+            );
+
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: report
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                body: report
+              });
+            }
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screening-report
+          path: |
+            screening_report.md
+            screening_report.json
+
+      - name: Fail on rejection
+        if: steps.screen.outputs.has_rejection == 'true'
+        run: |
+          echo "One or more papers were rejected. See the screening report for details."
+          exit 1
