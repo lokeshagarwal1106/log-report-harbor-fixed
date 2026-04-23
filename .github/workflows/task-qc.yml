@@ -338,8 +338,16 @@ jobs:
           echo "task_name=$TASK_NAME" >> $GITHUB_OUTPUT
           echo "task_dir=$TASK_DIR" >> $GITHUB_OUTPUT
 
+          # Check for Harbor exceptions (Harbor may exit 0 even with exceptions)
+          EXCEPTIONS=$(grep -oP 'Exceptions\s*┃\s*\K[0-9]+' /tmp/harbor_output.txt | tail -1 || echo "0")
+          if [ "$EXCEPTIONS" != "0" ] && [ -n "$EXCEPTIONS" ]; then
+            echo "::error::Harbor encountered $EXCEPTIONS exception(s) during evaluation"
+            cat /tmp/harbor_output.txt
+            exit 1
+          fi
+
           if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "Harbor run failed with exit code $EXIT_CODE"
+            echo "::error::Harbor run failed with exit code $EXIT_CODE"
             exit 1
           fi
 
