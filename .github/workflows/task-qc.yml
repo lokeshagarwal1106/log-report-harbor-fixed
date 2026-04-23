@@ -304,10 +304,12 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
-      - name: Install Harbor
-        run: pip install harbor
+      - name: Install uv and Harbor
+        run: |
+          pip install uv
+          uv pip install harbor --system
 
       - name: Run Harbor eval with GPT-5
         id: harbor
