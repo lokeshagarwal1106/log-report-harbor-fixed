@@ -327,7 +327,7 @@ jobs:
             -p "$TASK_DIR" \
             -a "codex" \
             -m "gpt-5" \
-            --env docker -y \
+            --env docker -y --debug\
             2>&1 | tee /tmp/harbor_output.txt
 
           EXIT_CODE=${PIPESTATUS[0]}
