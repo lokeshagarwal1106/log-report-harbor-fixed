@@ -155,12 +155,18 @@ External datasets, evaluation benchmarks, or missing implementation details are 
 
 ## BLIND IMPLEMENTATION TEST (CRITICAL)
 
-Before carefully analyzing the literature, attempt to implement the core algorithm/method from your existing knowledge alone. This tests whether you already know how to solve this.
+Before carefully analyzing the literature, attempt to implement the paper's SPECIFIC NOVEL CONTRIBUTION from your existing knowledge alone. This tests whether the paper introduces something genuinely new.
+
+IMPORTANT DISTINCTION:
+- Knowing a GENERAL technique category (e.g., "iterative solvers", "variational inference", "finite element methods") does NOT count as being able to implement the paper.
+- The test is whether you could reproduce the paper's SPECIFIC scientific contribution — the particular novelty, unique formulation, or key insight that distinguishes this work from prior art and makes it publishable.
 
 <blind_implementation_attempt>
-Based only on the titles and general topics, write pseudocode or Python code for the core algorithm. Be honest - write what you actually know, not what you are inferring from the papers.
+Based only on the titles and general topics, try to implement the paper's SPECIFIC NOVEL CONTRIBUTION (not just a generic version of the technique category). Be honest about what you actually know vs. what you'd be guessing.
 
-If you find yourself unable to write meaningful code without reading the paper details, state that clearly.
+Ask yourself: "Could I reproduce the KEY RESULT of this paper without reading it?" Not just "Do I know the general area?"
+
+If you can only write generic/standard code that doesn't capture the paper's novelty, that counts as FAILURE (which is good — it means the paper is novel).
 </blind_implementation_attempt>
 
 ---
@@ -234,11 +240,11 @@ Provide your assessment in the following JSON format:
 
 ## DECISION RULES
 
-- **REJECT** if: ANY paper published on or before December 31, 2020, OR blind implementation succeeded with high confidence (>0.7), OR any criterion scores 1-2, OR has major red flags
-- **NEEDS_REVIEW** if: blind implementation partially succeeded (confidence 0.4-0.7), OR missing some details but recoverable, OR publication date is unclear for any paper
-- **APPROVE** if: all papers published after December 31, 2020, AND all criteria score 3+, AND blind implementation failed or was very incomplete (confidence <0.4), AND no major red flags
+- **REJECT** if: ANY paper published on or before December 31, 2020, OR blind implementation reproduced the paper's SPECIFIC NOVEL CONTRIBUTION with high confidence (>0.85), OR any criterion scores 1-2, OR has major red flags
+- **NEEDS_REVIEW** if: blind implementation partially captured the novel contribution (confidence 0.6-0.85), OR missing some details but recoverable, OR publication date is unclear for any paper
+- **APPROVE** if: all papers published after December 31, 2020, AND all criteria score 3+, AND blind implementation failed to capture the specific novelty (confidence <0.6), AND no major red flags
 
-The blind implementation test is the primary signal for novelty. If you cannot implement the core algorithm without reading the papers, it is likely novel enough.
+IMPORTANT: The blind test measures whether the SPECIFIC NOVEL CONTRIBUTION is already known — NOT whether the general technique category is familiar. Writing generic beam search / gradient descent / MCMC code that doesn't capture the paper's unique insight should be scored as confidence <0.3 (failed blind test = paper is novel = good).
 '''
 
 
