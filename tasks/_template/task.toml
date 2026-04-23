@@ -13,8 +13,8 @@ tags = ["COG-01", "COG-02", "COG-03", "COG-05", "COG-06", "COG-07", "TOOL-02", "
 timeout_sec = 7200
 
 [environment]
-cpus = 4
-memory_mb = 16384
+cpus = 2
+memory_mb = 8192
 allow_internet = true
 
 [verifier]
