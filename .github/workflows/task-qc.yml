@@ -325,7 +325,7 @@ jobs:
 
           harbor run \
             -p "$TASK_DIR" \
-            -a "openai-cua" \
+            -a "codex" \
             -m "gpt-5" \
             --env docker \
             2>&1 | tee /tmp/harbor_output.txt
@@ -451,7 +451,7 @@ jobs:
               '|---------|-------|',
               '| **Agent Model** | GPT-5 |',
               '| **Judge Model** | Claude Sonnet 4.6 |',
-              '| **Agent** | openai-cua |',
+              '| **Agent** | codex |',
               '',
             ];
 
