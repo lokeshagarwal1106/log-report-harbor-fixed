@@ -1,0 +1,135 @@
+name: Bootstrap Task
+
+# Triggered from the Agentic SciCode Task Dashboard block via workflow_dispatch
+# using the writer's gh auth token. Runs in the writer's fork, scaffolds a new
+# task directory from the _template (via `harbor task init --org sciagent`),
+# downloads the paper PDF from the Airtable attachment URL, commits, pushes,
+# and opens a draft PR. Paper screening + task QC workflows fire automatically
+# on the PR.
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_record_id:
+        description: 'Airtable Task record id (e.g. recXXXXXXXXXXXXXX)'
+        required: true
+        type: string
+      task_title:
+        description: 'Task title / folder name (snake_case)'
+        required: true
+        type: string
+      paper_url:
+        description: 'Airtable attachment URL for the paper PDF'
+        required: true
+        type: string
+      branch_name:
+        description: 'Branch name to create (e.g. agentic-scicode-recxxxx)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: bootstrap-task-${{ inputs.branch_name }}
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Validate inputs
+        run: |
+          set -euo pipefail
+          : "${TASK_TITLE:?task_title is required}"
+          : "${BRANCH_NAME:?branch_name is required}"
+          : "${PAPER_URL:?paper_url is required}"
+          : "${TASK_RECORD_ID:?task_record_id is required}"
+          if ! [[ "$TASK_TITLE" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo "::error::task_title must be snake/kebab case (letters, digits, - and _ only). Got: $TASK_TITLE"
+            exit 1
+          fi
+          if ! [[ "$BRANCH_NAME" =~ ^[a-zA-Z0-9/_-]+$ ]]; then
+            echo "::error::branch_name contains invalid characters. Got: $BRANCH_NAME"
+            exit 1
+          fi
+          if [ -d "tasks/$TASK_TITLE" ]; then
+            echo "::error::tasks/$TASK_TITLE already exists — pick a different title or clean up first."
+            exit 1
+          fi
+        env:
+          TASK_TITLE: ${{ inputs.task_title }}
+          BRANCH_NAME: ${{ inputs.branch_name }}
+          PAPER_URL: ${{ inputs.paper_url }}
+          TASK_RECORD_ID: ${{ inputs.task_record_id }}
+
+      - name: Create branch
+        run: git checkout -b "${{ inputs.branch_name }}"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv + Harbor
+        run: |
+          pip install uv
+          uv pip install harbor --system
+
+      - name: Initialize task directory (harbor task init)
+        run: |
+          set -euo pipefail
+          mkdir -p tasks
+          cd tasks
+          harbor task init "${{ inputs.task_title }}" --org sciagent
+
+      - name: Download paper PDF
+        run: |
+          set -euo pipefail
+          DEST_DIR="tasks/${{ inputs.task_title }}"
+          mkdir -p "$DEST_DIR"
+          # Attachment URL can contain query params and periods in the basename;
+          # derive a safe filename from the URL path, fall back to paper.pdf.
+          FILENAME=$(basename "${{ inputs.paper_url }}" | sed 's/?.*//')
+          case "$FILENAME" in
+            *.pdf|*.PDF) ;;
+            *) FILENAME="paper.pdf" ;;
+          esac
+          curl --fail --silent --show-error --location \
+               -H "Accept: application/pdf" \
+               -o "$DEST_DIR/$FILENAME" \
+               "${{ inputs.paper_url }}"
+          ls -la "$DEST_DIR"
+
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git add "tasks/${{ inputs.task_title }}"
+          git commit -m "Add task: ${{ inputs.task_title }}" \
+                     -m "Airtable record: ${{ inputs.task_record_id }}"
+          git push --set-upstream origin "${{ inputs.branch_name }}"
+
+      - name: Open draft PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh pr create \
+            --draft \
+            --title "Task ID: [${{ inputs.task_record_id }}]" \
+            --body "${{ inputs.task_title }}" \
+            --base main \
+            --head "${{ inputs.branch_name }}"
