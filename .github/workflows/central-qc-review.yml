@@ -1,0 +1,353 @@
+name: Central QC Review
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - "tasks/**"
+
+  workflow_dispatch:
+    inputs:
+      task_dir:
+        description: "Task directory to review (e.g. tasks/flowdock_docking)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  prepare:
+    name: Prepare Task Artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      has_changes: ${{ steps.detect.outputs.has_changes }}
+      tasks: ${{ steps.detect.outputs.tasks }}
+
+    steps:
+      - name: Checkout fork at PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Detect changed tasks
+        id: detect
+        env:
+          INPUT_TASK_DIR: ${{ inputs.task_dir }}
+        run: |
+          if [ -n "$INPUT_TASK_DIR" ]; then
+            TASK_NAME=$(echo "$INPUT_TASK_DIR" | sed 's|^tasks/||' | sed 's|/$||')
+            echo "tasks=$TASK_NAME" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "Manually specified task: $TASK_NAME"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" == "pull_request_target" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+
+          if [ -z "$BASE_SHA" ]; then
+            echo "::error::Cannot detect changed tasks without a base SHA. Please provide the task_dir input for workflow_dispatch."
+            exit 1
+          fi
+
+          TASKS=$(git diff --name-only $BASE_SHA ${{ github.event.pull_request.head.sha }} | \
+            grep '^tasks/' | \
+            grep -v '^tasks/README.md' | \
+            sed 's|^tasks/\([^/]*\)/.*|\1|' | \
+            sort -u || true)
+
+          if [ -z "$TASKS" ]; then
+            echo "No task directories changed"
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Found changed tasks:"
+            echo "$TASKS"
+            TASKS_INLINE=$(echo "$TASKS" | tr '\n' ' ')
+            echo "tasks=$TASKS_INLINE" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Zip task directories
+        if: steps.detect.outputs.has_changes == 'true'
+        run: |
+          mkdir -p /tmp/task-zips
+          TASKS="${{ steps.detect.outputs.tasks }}"
+          for TASK in $TASKS; do
+            echo "Zipping $TASK..."
+            cd tasks
+            zip -rq "/tmp/task-zips/${TASK}.zip" "${TASK}/"
+            cd ..
+            echo "Created ${TASK}.zip ($(du -h "/tmp/task-zips/${TASK}.zip" | cut -f1))"
+          done
+
+      - name: Upload task zips as artifact
+        if: steps.detect.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-zips
+          path: /tmp/task-zips/
+          retention-days: 1
+
+  review:
+    name: Central QC Review
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: [prepare]
+    if: needs.prepare.outputs.has_changes == 'true'
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    env:
+      S3_BUCKET: code-envs-temp
+
+    steps:
+      - name: Checkout base repository (no fork code)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Download task zips artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: task-zips
+          path: /tmp/task-zips
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch secrets from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - name: Run QC for each task
+        id: qc
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QC_API_KEY: ${{ env.LLM_KEYS_COIL_API_KEY }}
+        run: |
+          TASKS="${{ needs.prepare.outputs.tasks }}"
+          FORK_NAME="${{ github.event.repository.name }}"
+          PR_NUMBER="${{ github.event.pull_request.number || github.run_id }}"
+
+          for TASK in $TASKS; do
+            echo ""
+            echo "=========================================="
+            echo "Processing task: $TASK"
+            echo "=========================================="
+
+            ZIP_PATH="/tmp/task-zips/${TASK}.zip"
+            if [ ! -f "$ZIP_PATH" ]; then
+              echo "::warning::Zip not found for $TASK — skipping"
+              continue
+            fi
+
+            S3_KEY="qc-uploads/agentic-scicode/${FORK_NAME}/${PR_NUMBER}/${TASK}.zip"
+            S3_URL="s3://${S3_BUCKET}/${S3_KEY}"
+            echo "Uploading to $S3_URL..."
+            aws s3 cp "$ZIP_PATH" "$S3_URL"
+
+            echo "Starting QC validation run..."
+            VALIDATION_RUN_ID=""
+            for attempt in 1 2 3; do
+              RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+                "https://coil.mercor.com/internal/code-data/v1/validation-runs" \
+                -H "Content-Type: application/json" \
+                -H "X-API-Key: ${QC_API_KEY}" \
+                --max-time 30 \
+                -d "{
+                  \"check_name\": \"agentic_scicode_qc\",
+                  \"task_type\": \"agentic-scicode\",
+                  \"s3_url\": \"${S3_URL}\"
+                }" 2>&1) || true
+
+              HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+              BODY=$(echo "$RESPONSE" | sed '$d')
+
+              if [ "$HTTP_CODE" = "202" ]; then
+                VALIDATION_RUN_ID=$(echo "$BODY" | jq -r '.id // empty')
+                if [ -n "$VALIDATION_RUN_ID" ] && [ "$VALIDATION_RUN_ID" != "null" ]; then
+                  echo "Validation run ID: $VALIDATION_RUN_ID"
+                  break
+                fi
+              fi
+              echo "Attempt $attempt failed (HTTP $HTTP_CODE). Response: $BODY"
+              sleep $((attempt * 5))
+            done
+
+            if [ -z "$VALIDATION_RUN_ID" ]; then
+              echo "::warning::Failed to start QC for $TASK"
+              echo '{"status": "api_error", "error": "Failed to start QC validation run"}' > "qc-result-${TASK}.json"
+            else
+              echo "Polling for results..."
+              STATUS="in_progress"
+              for attempt in $(seq 1 40); do
+                RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
+                  "https://coil.mercor.com/internal/code-data/v1/validation-runs/${VALIDATION_RUN_ID}" \
+                  -H "X-API-Key: ${QC_API_KEY}" \
+                  --max-time 30 2>&1) || true
+
+                HTTP_CODE=$(echo "$RESPONSE" | tail -1)
+                BODY=$(echo "$RESPONSE" | sed '$d')
+
+                if [ "$HTTP_CODE" = "200" ]; then
+                  STATUS=$(echo "$BODY" | jq -r '.status // .run_status // "unknown"')
+                  echo "  Attempt $attempt: status=$STATUS"
+                  if [ "$STATUS" != "in_progress" ]; then
+                    echo "$BODY" > "qc-result-${TASK}.json"
+                    break
+                  fi
+                else
+                  echo "  Attempt $attempt: HTTP $HTTP_CODE"
+                fi
+                sleep 30
+              done
+
+              if [ "$STATUS" = "in_progress" ]; then
+                echo "::warning::QC review timed out for $TASK"
+                echo '{"status": "timeout", "error": "QC review timed out after 20 minutes"}' > "qc-result-${TASK}.json"
+              fi
+            fi
+
+            if [ -n "${{ github.event.pull_request.number }}" ]; then
+              echo "Formatting PR comment for $TASK..."
+
+              QC_STATUS=$(jq -r '.status // "unknown"' "qc-result-${TASK}.json" 2>/dev/null || echo "unknown")
+
+              {
+                echo "<!-- central-qc-review:${TASK} -->"
+                echo "## QC Review: \`${TASK}\`"
+                echo ""
+
+                RUN_STATUS=$(jq -r '.run_status // "unknown"' "qc-result-${TASK}.json" 2>/dev/null || echo "unknown")
+                if [ "$QC_STATUS" = "timeout" ] || [ "$QC_STATUS" = "api_error" ] || [ "$RUN_STATUS" = "fail" ]; then
+                  ERROR_MSG=$(jq -r '.result_metadata.error // .error // "Unknown error"' "qc-result-${TASK}.json" 2>/dev/null || echo "$QC_STATUS")
+                  echo "> **Status:** :warning: **ERROR** — $ERROR_MSG"
+                  echo ""
+                  echo "QC review could not complete. Check [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+                else
+                  PASSED=$(jq -r 'if .result_metadata.evaluation.passed != null then (.result_metadata.evaluation.passed | tostring) elif .result_metadata.evaluation.details.passed != null then (.result_metadata.evaluation.details.passed | tostring) elif .passed != null then (.passed | tostring) else "unknown" end' "qc-result-${TASK}.json" 2>/dev/null || echo "unknown")
+                  SCORE=$(jq -r '.result_metadata.evaluation.score // .result_metadata.evaluation.details.score // .score // "N/A"' "qc-result-${TASK}.json" 2>/dev/null || echo "N/A")
+                  SUMMARY=$(jq -r '.result_metadata.evaluation.summary // .result_metadata.evaluation.details.summary // .summary // "No summary available"' "qc-result-${TASK}.json" 2>/dev/null || echo "No summary available")
+
+                  if [ "$SCORE" != "N/A" ]; then
+                    SCORE_PCT=$(echo "$SCORE * 100" | bc -l 2>/dev/null | xargs printf "%.1f" 2>/dev/null || echo "$SCORE")
+                  else
+                    SCORE_PCT="N/A"
+                  fi
+
+                  if [ "$PASSED" = "true" ]; then
+                    echo "> **Status:** :white_check_mark: **PASSED** | Score: **${SCORE_PCT}%**"
+                  elif [ "$PASSED" = "false" ]; then
+                    echo "> **Status:** :x: **FAILED** | Score: **${SCORE_PCT}%**"
+                  else
+                    echo "> **Status:** :question: **UNKNOWN** | Score: **${SCORE_PCT}%**"
+                  fi
+                  echo ">"
+                  echo "> $SUMMARY"
+                  echo ""
+
+                  ISSUE_COUNT=$(jq '.result_metadata.evaluation.details.flagged_issues // [] | length' "qc-result-${TASK}.json" 2>/dev/null || echo "0")
+                  if [ "$ISSUE_COUNT" -gt 0 ]; then
+                    echo "### Flagged Issues ($ISSUE_COUNT)"
+                    echo ""
+                    echo "| Severity | File | Issue | Suggested Fix |"
+                    echo "|----------|------|-------|---------------|"
+                    jq -r '(.result_metadata.evaluation.details.flagged_issues // [])[] | "| \(.severity // "—") | \(.file // "—") | \(.issue // "—") | \(.suggested_fix // "—") |"' "qc-result-${TASK}.json" 2>/dev/null || echo "| — | — | Could not parse issues | — |"
+                    echo ""
+                  fi
+
+                  echo "### Step Scores"
+                  echo ""
+                  echo "| Step | Score |"
+                  echo "|------|-------|"
+
+                  for STEP in step_0_file_structure step_1_metadata step_2_prompt_quality step_3_browsing_sources step_4_golden_solution step_5_code_subproblems step_6_rubrics step_7_alignment step_8_style; do
+                    STEP_LABEL=$(echo "$STEP" | sed 's/step_[0-9]_//' | sed 's/_/ /g' | awk '{for(i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) substr($i,2)}1')
+                    STEP_SCORE=$(jq -r ".result_metadata.evaluation.details.${STEP}.score // .result_metadata.evaluation.details.${STEP}.passed // \"—\"" "qc-result-${TASK}.json" 2>/dev/null || echo "—")
+
+                    if [ "$STEP_SCORE" = "true" ]; then
+                      STEP_SCORE="PASS"
+                    elif [ "$STEP_SCORE" = "false" ]; then
+                      STEP_SCORE="FAIL"
+                    elif [ "$STEP_SCORE" != "—" ] && [ "$STEP_SCORE" != "null" ]; then
+                      STEP_SCORE=$(echo "$STEP_SCORE * 100" | bc -l 2>/dev/null | xargs printf "%.0f%%" 2>/dev/null || echo "$STEP_SCORE")
+                    fi
+
+                    echo "| $STEP_LABEL | $STEP_SCORE |"
+                  done
+                  echo ""
+
+                  AP_COUNT=$(jq '.result_metadata.evaluation.details.step_6_rubrics.anti_pattern_flags // [] | length' "qc-result-${TASK}.json" 2>/dev/null || echo "0")
+                  if [ "$AP_COUNT" -gt 0 ]; then
+                    echo "### Rubric Anti-Patterns ($AP_COUNT)"
+                    echo ""
+                    echo "| Rubric ID | Pattern | Detail | Fix |"
+                    echo "|-----------|---------|--------|-----|"
+                    jq -r '(.result_metadata.evaluation.details.step_6_rubrics.anti_pattern_flags // [])[] | "| \(.rubric_id // "—") | \(.anti_pattern // "—") | \(.detail // "—") | \(.suggested_fix // "—") |"' "qc-result-${TASK}.json" 2>/dev/null || true
+                    echo ""
+                  fi
+
+                  echo "<details>"
+                  echo "<summary>Full evaluation JSON</summary>"
+                  echo ""
+                  echo '```json'
+                  jq '.' "qc-result-${TASK}.json" 2>/dev/null || cat "qc-result-${TASK}.json"
+                  echo '```'
+                  echo "</details>"
+                fi
+
+                echo ""
+                echo "---"
+                echo "*Run ID: \`${VALIDATION_RUN_ID:-N/A}\` | [Workflow Run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})*"
+              } > "qc-comment-${TASK}.md"
+
+              MARKER="<!-- central-qc-review:${TASK} -->"
+
+              EXISTING_COMMENT_ID=$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+                --jq ".[] | select(.body | contains(\"${MARKER}\")) | .id" 2>/dev/null | head -1)
+
+              if [ -n "$EXISTING_COMMENT_ID" ]; then
+                echo "Deleting old comment #${EXISTING_COMMENT_ID}..."
+                gh api -X DELETE "repos/${{ github.repository }}/issues/comments/${EXISTING_COMMENT_ID}" 2>/dev/null || true
+              fi
+
+              echo "Posting new comment..."
+              gh pr comment "${{ github.event.pull_request.number }}" --body-file "qc-comment-${TASK}.md" || echo "::warning::Failed to post PR comment for $TASK"
+            fi
+          done
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qc-results
+          path: |
+            qc-result-*.json
+            qc-comment-*.md
+          retention-days: 30
+          if-no-files-found: ignore
+
+  no-tasks:
+    name: No tasks to review
+    runs-on: ubuntu-latest
+    needs: [prepare]
+    if: needs.prepare.outputs.has_changes != 'true'
+    steps:
+      - run: echo "No task directories changed — nothing to review."
