@@ -15,6 +15,11 @@ on:
         description: "Task directory to review (e.g. tasks/flowdock_docking)"
         required: false
         type: string
+      probe_check_name:
+        description: "Override the QC check_name (use to probe with a known-registered check, e.g. agentic_rubric_qc_check)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -109,9 +114,21 @@ jobs:
       contents: read
       pull-requests: write
     env:
-      S3_BUCKET: code-envs-temp
+      S3_BUCKET: ${{ secrets.TASK_STORE_S3_BUCKET_NAME }}
+      VALIDATION_API_URL: ${{ secrets.VALIDATION_API_URL }}
 
     steps:
+      - name: Validate required secrets
+        run: |
+          missing=()
+          [ -z "${S3_BUCKET}" ] && missing+=("TASK_STORE_S3_BUCKET_NAME")
+          [ -z "${VALIDATION_API_URL}" ] && missing+=("VALIDATION_API_URL")
+          [ -z "${{ secrets.AWS_ROLE_ARN }}" ] && missing+=("AWS_ROLE_ARN")
+          if [ ${#missing[@]} -ne 0 ]; then
+            echo "::error::Missing required org/repo secrets: ${missing[*]}"
+            exit 1
+          fi
+
       - name: Checkout base repository (no fork code)
         uses: actions/checkout@v4
         with:
@@ -129,22 +146,46 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-1
 
-      - name: Fetch secrets from AWS Secrets Manager
+      - name: Fetch CODE_DATA_API_KEY from AWS Secrets Manager
         uses: aws-actions/aws-secretsmanager-get-secrets@v2
         with:
           secret-ids: |
-            LLM_KEYS,code-envs-llm-api-keys
+            PROD,prod/CODE_DATA_API_KEY
           parse-json-secrets: true
 
       - name: Run QC for each task
         id: qc
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          QC_API_KEY: ${{ env.LLM_KEYS_COIL_API_KEY }}
+          QC_API_KEY: ${{ env.PROD_CODE_DATA_API_KEY }}
+          GITHUB_WRITER: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.user.login || github.actor }}
+          PROBE_CHECK_NAME: ${{ inputs.probe_check_name }}
         run: |
           TASKS="${{ needs.prepare.outputs.tasks }}"
           FORK_NAME="${{ github.event.repository.name }}"
           PR_NUMBER="${{ github.event.pull_request.number || github.run_id }}"
+
+          # Default path: POST the v0.1 prompt inline to the /custom endpoint, so we
+          # don't depend on the (not-yet-registered) named check `agentic_scicode_qc`.
+          # Override path: setting workflow_dispatch input `probe_check_name` switches
+          # to the named-check endpoint with that check_name (used for diagnostics
+          # against known-registered checks like `agentic_rubric_qc_check`).
+          USE_CUSTOM_ENDPOINT="true"
+          if [ -n "${PROBE_CHECK_NAME}" ]; then
+            USE_CUSTOM_ENDPOINT="false"
+            CHECK_NAME="${PROBE_CHECK_NAME}"
+          fi
+          TASK_TYPE_VALUE="agentic"
+
+          PROMPT_PATH="tooling/qc_prompts/agentic_scicode_qc.md"
+          if [ "$USE_CUSTOM_ENDPOINT" = "true" ] && [ ! -f "$PROMPT_PATH" ]; then
+            echo "::error::QC prompt missing at $PROMPT_PATH"
+            exit 1
+          fi
+
+          echo "Endpoint mode: $([ "$USE_CUSTOM_ENDPOINT" = "true" ] && echo /custom || echo named-check)"
+          [ "$USE_CUSTOM_ENDPOINT" = "false" ] && echo "  check_name: ${CHECK_NAME}"
+          echo "  task_type: ${TASK_TYPE_VALUE}, writer: ${GITHUB_WRITER}"
 
           for TASK in $TASKS; do
             echo ""
@@ -163,19 +204,32 @@ jobs:
             echo "Uploading to $S3_URL..."
             aws s3 cp "$ZIP_PATH" "$S3_URL"
 
+            if [ "$USE_CUSTOM_ENDPOINT" = "true" ]; then
+              ENDPOINT_URL="${VALIDATION_API_URL}/custom"
+              PROMPT_JSON=$(jq -Rs . < "$PROMPT_PATH")
+              REQUEST_BODY=$(jq -n \
+                --arg s3_url "${S3_URL}" \
+                --argjson prompt "${PROMPT_JSON}" \
+                '{s3_url: $s3_url, prompt: $prompt}')
+            else
+              ENDPOINT_URL="${VALIDATION_API_URL}"
+              REQUEST_BODY=$(jq -n \
+                --arg check_name "${CHECK_NAME}" \
+                --arg task_type "${TASK_TYPE_VALUE}" \
+                --arg s3_url "${S3_URL}" \
+                --arg github_writer "${GITHUB_WRITER}" \
+                '{check_name: $check_name, task_type: $task_type, s3_url: $s3_url, github_writer: $github_writer}')
+            fi
+
             echo "Starting QC validation run..."
             VALIDATION_RUN_ID=""
             for attempt in 1 2 3; do
               RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
-                "https://coil.mercor.com/internal/code-data/v1/validation-runs" \
+                "${ENDPOINT_URL}" \
                 -H "Content-Type: application/json" \
                 -H "X-API-Key: ${QC_API_KEY}" \
                 --max-time 30 \
-                -d "{
-                  \"check_name\": \"agentic_scicode_qc\",
-                  \"task_type\": \"agentic-scicode\",
-                  \"s3_url\": \"${S3_URL}\"
-                }" 2>&1) || true
+                -d "${REQUEST_BODY}" 2>&1) || true
 
               HTTP_CODE=$(echo "$RESPONSE" | tail -1)
               BODY=$(echo "$RESPONSE" | sed '$d')
@@ -199,7 +253,7 @@ jobs:
               STATUS="in_progress"
               for attempt in $(seq 1 40); do
                 RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
-                  "https://coil.mercor.com/internal/code-data/v1/validation-runs/${VALIDATION_RUN_ID}" \
+                  "${VALIDATION_API_URL}/${VALIDATION_RUN_ID}" \
                   -H "X-API-Key: ${QC_API_KEY}" \
                   --max-time 30 2>&1) || true
 
@@ -278,9 +332,9 @@ jobs:
                   echo "| Step | Score |"
                   echo "|------|-------|"
 
-                  for STEP in step_0_file_structure step_1_metadata step_2_prompt_quality step_3_browsing_sources step_4_golden_solution step_5_code_subproblems step_6_rubrics step_7_alignment step_8_style; do
+                  for STEP in step_0_file_structure step_1_metadata step_2_prompt_quality step_3_source_validation step_4_golden_solution_scientific_reasoning step_5_golden_solution_code step_6_rubrics step_7_alignment step_8_style; do
                     STEP_LABEL=$(echo "$STEP" | sed 's/step_[0-9]_//' | sed 's/_/ /g' | awk '{for(i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) substr($i,2)}1')
-                    STEP_SCORE=$(jq -r ".result_metadata.evaluation.details.${STEP}.score // .result_metadata.evaluation.details.${STEP}.passed // \"—\"" "qc-result-${TASK}.json" 2>/dev/null || echo "—")
+                    STEP_SCORE=$(jq -r "if .result_metadata.evaluation.details.${STEP}.score != null then (.result_metadata.evaluation.details.${STEP}.score | tostring) elif .result_metadata.evaluation.details.${STEP}.passed != null then (.result_metadata.evaluation.details.${STEP}.passed | tostring) else \"—\" end" "qc-result-${TASK}.json" 2>/dev/null || echo "—")
 
                     if [ "$STEP_SCORE" = "true" ]; then
                       STEP_SCORE="PASS"
