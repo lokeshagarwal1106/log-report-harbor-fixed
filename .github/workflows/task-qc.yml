@@ -142,17 +142,11 @@ jobs:
               echo "  ✓ environment/ exists with container definition"
             fi
 
-            # 4. tests/ directory with test.sh
+            # 4. tests/ directory must exist (test.sh is injected by CI from .github/scripts/test.sh)
             if [ ! -d "$TASK_DIR/tests" ]; then
               ERRORS="$ERRORS\n  - Missing tests/ directory"
-            elif [ ! -f "$TASK_DIR/tests/test.sh" ]; then
-              ERRORS="$ERRORS\n  - tests/ missing test.sh"
             else
-              echo "  ✓ tests/test.sh exists"
-              # Check test.sh writes reward
-              if ! grep -q 'reward' "$TASK_DIR/tests/test.sh"; then
-                ERRORS="$ERRORS\n  - tests/test.sh does not appear to produce a reward file"
-              fi
+              echo "  ✓ tests/ directory exists"
             fi
 
             # 5. data/ directory with at least one PDF
@@ -277,10 +271,16 @@ jobs:
       fail-fast: false
       matrix:
         task: ${{ fromJson(needs.validate-structure.outputs.valid_tasks) }}
+        agent:
+          - name: codex
+            model: gpt-5
+            label: GPT-5
+          - name: claude-code
+            model: claude-sonnet-4-6
+            label: Sonnet 4.6
     permissions:
       id-token: write
       contents: read
-      pull-requests: write
 
     steps:
       - name: Checkout fork at PR head
@@ -311,7 +311,15 @@ jobs:
           pip install uv
           uv pip install harbor --system
 
-      - name: Run Harbor eval with GPT-5
+      - name: Inject canonical test.sh into task
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          mkdir -p "$TASK_DIR/tests"
+          cp .github/scripts/test.sh "$TASK_DIR/tests/test.sh"
+          chmod +x "$TASK_DIR/tests/test.sh"
+          echo "Injected canonical test.sh into $TASK_DIR/tests/"
+
+      - name: Run Harbor eval (${{ matrix.agent.label }})
         id: harbor
         env:
           OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
@@ -319,26 +327,28 @@ jobs:
         run: |
           TASK_DIR="${{ matrix.task }}"
           TASK_NAME=$(basename "$TASK_DIR")
+          AGENT="${{ matrix.agent.name }}"
+          MODEL="${{ matrix.agent.model }}"
+          LABEL="${{ matrix.agent.label }}"
+
           echo "Running Harbor eval on $TASK_DIR..."
-          echo "  Agent: GPT-5 | Judge: Claude Sonnet 4.6"
+          echo "  Agent: $AGENT | Model: $MODEL ($LABEL)"
           echo "  Scoring: 30% programmatic + 70% LLM judge"
 
           harbor run \
             -p "$TASK_DIR" \
-            -a "codex" \
-            -m "gpt-5" \
-            --env docker -y --debug\
+            -a "$AGENT" \
+            -m "$MODEL" \
+            --env docker -y --debug \
             2>&1 | tee /tmp/harbor_output.txt
 
           EXIT_CODE=${PIPESTATUS[0]}
 
-          # Extract reward from output
           REWARD=$(grep -oP 'Mean: \K[0-9.]+' /tmp/harbor_output.txt | tail -1 || echo "N/A")
           echo "reward=$REWARD" >> $GITHUB_OUTPUT
           echo "task_name=$TASK_NAME" >> $GITHUB_OUTPUT
           echo "task_dir=$TASK_DIR" >> $GITHUB_OUTPUT
 
-          # Check for Harbor exceptions (Harbor may exit 0 even with exceptions)
           EXCEPTIONS=$(grep -oP 'Exceptions\s*┃\s*\K[0-9]+' /tmp/harbor_output.txt | tail -1 || echo "0")
           if [ "$EXCEPTIONS" != "0" ] && [ -n "$EXCEPTIONS" ]; then
             echo "::error::Harbor encountered $EXCEPTIONS exception(s) during evaluation"
@@ -351,7 +361,7 @@ jobs:
             exit 1
           fi
 
-          echo "Harbor eval completed. Reward: $REWARD"
+          echo "Harbor eval completed. Agent=$AGENT Reward=$REWARD"
 
       - name: Extract detailed scoring breakdown
         id: breakdown
@@ -359,11 +369,8 @@ jobs:
         run: |
           TASK_NAME="${{ steps.harbor.outputs.task_name }}"
 
-          # Find the latest job's reward_details.json
           DETAILS_FILE=$(find jobs/ -name 'reward_details.json' -path "*${TASK_NAME}*" 2>/dev/null | sort | tail -1)
-
           if [ -z "$DETAILS_FILE" ]; then
-            # Try broader search
             DETAILS_FILE=$(find jobs/ -name 'reward_details.json' 2>/dev/null | sort | tail -1)
           fi
 
@@ -372,143 +379,157 @@ jobs:
             cat "$DETAILS_FILE"
 
             FINAL=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('final_reward', 'N/A'))")
-            PROG_SCORE=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('components',{}).get('programmatic',{}).get('score', 'N/A'))")
-            LLM_SCORE=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('components',{}).get('llm_judge',{}).get('score', 'N/A'))")
+            PROG=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('components',{}).get('programmatic',{}).get('score', 'N/A'))")
+            LLM=$(python3 -c "import json; d=json.load(open('$DETAILS_FILE')); print(d.get('components',{}).get('llm_judge',{}).get('score', 'N/A'))")
 
             echo "final_reward=$FINAL" >> $GITHUB_OUTPUT
-            echo "prog_score=$PROG_SCORE" >> $GITHUB_OUTPUT
-            echo "llm_score=$LLM_SCORE" >> $GITHUB_OUTPUT
+            echo "prog_score=$PROG" >> $GITHUB_OUTPUT
+            echo "llm_score=$LLM" >> $GITHUB_OUTPUT
             echo "has_details=true" >> $GITHUB_OUTPUT
           else
             echo "No reward_details.json found"
             echo "has_details=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Run structural checks (CI-only, does not affect reward)
-        id: structural
+      - name: Save reward artifact for verdict
         if: always()
         run: |
-          TASK_DIR="${{ steps.harbor.outputs.task_dir }}"
+          mkdir -p /tmp/reward-out
           TASK_NAME="${{ steps.harbor.outputs.task_name }}"
+          AGENT="${{ matrix.agent.name }}"
+          LABEL="${{ matrix.agent.label }}"
+          REWARD="${{ steps.harbor.outputs.reward }}"
+          SUCCESS="${{ steps.harbor.outcome }}"
+          FINAL="${{ steps.breakdown.outputs.final_reward }}"
+          PROG="${{ steps.breakdown.outputs.prog_score }}"
+          LLM="${{ steps.breakdown.outputs.llm_score }}"
 
-          # Find agent output directory from the latest harbor run
-          AGENT_OUTPUT=$(find jobs/ -type d -name 'results' -path "*${TASK_NAME}*" 2>/dev/null | sort | tail -1)
-          if [ -z "$AGENT_OUTPUT" ]; then
-            AGENT_OUTPUT=$(find jobs/ -type d -name 'results' 2>/dev/null | sort | tail -1)
-          fi
+          python3 -c "
+          import json, pathlib
+          pathlib.Path('/tmp/reward-out/reward.json').write_text(json.dumps({
+              'task': '$TASK_NAME',
+              'agent': '$AGENT',
+              'label': '$LABEL',
+              'reward': '$REWARD',
+              'final_reward': '$FINAL',
+              'prog_score': '$PROG',
+              'llm_score': '$LLM',
+              'success': '$SUCCESS' == 'success',
+          }, indent=2))
+          "
 
-          if [ -z "$AGENT_OUTPUT" ] || [ ! -d "$AGENT_OUTPUT" ]; then
-            echo "No agent output directory found — skipping structural checks"
-            echo "structural_report=Agent produced no output directory" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-
-          echo "Running structural checks on: $AGENT_OUTPUT"
-
-          python3 .github/scripts/check_structural.py \
-            --output "$AGENT_OUTPUT" \
-            --result-file /tmp/structural_result.json 2>&1 || true
-
-          if [ -f /tmp/structural_result.json ]; then
-            STRUCT_SCORE=$(python3 -c "import json; print(json.load(open('/tmp/structural_result.json')).get('score', 'N/A'))")
-            PASSED=$(python3 -c "import json; print(json.load(open('/tmp/structural_result.json')).get('passed', '?'))")
-            TOTAL=$(python3 -c "import json; print(json.load(open('/tmp/structural_result.json')).get('total', '?'))")
-            echo "structural_score=$STRUCT_SCORE" >> $GITHUB_OUTPUT
-            echo "structural_passed=$PASSED" >> $GITHUB_OUTPUT
-            echo "structural_total=$TOTAL" >> $GITHUB_OUTPUT
-            echo "has_structural=true" >> $GITHUB_OUTPUT
-          else
-            echo "has_structural=false" >> $GITHUB_OUTPUT
-          fi
+      - name: Upload reward artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reward-${{ steps.harbor.outputs.task_name }}-${{ matrix.agent.name }}
+          path: /tmp/reward-out/
+          retention-days: 7
 
       - name: Upload Harbor results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: harbor-results-${{ steps.harbor.outputs.task_name }}
+          name: harbor-results-${{ steps.harbor.outputs.task_name }}-${{ matrix.agent.name }}
           path: jobs/
           retention-days: 30
 
-      - name: Post eval results to PR
-        if: always() && github.event_name == 'pull_request_target'
+  verdict:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [harbor-eval]
+    if: always() && github.event_name == 'pull_request_target'
+    permissions:
+      pull-requests: write
+
+    steps:
+      - name: Download all reward artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: reward-*
+          path: /tmp/all-rewards
+
+      - name: Compute verdict and post comment
         uses: actions/github-script@v7
         with:
           script: |
-            const taskName = '${{ steps.harbor.outputs.task_name }}';
-            const harborSuccess = '${{ steps.harbor.outcome }}' === 'success';
-            const reward = '${{ steps.harbor.outputs.reward }}';
+            const fs = require('fs');
+            const path = require('path');
 
-            // Scoring breakdown
-            const hasDetails = '${{ steps.breakdown.outputs.has_details }}' === 'true';
-            const finalReward = '${{ steps.breakdown.outputs.final_reward }}';
-            const progScore = '${{ steps.breakdown.outputs.prog_score }}';
-            const llmScore = '${{ steps.breakdown.outputs.llm_score }}';
+            // Collect all reward.json files from artifacts
+            const rewardsDir = '/tmp/all-rewards';
+            const rewards = [];
 
-            // Structural (CI-only)
-            const hasStructural = '${{ steps.structural.outputs.has_structural }}' === 'true';
-            const structScore = '${{ steps.structural.outputs.structural_score }}';
-            const structPassed = '${{ steps.structural.outputs.structural_passed }}';
-            const structTotal = '${{ steps.structural.outputs.structural_total }}';
-
-            const emoji = harborSuccess ? '✅' : '❌';
-            const lines = [
-              `## ${emoji} Harbor Eval: \`${taskName}\``,
-              '',
-              '### Configuration',
-              '| Setting | Value |',
-              '|---------|-------|',
-              '| **Agent Model** | GPT-5 |',
-              '| **Judge Model** | Claude Sonnet 4.6 |',
-              '| **Agent** | codex |',
-              '',
-            ];
-
-            if (hasDetails) {
-              lines.push(
-                '### Reward Breakdown',
-                '| Component | Weight | Score | Weighted |',
-                '|-----------|--------|-------|----------|',
-                `| **Programmatic** | 30% | ${progScore} | ${(0.30 * parseFloat(progScore)).toFixed(4)} |`,
-                `| **LLM Judge** (Sonnet 4.6) | 70% | ${llmScore} | ${(0.70 * parseFloat(llmScore)).toFixed(4)} |`,
-                `| **Final Reward** | | | **${finalReward}** |`,
-                '',
-              );
-            } else {
-              lines.push(
-                '### Reward',
-                `**Final:** ${reward}`,
-                '',
-              );
+            if (fs.existsSync(rewardsDir)) {
+              for (const dir of fs.readdirSync(rewardsDir)) {
+                const f = path.join(rewardsDir, dir, 'reward.json');
+                if (fs.existsSync(f)) {
+                  rewards.push(JSON.parse(fs.readFileSync(f, 'utf8')));
+                }
+              }
             }
 
-            if (hasStructural) {
-              lines.push(
-                '### Structural Compliance (CI-only, not part of reward)',
-                `| Checks Passed | Score |`,
-                `|---------------|-------|`,
-                `| ${structPassed}/${structTotal} | ${structScore} |`,
-                '',
-              );
+            // Group by task
+            const taskMap = {};
+            for (const r of rewards) {
+              if (!taskMap[r.task]) taskMap[r.task] = {};
+              taskMap[r.task][r.agent] = r;
             }
 
-            lines.push(
-              harborSuccess
-                ? '> Task evaluation completed successfully. See artifacts for detailed results.'
-                : '> ⚠️ Task evaluation failed. Check the workflow logs for details.',
+            const MIN = 0.35;
+            const MAX = 0.65;
+            const lines = ['<!-- scicode-final-verdict -->', '## 🏁 Final Verdict', ''];
+            let allPass = true;
+
+            for (const [task, agents] of Object.entries(taskMap)) {
+              const gpt = agents['codex'];
+              const sonnet = agents['claude-code'];
+
+              const gptReward = gpt ? parseFloat(gpt.reward) : NaN;
+              const sonnetReward = sonnet ? parseFloat(sonnet.reward) : NaN;
+
+              const gptPct = isNaN(gptReward) ? 'N/A' : (gptReward * 100).toFixed(1) + '%';
+              const sonnetPct = isNaN(sonnetReward) ? 'N/A' : (sonnetReward * 100).toFixed(1) + '%';
+
+              const gptInRange = !isNaN(gptReward) && gptReward > MIN && gptReward < MAX;
+              const sonnetInRange = !isNaN(sonnetReward) && sonnetReward > MIN && sonnetReward < MAX;
+              const taskPass = gptInRange && sonnetInRange;
+
+              if (!taskPass) allPass = false;
+
+              const verdict = taskPass ? '✅ PASS' : '❌ FAIL';
+
+              lines.push(`### \`${task}\` — ${verdict}`);
+              lines.push('');
+              lines.push('| Agent | Reward | Programmatic | LLM Judge | In Range (35%–65%) |');
+              lines.push('|-------|--------|-------------|-----------|-------------------|');
+
+              const gptProg = gpt?.prog_score || 'N/A';
+              const gptLlm = gpt?.llm_score || 'N/A';
+              const sonnetProg = sonnet?.prog_score || 'N/A';
+              const sonnetLlm = sonnet?.llm_score || 'N/A';
+
+              lines.push(`| **GPT-5** (codex) | ${gptPct} | ${gptProg} | ${gptLlm} | ${gptInRange ? '✅' : '❌'} |`);
+              lines.push(`| **Sonnet 4.6** (claude-code) | ${sonnetPct} | ${sonnetProg} | ${sonnetLlm} | ${sonnetInRange ? '✅' : '❌'} |`);
+              lines.push('');
+            }
+
+            lines.push('---');
+            lines.push(allPass
+              ? '> ✅ **All tasks scored in the acceptable range (35%–65%) for both agents.**'
+              : '> ❌ **One or more tasks scored outside the acceptable range (35%–65%). Task calibration may need adjustment.**'
             );
 
             const body = lines.join('\n');
-
             const prNumber = context.payload.pull_request.number;
+
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: prNumber,
             });
 
-            const marker = `Harbor Eval: \`${taskName}\``;
             const botComment = comments.find(c =>
-              c.user.type === 'Bot' && c.body.includes(marker)
+              c.user.type === 'Bot' && c.body.includes('scicode-final-verdict')
             );
 
             if (botComment) {
@@ -516,13 +537,17 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 comment_id: botComment.id,
-                body: body
+                body
               });
             } else {
               await github.rest.issues.createComment({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: prNumber,
-                body: body
+                body
               });
+            }
+
+            if (!allPass) {
+              core.setFailed('Task(s) scored outside acceptable range (35%-65%)');
             }
