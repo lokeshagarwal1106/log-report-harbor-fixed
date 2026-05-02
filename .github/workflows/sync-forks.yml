@@ -1,55 +1,51 @@
-name: Sync Forks
+name: Sync All Forks
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+    cancel-in-progress: false
 
 on:
     push:
         branches: [main]
+    schedule:
+        - cron: "*/30 * * * *" # every 30 minutes — catches new expert repos
     workflow_dispatch:
-        inputs:
-            fork_filter:
-                description: 'Comma-separated fork owners to sync (empty = all)'
-                required: false
-                default: ''
-            dry_run:
-                description: 'Dry run (preview changes without applying)'
-                type: boolean
-                default: false
+
+permissions:
+    contents: read
 
 jobs:
-    sync-forks:
-        # Only run in the main repo, not in forks
-        if: github.repository == 'mercor-code-envs/scicode-template'
+    sync:
+        # HARD GATE: only run in the template repo
+        if: github.event.repository.name == 'scicode-template'
         runs-on: blacksmith-2vcpu-ubuntu-2404
+
         steps:
+            - name: Generate GitHub App token
+              id: app-token
+              uses: actions/create-github-app-token@v1
+              with:
+                  app-id: ${{ secrets.GH_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+                  installation-id: ${{ secrets.GH_APP_INSTALLATION_ID }}
+                  owner: mercor-code-envs
+
             - name: Checkout repository
               uses: actions/checkout@v4
 
             - name: Set up Python
               uses: actions/setup-python@v5
               with:
-                  python-version: '3.11'
+                  python-version: '3.12'
 
             - name: Install dependencies
-              run: pip install PyGithub requests
+              run: pip install PyGithub
 
-            - name: Sync all forks
+            - name: Sync infra to all expert repos
               env:
-                  GITHUB_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
+                  GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+                  PYTHONUNBUFFERED: "1"
               run: |
-                  ARGS="--skip-errors"
-
-                  # Add fork filter if specified
-                  if [ -n "${{ github.event.inputs.fork_filter }}" ]; then
-                    ARGS="$ARGS --forks ${{ github.event.inputs.fork_filter }}"
-                  fi
-
-                  # Add dry-run flag if specified
-                  if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-                    ARGS="$ARGS --dry-run"
-                  fi
-
-                  echo "Running: python .github/scripts/sync_forks.py $ARGS"
-                  python .github/scripts/sync_forks.py $ARGS
+                  python .github/scripts/sync_forks.py \
+                    --template-repo "${{ github.repository }}" \
+                    --branch main

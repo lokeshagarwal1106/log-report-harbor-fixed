@@ -1,346 +1,303 @@
 #!/usr/bin/env python3
 """
-Sync all forks of scicode-template with upstream changes.
+Fork Sync Utility — Agentic SciCode.
 
-This script directly pushes changes to all forks (requires admin access).
-It merges upstream into forks to preserve expert work.
+Finds all forks of the scicode-template repository and selectively syncs only
+infrastructure files (workflows, scripts, tooling, etc.) while preserving
+expert work in tasks/ and evaluation results in trajectories/.
 
-Defaults:
-    Upstream: mercor-code-envs/scicode-template
+Sync strategy per fork:
+  1. Fetch the full Git trees of both template and fork.
+  2. Build a target tree:
+     - All non-tasks/, non-trajectories/ files come from the template (infra).
+     - tasks/ files (except tasks/.gitkeep) are preserved from the fork.
+     - trajectories/ files are preserved from the fork.
+  3. Push the merged tree as a new commit via the Git tree API.
 
 Usage:
-    # Sync all forks (uses GITHUB_TOKEN from environment)
-    python3 sync_forks.py
-
-    # Or specify token
-    python3 sync_forks.py --token YOUR_TOKEN
-
-    # Dry run to preview changes
-    python3 sync_forks.py --dry-run
-
-Requirements:
-    pip install PyGithub requests
+    export GITHUB_TOKEN=ghp_...
+    python sync_forks.py --template-repo mercor-code-envs/scicode-template
+    python sync_forks.py --template-repo mercor-code-envs/scicode-template --dry-run
 """
 
 import argparse
+import base64
 import os
 import sys
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import List, Tuple
-
-import requests
-
+import time
 try:
-    from github import Auth, Github, GithubException
+    from github import Auth, Github, GithubException, InputGitTreeElement
 except ImportError:
-    print("Error: PyGithub is not installed")
-    print("Install it with: pip install PyGithub")
+    print("ERROR: PyGithub not installed. Run: pip install PyGithub", file=sys.stderr)
     sys.exit(1)
 
 
-def get_all_forks(repo) -> List:
-    """Get all forks of a repository."""
-    print(f"Fetching forks of {repo.full_name}...")
-    forks = list(repo.get_forks())
-    print(f"Found {len(forks)} fork(s)")
-    return forks
+def get_github_client() -> Github:
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("GITHUB_TOKEN is not set.")
+    return Github(auth=Auth.Token(token), timeout=60, retry=3, per_page=100)
 
 
-def sync_fork_directly(
-    fork, upstream_repo, base_branch="main", dry_run=False, merge=True, token=None
-) -> Tuple[bool, str]:
+EXPERT_REPO_PREFIX = "agentic-scicode-"
+
+# Repos that match the prefix but are NOT expert repos
+EXCLUDED_REPOS = {
+}
+
+
+def find_expert_repos(gh: Github, template_repo) -> list:
     """
-    Directly sync fork by merging upstream (requires admin access to fork).
-
-    Args:
-        fork: Fork repository to sync
-        upstream_repo: Upstream repository to sync from
-        base_branch: Branch to sync (default: main)
-        dry_run: Preview changes without applying them
-        merge: Merge upstream into fork, keeping both changes (default: True)
-
-    Note:
-        - This ONLY modifies the fork, NEVER the upstream repository
-        - Upstream changes are pulled INTO the fork
-        - Fork commits are NEVER pushed upstream
-        - This will fail if you don't have push access to the fork
+    Return all expert repos in the org that match the naming convention,
+    excluding the template itself, known infra repos, and archived/disabled repos.
+    Uses GitHub Search API for fast lookup instead of listing all org repos.
     """
-    branch_protection = None
-    fork_branch = None
+    org_name = template_repo.full_name.split("/")[0]
+    # Search for repos matching the expert repo naming convention
+    query = "org:{} agentic-scicode- in:name".format(org_name)
+    print("Search query: {}".format(query))
+    repos = []
+    seen = 0
+    for repo in gh.search_repositories(query=query):
+        seen += 1
+        if seen % 50 == 0:
+            print("  ...scanned {} search results so far".format(seen))
+        if repo.full_name == template_repo.full_name:
+            continue
+        if repo.name in EXCLUDED_REPOS:
+            continue
+        if not repo.name.startswith(EXPERT_REPO_PREFIX):
+            continue
+        if repo.archived or repo.disabled:
+            continue
+        repos.append(repo)
+    print("Scanned {} total results, found {} expert repos.".format(seen, len(repos)))
+    return repos
+
+
+def ensure_webhook(fork_repo, webhook_url: str, webhook_secret: str, dry_run: bool = False) -> str:
+    """
+    Ensure the eval webhook is installed on the repo.
+    Returns a status string: 'exists', 'installed', 'dry-run', or 'error: ...'.
+    """
+    if dry_run:
+        return "dry-run"
 
     try:
-        print(f"\n{'[DRY RUN] ' if dry_run else ''}Direct sync: {fork.full_name}")
+        # Check if webhook already exists
+        for hook in fork_repo.get_hooks():
+            if hook.config.get("url") == webhook_url:
+                return "exists"
 
-        fork_branch = fork.get_branch(base_branch)
-        upstream_branch = upstream_repo.get_branch(base_branch)
+        # Install new webhook
+        fork_repo.create_hook(
+            name="web",
+            config={
+                "url": webhook_url,
+                "content_type": "json",
+                "secret": webhook_secret,
+                "insecure_ssl": "0",
+            },
+            events=["pull_request", "issue_comment"],
+            active=True,
+        )
+        return "installed"
+    except GithubException as exc:
+        return "error: {} {}".format(exc.status, exc.data.get("message", str(exc)))
 
-        fork_sha = fork_branch.commit.sha
-        upstream_sha = upstream_branch.commit.sha
 
-        print(f"  Fork HEAD: {fork_sha[:7]}")
-        print(f"  Upstream HEAD: {upstream_sha[:7]}")
+# Cache for template tree data (fetched once, reused for all repos)
+_template_cache = {}
 
-        if fork_sha == upstream_sha:
-            return True, "✓ Fork is already up to date (same commit)"
 
-        comparison = upstream_repo.compare(upstream_sha, fork_sha)
-        behind_by = comparison.behind_by
-        ahead_by = comparison.ahead_by
+def get_template_data(template_repo, branch: str) -> tuple:
+    """Fetch and cache template SHA and blob map."""
+    cache_key = "{}:{}".format(template_repo.full_name, branch)
+    if cache_key not in _template_cache:
+        sha = template_repo.get_branch(branch).commit.sha
+        tree = template_repo.get_git_tree(sha, recursive=True)
+        blobs = {item.path: item for item in tree.tree if item.type == "blob"}
+        _template_cache[cache_key] = (sha, blobs)
+    return _template_cache[cache_key]
 
-        print(f"  Fork is {behind_by} commit(s) behind, {ahead_by} commit(s) ahead")
 
-        if behind_by == 0:
-            return True, "✓ Fork is already up to date"
+def sync_fork(template_repo, fork_repo, branch: str = "main", dry_run: bool = False) -> dict:
+    result = {"fork": fork_repo.full_name, "method": None, "success": False, "message": ""}
 
-        if ahead_by > 0:
-            print(
-                f"  Note: Fork has {ahead_by} unique commit(s) - will create merge commit"
-            )
+    if dry_run:
+        result.update(
+            method="dry-run",
+            success=True,
+            message="[dry-run] Would sync {}:{}".format(fork_repo.full_name, branch),
+        )
+        return result
 
-        if dry_run:
-            return (
-                True,
-                f"[DRY RUN] Would sync {behind_by} commit(s) via merge",
-            )
+    # Selective sync via Git tree API:
+    #   - All non-tasks/, non-trajectories/ files: taken from template (infra, workflows, etc.)
+    #   - tasks/ files (except tasks/.gitkeep): preserved from fork (expert work)
+    #   - trajectories/ files: preserved from fork (eval results)
+    try:
+        template_sha, template_blobs = get_template_data(template_repo, branch)
+        print("branch..", end="", flush=True)
+        fork_sha = fork_repo.get_branch(branch).commit.sha
 
-        # Handle branch protection
-        try:
-            branch_protection = fork_branch.get_protection()
-            print("  Branch protection detected - temporarily removing...")
-            fork_branch.remove_protection()
-        except GithubException as e:
-            if e.status == 404:
-                pass
-            else:
-                raise
+        if template_sha == fork_sha:
+            result.update(method="selective_sync", success=True, message="Already up to date.")
+            return result
 
-        # Use GitHub's merge-upstream API
-        # Reference: https://docs.github.com/en/rest/branches/branches#sync-a-fork-branch-with-the-upstream-repository
-        print(f"  Syncing fork with upstream {upstream_sha[:7]}...")
+        print("tree..", end="", flush=True)
+        fork_tree = fork_repo.get_git_tree(fork_sha, recursive=True)
+        fork_blobs = {item.path: item for item in fork_tree.tree if item.type == "blob"}
 
-        try:
-            if not token:
-                return False, "✗ Token required for sync"
+        # Build target blob set:
+        #   - Start with all template blobs (infra + tasks/.gitkeep)
+        #   - Layer fork's tasks/ content on top (expert work preserved)
+        #   - Layer fork's trajectories/ content on top (eval results preserved)
+        target_blobs = dict(template_blobs)
+        for path, item in fork_blobs.items():
+            if (path.startswith("tasks/") and path != "tasks/.gitkeep") or path.startswith("trajectories/"):
+                target_blobs[path] = item
 
-            response = requests.post(
-                f"https://api.github.com/repos/{fork.full_name}/merge-upstream",
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "application/vnd.github+json",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                },
-                json={"branch": base_branch},
-            )
-
-            if response.status_code == 200:
-                data = response.json()
-                merge_type = data.get("merge_type", "unknown")
-                if merge_type == "fast-forward":
-                    result_msg = f"✓ Fast-forwarded to {upstream_sha[:7]}"
-                elif merge_type == "merge":
-                    result_msg = "✓ Merged upstream (merge commit created)"
-                else:
-                    result_msg = f"✓ Synced with upstream ({merge_type})"
-            elif response.status_code == 409:
-                return False, "✗ Merge conflict detected - manual resolution required"
-            elif response.status_code == 422:
-                error_msg = response.json().get("message", "Unknown error")
-                if "already" in error_msg.lower():
-                    result_msg = "✓ Already up to date"
-                else:
-                    return False, f"✗ Validation error: {error_msg}"
-            else:
-                return False, f"✗ API error ({response.status_code}): {response.text[:100]}"
-
-        except Exception as e:
-            return False, f"✗ Sync failed: {str(e)[:100]}"
-
-        return True, result_msg
-
-    except GithubException as e:
-        if e.status == 403:
-            return False, "✗ No push access (admin access required)"
-        elif e.status == 409:
-            return False, "✗ Merge conflict detected (manual resolution needed)"
-        else:
-            return False, f"✗ GitHub API error: {e}"
-    except Exception as e:
-        return False, f"✗ Error: {e}"
-    finally:
-        if branch_protection and fork_branch:
-            try:
-                print("  Restoring branch protection...")
-                required_reviewers = 1
-                if branch_protection.required_pull_request_reviews:
-                    required_reviewers = branch_protection.required_pull_request_reviews.required_approving_review_count
-                fork_branch.edit_protection(
-                    required_approving_review_count=required_reviewers,
+        # Compute what needs to change vs current fork state
+        new_items = []
+        for path, item in target_blobs.items():
+            if getattr(fork_blobs.get(path), "sha", None) == item.sha:
+                continue  # already up to date
+            if path in template_blobs:
+                # Fetch content from template repo
+                blob = template_repo.get_git_blob(item.sha)
+                raw = (
+                    base64.b64decode(blob.content)
+                    if blob.encoding == "base64"
+                    else blob.content.encode()
                 )
-                print("  ✓ Branch protection restored")
-            except Exception as e:
-                error_msg = str(e) if str(e) else repr(e)
-                print(f"  WARNING: Failed to restore branch protection: {error_msg}")
-                print(
-                    f"  You may need to manually restore branch protection for: {fork_branch.name}"
+                content = raw.decode("utf-8", errors="replace")
+                new_items.append(
+                    InputGitTreeElement(path=path, mode=item.mode, type="blob", content=content)
                 )
 
+        # Delete files in fork that are not in target_blobs
+        # (non-tasks/ files removed from template get cleaned up; tasks/ is never deleted)
+        deleted = []
+        for path in fork_blobs:
+            if path not in target_blobs:
+                new_items.append(
+                    InputGitTreeElement(path=path, mode="100644", type="blob", sha=None)
+                )
+                deleted.append(path)
 
-def main():
+        if not new_items:
+            result.update(method="selective_sync", success=True, message="No infra changes to sync.")
+            return result
+
+        print("push..", end="", flush=True)
+        base_tree = fork_repo.get_git_tree(fork_sha)
+        new_tree = fork_repo.create_git_tree(new_items, base_tree=base_tree)
+        new_commit = fork_repo.create_git_commit(
+            message="chore: sync infra from {}".format(template_repo.full_name),
+            tree=new_tree,
+            parents=[fork_repo.get_git_commit(fork_sha)],
+        )
+        fork_repo.get_git_ref("heads/{}".format(branch)).edit(new_commit.sha, force=True)
+
+        msg = "Synced {} file(s)".format(len(new_items))
+        if deleted:
+            msg += ", deleted {} stale infra file(s)".format(len(deleted))
+        result.update(method="selective_sync", success=True, message=msg)
+        return result
+
+    except GithubException as exc:
+        result.update(
+            method="selective_sync",
+            success=False,
+            message="Sync failed ({}): {}".format(exc.status, exc.data),
+        )
+        return result
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Sync all forks of scicode-template with upstream",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-  # Sync all forks (uses GITHUB_TOKEN env var)
-  python3 sync_forks.py
-
-  # Dry run to see what would happen
-  python3 sync_forks.py --dry-run
-
-  # Sync specific forks only
-  python3 sync_forks.py --forks user1,user2
-
-Note:
-  - This script automatically handles branch protection
-  - Requires admin access to the forks
-  - Always merges to preserve fork commits
-  - Only modifies forks, NEVER modifies the upstream repository
-        """,
+        description="Selectively sync infra files to all forks of the scicode-template repository.",
     )
-
-    parser.add_argument(
-        "--upstream-owner",
-        default="mercor-code-envs",
-        help="Owner of the upstream repository (default: mercor-code-envs)",
-    )
-    parser.add_argument(
-        "--upstream-repo",
-        default="scicode-template",
-        help="Name of the upstream repository (default: scicode-template)",
-    )
-    parser.add_argument(
-        "--token", help="GitHub personal access token (or use GITHUB_TOKEN env var)"
-    )
-    parser.add_argument(
-        "--base-branch", default="main", help="Base branch to sync (default: main)"
-    )
-    parser.add_argument(
-        "--forks",
-        help="Comma-separated list of fork owners to sync (default: all forks)",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Show what would be done without making changes",
-    )
-    parser.add_argument(
-        "--skip-errors",
-        action="store_true",
-        help="Continue even if some forks fail to sync",
-    )
-
+    parser.add_argument("--template-repo", required=True, metavar="OWNER/REPO")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--branch", default="main")
+    parser.add_argument("--pause", type=float, default=2.0,
+                        help="Pause between forks to avoid rate limits (seconds)")
+    parser.add_argument("--webhook-url", default="",
+                        help="Webhook URL to install on expert repos for eval dispatch")
+    parser.add_argument("--webhook-secret", default="",
+                        help="Webhook secret for HMAC verification")
     args = parser.parse_args()
 
-    token = args.token or os.getenv("GITHUB_TOKEN")
-    if not token:
-        print("Error: GitHub token required")
-        print("Provide via --token or GITHUB_TOKEN environment variable")
-        print("\nTo create a token:")
-        print("  1. Go to https://github.com/settings/tokens")
-        print("  2. Generate new token (classic)")
-        print("  3. Select scopes: repo, workflow")
+    try:
+        gh = get_github_client()
+    except RuntimeError as exc:
+        print("ERROR: {}".format(exc), file=sys.stderr)
         sys.exit(1)
 
     try:
-        auth = Auth.Token(token)
-        g = Github(auth=auth)
-        user = g.get_user()
-        print(f"Authenticated as: {user.login}")
-    except Exception as e:
-        print(f"Error: Failed to authenticate with GitHub: {e}")
+        template_repo = gh.get_repo(args.template_repo)
+    except GithubException as exc:
+        print("ERROR: Could not fetch {}: {}".format(args.template_repo, exc), file=sys.stderr)
         sys.exit(1)
 
-    try:
-        upstream_repo = g.get_repo(f"{args.upstream_owner}/{args.upstream_repo}")
-        print(f"Upstream repository: {upstream_repo.full_name}")
-    except Exception as e:
-        print(f"Error: Could not access upstream repository: {e}")
-        sys.exit(1)
+    print("Template repo : {}".format(template_repo.full_name))
+    print("Branch        : {}".format(args.branch))
+    print("Dry run       : {}".format(args.dry_run))
+    print()
 
-    forks = get_all_forks(upstream_repo)
+    forks = find_expert_repos(gh, template_repo)
+
     if not forks:
-        print("No forks found!")
-        return
+        print("No expert repos (prefix '{}') found in org.".format(EXPERT_REPO_PREFIX))
+        sys.exit(0)
 
-    if args.forks:
-        fork_owners = [f.strip() for f in args.forks.split(",")]
-        forks = [f for f in forks if f.owner.login in fork_owners]
-        print(f"Filtered to {len(forks)} specified fork(s)")
+    print("Found {} expert repo(s) to sync...\n".format(len(forks)))
 
-    if args.dry_run:
-        print("\n" + "=" * 60)
-        print("DRY RUN MODE - No changes will be made")
-        print("=" * 60)
+    ok_count = fail_count = 0
 
-    results = {"success": [], "failed": [], "skipped": []}
-    print(f"\nUsing 32 parallel workers to sync {len(forks)} fork(s)...")
+    install_webhooks = bool(args.webhook_url and args.webhook_secret)
+    if install_webhooks:
+        print("Webhook URL   : {}".format(args.webhook_url))
+        print()
 
-    with ThreadPoolExecutor(max_workers=32) as executor:
-        future_to_fork = {
-            executor.submit(
-                sync_fork_directly,
-                fork,
-                upstream_repo,
-                args.base_branch,
-                args.dry_run,
-                merge=True,
-                token=token,
-            ): fork
-            for fork in forks
-        }
+    for i, fork in enumerate(forks, 1):
+        # Check rate limit before each repo
+        rate = gh.get_rate_limit().rate
+        if rate.remaining < 50:
+            wait = max(0, (rate.reset - __import__('datetime').datetime.now(rate.reset.tzinfo)).total_seconds()) + 5
+            print("  Rate limit low ({} remaining), waiting {:.0f}s...".format(rate.remaining, wait), flush=True)
+            time.sleep(wait)
 
-        for future in as_completed(future_to_fork):
-            fork = future_to_fork[future]
+        print("  [{}/{}] Syncing {}...".format(i, len(forks), fork.full_name), end=" ", flush=True)
+        try:
+            result = sync_fork(template_repo, fork, branch=args.branch, dry_run=args.dry_run)
+        except Exception as exc:
+            result = {"fork": fork.full_name, "method": "error", "success": False, "message": str(exc)}
+        icon = "OK " if result["success"] else "ERR"
+        line = "[{}] ({}) {}".format(icon, result["method"], result["message"])
+
+        if install_webhooks:
             try:
-                success, message = future.result()
-                print(f"  {message}")
-                if success:
-                    results["success"].append((fork.full_name, message))
-                else:
-                    results["failed"].append((fork.full_name, message))
-                    if not args.skip_errors:
-                        print("\nError encountered. Use --skip-errors to continue.")
-                        for f in future_to_fork:
-                            f.cancel()
-                        break
-            except Exception as e:
-                error_msg = f"✗ Exception during sync: {e}"
-                print(f"  {error_msg}")
-                results["failed"].append((fork.full_name, error_msg))
-                if not args.skip_errors:
-                    print("\nStopping due to error. Use --skip-errors to continue.")
-                    for f in future_to_fork:
-                        f.cancel()
-                    break
+                wh_status = ensure_webhook(fork, args.webhook_url, args.webhook_secret, dry_run=args.dry_run)
+            except Exception as exc:
+                wh_status = "error: {}".format(exc)
+            line += "  [webhook: {}]".format(wh_status)
 
-    print("\n" + "=" * 60)
-    print("SUMMARY")
+        print(line, flush=True)
+        if result["success"]:
+            ok_count += 1
+        else:
+            fail_count += 1
+        time.sleep(args.pause)
+
+    print()
     print("=" * 60)
-    print(f"Total forks: {len(forks)}")
-    print(f"✓ Successful: {len(results['success'])}")
-    print(f"✗ Failed: {len(results['failed'])}")
+    print("Sync complete: {} OK, {} failed out of {} repos.".format(ok_count, fail_count, len(forks)))
 
-    if results["failed"]:
-        print("\nFailed forks:")
-        for fork_name, message in results["failed"]:
-            print(f"  - {fork_name}: {message}")
-
-    if results["success"]:
-        print("\nSuccessful forks:")
-        for fork_name, message in results["success"]:
-            print(f"  - {fork_name}: {message}")
-
-    sys.exit(0 if not results["failed"] else 1)
+    if fail_count > 0:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
