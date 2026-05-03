@@ -7,13 +7,13 @@ concurrency:
 on:
   pull_request_target:
     paths:
-      - 'tasks/**/data/*.pdf'
+      - 'tasks/**/data/**'
       - '!tasks/_template/**'
 
   workflow_dispatch:
     inputs:
       task_dir:
-        description: 'Path to task directory (e.g., tasks/my_task). Must contain data/*.pdf files.'
+        description: 'Path to task directory (e.g., tasks/my_task). Must contain data/.'
         required: true
         type: string
 
@@ -23,55 +23,64 @@ permissions:
   actions: read
 
 jobs:
-  check-pdf-changed:
+  check-data-changed:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     if: github.event_name == 'pull_request_target'
     outputs:
-      has_pdf_changes: ${{ steps.check.outputs.has_pdf_changes }}
+      has_data_changes: ${{ steps.check.outputs.has_data_changes }}
       task_dirs: ${{ steps.check.outputs.task_dirs }}
     steps:
-      - name: Check if latest push changed any PDFs in task data/ folders
+      - name: Check if PR touches any files under tasks/*/data/
         id: check
         uses: actions/github-script@v7
         with:
           script: |
-            const { data: files } = await github.rest.pulls.listFiles({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: context.payload.pull_request.number,
-              per_page: 100,
-            });
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const pull_number = context.payload.pull_request.number;
 
-            // Find PDFs under tasks/*/data/ that were added or modified
-            const pdfFiles = files.filter(f =>
-              f.filename.match(/^tasks\/[^/]+\/data\/.*\.pdf$/) &&
+            const allFiles = [];
+            for (let page = 1; ; page++) {
+              const { data } = await github.rest.pulls.listFiles({
+                owner,
+                repo,
+                pull_number,
+                per_page: 100,
+                page,
+              });
+              if (!data.length) break;
+              allFiles.push(...data);
+              if (data.length < 100) break;
+            }
+
+            const dataFiles = allFiles.filter(f =>
+              f.filename.match(/^tasks\/[^/]+\/data\//) &&
               !f.filename.startsWith('tasks/_template/') &&
-              (f.status === 'added' || f.status === 'modified')
+              (f.status === 'added' || f.status === 'modified' || f.status === 'renamed')
             );
 
-            if (pdfFiles.length === 0) {
-              console.log('No PDF files were added or modified in task data/ folders - skipping');
-              core.setOutput('has_pdf_changes', 'false');
+            if (dataFiles.length === 0) {
+              console.log('No changes under tasks/*/data/ — skipping');
+              core.setOutput('has_data_changes', 'false');
               core.setOutput('task_dirs', '[]');
               return;
             }
 
-            // Extract unique task directories (tasks/<name>)
             const taskDirs = [...new Set(
-              pdfFiles.map(f => f.filename.split('/').slice(0, 2).join('/'))
+              dataFiles.map(f => f.filename.split('/').slice(0, 2).join('/'))
             )];
 
-            console.log(`Found ${pdfFiles.length} changed PDF(s) in ${taskDirs.length} task(s):`);
-            pdfFiles.forEach(f => console.log(`  ${f.status}: ${f.filename}`));
+            console.log(`Found ${dataFiles.length} changed file(s) under data/ in ${taskDirs.length} task(s):`);
+            dataFiles.forEach(f => console.log(`  ${f.status}: ${f.filename}`));
             console.log(`Task directories: ${taskDirs.join(', ')}`);
 
-            core.setOutput('has_pdf_changes', 'true');
+            core.setOutput('has_data_changes', 'true');
             core.setOutput('task_dirs', JSON.stringify(taskDirs));
 
   prepare:
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    needs: check-pdf-changed
-    if: always() && (github.event_name == 'workflow_dispatch' || needs.check-pdf-changed.outputs.has_pdf_changes == 'true')
+    needs: check-data-changed
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.check-data-changed.outputs.has_data_changes == 'true')
     outputs:
       task_dirs: ${{ steps.resolve.outputs.task_dirs }}
 
@@ -92,27 +101,38 @@ jobs:
             fi
             echo "task_dirs=$TASK_DIR" >> $GITHUB_OUTPUT
           else
-            echo 'task_dirs=${{ needs.check-pdf-changed.outputs.task_dirs }}' >> $GITHUB_OUTPUT
+            echo 'task_dirs=${{ needs.check-data-changed.outputs.task_dirs }}' >> $GITHUB_OUTPUT
           fi
 
-      - name: Collect task data/ folders for artifact
+      - name: Stage task trees for artifact (data/, instruction.md, browsing_sources.md)
         run: |
           mkdir -p /tmp/task-data
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            TASK_DIR="${{ inputs.task_dir }}"
+          stage_one() {
+            local TASK_DIR="$1"
+            local TASK_NAME
             TASK_NAME=$(basename "$TASK_DIR")
-            mkdir -p "/tmp/task-data/$TASK_NAME/data"
-            cp "$TASK_DIR"/data/*.pdf "/tmp/task-data/$TASK_NAME/data/" 2>/dev/null || echo "::warning::No PDFs in $TASK_DIR/data/"
+            local DEST="/tmp/task-data/$TASK_NAME"
+            mkdir -p "$DEST"
+            cp -a "$TASK_DIR/data" "$DEST/"
+            if [ -f "$TASK_DIR/instruction.md" ]; then
+              cp "$TASK_DIR/instruction.md" "$DEST/"
+            else
+              echo "::warning::No instruction.md in $TASK_DIR (some screeners require it)"
+            fi
+            if [ -f "$TASK_DIR/browsing_sources.md" ]; then
+              cp "$TASK_DIR/browsing_sources.md" "$DEST/"
+            fi
+          }
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            stage_one "${{ inputs.task_dir }}"
           else
-            TASK_DIRS='${{ needs.check-pdf-changed.outputs.task_dirs }}'
+            TASK_DIRS='${{ needs.check-data-changed.outputs.task_dirs }}'
             for TASK_DIR in $(echo "$TASK_DIRS" | tr -d '[]"' | tr ',' ' '); do
-              TASK_NAME=$(basename "$TASK_DIR")
-              mkdir -p "/tmp/task-data/$TASK_NAME/data"
-              cp "$TASK_DIR"/data/*.pdf "/tmp/task-data/$TASK_NAME/data/" 2>/dev/null || echo "::warning::No PDFs in $TASK_DIR/data/"
+              stage_one "$TASK_DIR"
             done
           fi
-          echo "Collected task data:"
-          find /tmp/task-data -name '*.pdf' | head -20
+          echo "Staged under /tmp/task-data:"
+          find /tmp/task-data -type f | head -40
 
       - name: Upload task data artifact
         uses: actions/upload-artifact@v4
@@ -121,10 +141,10 @@ jobs:
           path: /tmp/task-data/
           retention-days: 1
 
-  screen-paper:
+  screen-tasks:
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    needs: [check-pdf-changed, prepare]
-    if: needs.prepare.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.check-pdf-changed.outputs.has_pdf_changes == 'true')
+    needs: [check-data-changed, prepare]
+    if: needs.prepare.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.check-data-changed.outputs.has_data_changes == 'true')
     permissions:
       id-token: write
       contents: read
@@ -164,18 +184,16 @@ jobs:
         run: |
           pip install pymupdf openai
 
-      - name: Screen task literature
+      - name: Run data screeners (paper / dataset / GitHub / expert)
         id: screen
         env:
           OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Build space-separated list of task dirs from /tmp/task-data/
-          TASK_DIRS=$(find /tmp/task-data -mindepth 1 -maxdepth 1 -type d | tr '\n' ' ')
-          echo "Screening task directories: $TASK_DIRS"
-
-          python .github/scripts/screen_paper.py \
-            --task-dir "$TASK_DIRS" \
-            --output screening_report.md
+          python .github/scripts/run_data_screeners.py \
+            --root /tmp/task-data \
+            --output screening_report.md \
+            --json-output screening_report.json
 
           if grep -q '"overall_verdict": "REJECT"' screening_report.json 2>/dev/null; then
             echo "has_rejection=true" >> $GITHUB_OUTPUT
@@ -203,8 +221,12 @@ jobs:
               issue_number: context.payload.pull_request.number,
             });
 
+            const marker = '<!-- scicode-task-data-screening -->';
             const botComment = comments.find(c =>
-              c.user.type === 'Bot' && c.body.includes('Literature Screening Report')
+              c.user.type === 'Bot' &&
+              (c.body.includes(marker) ||
+               c.body.includes('Literature Screening Report') ||
+               c.body.includes('Task data screening report'))
             );
 
             if (botComment) {
@@ -235,5 +257,5 @@ jobs:
       - name: Fail on rejection
         if: steps.screen.outputs.has_rejection == 'true'
         run: |
-          echo "One or more papers were rejected. See the screening report for details."
+          echo "One or more screening verdicts were REJECT. See the screening report for details."
           exit 1

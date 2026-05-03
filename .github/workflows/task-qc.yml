@@ -337,8 +337,8 @@ jobs:
 
           harbor run \
             -p "$TASK_DIR" \
-            -a "$AGENT" \
-            -m "$MODEL" \
+            -a "codex" \
+            -m "gpt-5" \
             --env docker -y --debug \
             2>&1 | tee /tmp/harbor_output.txt
 
