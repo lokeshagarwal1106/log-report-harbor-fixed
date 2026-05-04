@@ -11,11 +11,21 @@ API (README, root listing, key manifests, path sample, languages), then asks an
 LLM whether the project + instruction.md can become an **agentic** SciCode
 task (domains: physics, math, materials science, biology, chemistry).
 
-Repo policy (prompt + light enforcement):
-  - Actively maintained
-  - Prefer >= 500 stars
-  - Prefer at least one release published after 2024-12-31
-  - Error Diagnosis tasks: fork a known-good release and inject a realistic bug
+Hard requirements enforced (all must hold for APPROVE):
+    G1. Primary language is Python or R, and the repo is actively maintained
+    G2. Clear test suite present (tests/, testthat/, *_test.py, conftest.py, etc.)
+    G3. Reproducible install via pip / conda / R install.packages (manifests + docs)
+
+Conditional requirements (only fire when task type matches):
+    G4. Tool Orchestration: pipeline naturally chains 3+ tools (workflow engine,
+        explicit multi-stage shell/Python pipeline, etc.)
+    G5. Error Diagnosis: task pins a known-good commit/release, injects a realistic
+        bug, ships a `browsing_sources.md` (reviewer-only) documenting the bug, and
+        the bug is detectable through pipeline output
+
+Soft preferences:
+    - >= 500 stars
+    - At least one release published after 2024-12-31
 
 Usage:
     export OPENAI_API_KEY=...
@@ -499,6 +509,152 @@ def _actively_maintained_heuristic(repo: dict[str, Any]) -> bool | None:
         return None
 
 
+_TEST_PATH_PATTERNS = (
+    re.compile(r"(^|/)tests?/"),
+    re.compile(r"(^|/)testthat/"),
+    re.compile(r"(^|/)spec/"),
+    re.compile(r"_test\.py$"),
+    re.compile(r"test_.*\.py$"),
+    re.compile(r"conftest\.py$"),
+    re.compile(r".*\.test\.py$"),
+    re.compile(r"^tests\.R$|.*[._]test\.R$|.*-test\.R$", re.IGNORECASE),
+)
+
+_WORKFLOW_PATH_PATTERNS = (
+    (re.compile(r"(^|/)Snakefile$"), "snakemake"),
+    (re.compile(r"\.smk$"), "snakemake"),
+    (re.compile(r"\.nf$"), "nextflow"),
+    (re.compile(r"(^|/)nextflow\.config$"), "nextflow"),
+    (re.compile(r"\.cwl$"), "cwl"),
+    (re.compile(r"(^|/)dvc\.yaml$"), "dvc"),
+    (re.compile(r"(^|/)Makefile$"), "make"),
+    (re.compile(r"(^|/)dags/.*\.py$"), "airflow"),
+    (re.compile(r"(^|/)pipelines?/"), "pipeline_dir"),
+    (re.compile(r"(^|/)workflows?/"), "workflow_dir"),
+)
+
+
+def _detect_primary_language(bundle: dict[str, Any]) -> tuple[str | None, bool]:
+    """Return (primary_language, is_python_or_r). Uses GitHub /languages bytes ranking."""
+    exp = bundle.get("exploration") or {}
+    langs = exp.get("languages") or {}
+    primary: str | None = None
+    if isinstance(langs, dict) and langs:
+        primary = max(langs, key=lambda k: langs.get(k) or 0)
+    if not primary:
+        primary = (bundle.get("repo") or {}).get("language")
+    is_python_or_r = isinstance(primary, str) and primary.lower() in {"python", "r"}
+    return primary, is_python_or_r
+
+
+def _detect_test_signals(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Look for evidence of an organized test suite in tree paths + root listing."""
+    exp = bundle.get("exploration") or {}
+    tree = exp.get("tree_path_sample") or []
+    matches: list[str] = []
+    for path in tree:
+        for pat in _TEST_PATH_PATTERNS:
+            if pat.search(path):
+                matches.append(path)
+                break
+        if len(matches) >= 12:
+            break
+    root_entries = {e.get("name"): e for e in exp.get("root_listing") or [] if isinstance(e, dict)}
+    has_tests_dir = any(
+        name in root_entries and root_entries[name].get("type") == "dir"
+        for name in ("tests", "test", "testthat", "spec")
+    )
+    return {
+        "has_tests_dir": has_tests_dir,
+        "test_path_examples": matches[:8],
+        "tests_present": bool(has_tests_dir or matches),
+    }
+
+
+def _detect_install_method(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Infer reproducible-install method from root manifest files."""
+    exp = bundle.get("exploration") or {}
+    root_files = {e.get("name") for e in exp.get("root_listing") or [] if isinstance(e, dict)}
+    pip_files = root_files & {
+        "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt",
+        "requirements-dev.txt", "Pipfile",
+    }
+    conda_files = root_files & {"environment.yml", "conda.yml", "environment.yaml"}
+    r_files = root_files & {"DESCRIPTION"}
+    methods: list[str] = []
+    if pip_files:
+        methods.append("pip")
+    if conda_files:
+        methods.append("conda")
+    if r_files:
+        methods.append("R install.packages")
+    return {
+        "methods_detected": methods,
+        "pip_manifests": sorted(pip_files),
+        "conda_manifests": sorted(conda_files),
+        "r_manifests": sorted(r_files),
+        "has_reproducible_install_manifest": bool(methods),
+    }
+
+
+def _detect_workflow_engines(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Scan tree paths + root listing for workflow engines that chain multiple tools."""
+    exp = bundle.get("exploration") or {}
+    tree = exp.get("tree_path_sample") or []
+    found: dict[str, list[str]] = {}
+    for path in tree:
+        for pat, label in _WORKFLOW_PATH_PATTERNS:
+            if pat.search(path):
+                found.setdefault(label, []).append(path)
+                break
+    root_files = {e.get("name") for e in exp.get("root_listing") or [] if isinstance(e, dict)}
+    if "Snakefile" in root_files:
+        found.setdefault("snakemake", []).insert(0, "Snakefile")
+    if "dvc.yaml" in root_files:
+        found.setdefault("dvc", []).insert(0, "dvc.yaml")
+    return {
+        "engines_detected": sorted(found.keys()),
+        "examples": {k: v[:5] for k, v in found.items()},
+        "any_workflow_signal": bool(found),
+    }
+
+
+def detect_browsing_sources(task_dir: Path) -> dict[str, Any]:
+    """Look for a reviewer-only browsing_sources.md inside the task directory."""
+    candidate = task_dir / "browsing_sources.md"
+    info: dict[str, Any] = {
+        "present": candidate.is_file(),
+        "path": candidate.relative_to(task_dir).as_posix() if candidate.is_file() else None,
+        "excerpt": None,
+        "char_count": 0,
+        "referenced_in_instruction": None,
+    }
+    if candidate.is_file():
+        text = safe_read_text(candidate, max_chars=8000)
+        info["char_count"] = len(text)
+        info["excerpt"] = text[:2000]
+    instruction_path = task_dir / "instruction.md"
+    if instruction_path.is_file():
+        try:
+            instruction_text = instruction_path.read_text(encoding="utf-8", errors="replace")
+            info["referenced_in_instruction"] = "browsing_sources.md" in instruction_text
+        except Exception:
+            info["referenced_in_instruction"] = None
+    return info
+
+
+def derive_repo_signals(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Bundle deterministic signals the prompt and enforcement both rely on."""
+    primary, is_py_or_r = _detect_primary_language(bundle)
+    return {
+        "primary_language": primary,
+        "primary_language_is_python_or_r": is_py_or_r,
+        "tests": _detect_test_signals(bundle),
+        "install": _detect_install_method(bundle),
+        "workflows": _detect_workflow_engines(bundle),
+    }
+
+
 def summarize_repo_for_prompt(bundle: dict[str, Any]) -> str:
     if "repo" not in bundle:
         return json.dumps(bundle, indent=2)
@@ -511,14 +667,26 @@ def summarize_repo_for_prompt(bundle: dict[str, Any]) -> str:
         pub = r.get("published_at") or ""
         if len(pub) >= 10 and pub[:10] > "2024-12-31":
             post_2024_tags.append(r.get("tag_name") or r.get("name") or "?")
+    derived = derive_repo_signals(bundle)
     lines.append(
-        "\nDerived signals (API-derived; use in repo_health):\n"
+        "\nDerived signals (API-derived; use in repo_health and hard_requirements):\n"
         f"- stargazers_count: {stars}\n"
         f"- last push (pushed_at): {pushed}\n"
         f"- non-draft releases in sample: {len(releases)}\n"
         f"- has_release_published_after_2024: {_has_release_published_after_2024(releases)}\n"
         f"- example post-2024 tags: {post_2024_tags[:5]}\n"
         f"- actively_maintained_heuristic: {_actively_maintained_heuristic(bundle['repo'])}\n"
+        f"- primary_language: {derived['primary_language']}\n"
+        f"- primary_language_is_python_or_r: {derived['primary_language_is_python_or_r']}\n"
+        f"- tests_present: {derived['tests']['tests_present']} "
+        f"(has_tests_dir={derived['tests']['has_tests_dir']}, "
+        f"examples={derived['tests']['test_path_examples'][:4]})\n"
+        f"- install_methods_detected: {derived['install']['methods_detected']} "
+        f"(pip={derived['install']['pip_manifests']}, "
+        f"conda={derived['install']['conda_manifests']}, "
+        f"R={derived['install']['r_manifests']})\n"
+        f"- workflow_engines_detected: {derived['workflows']['engines_detected']} "
+        f"(examples={derived['workflows']['examples']})\n"
     )
     return "\n".join(lines)
 
@@ -543,12 +711,14 @@ SCREENING_PROMPT = """You are helping curate tasks for the SciCode benchmark: re
 
 You will receive, in order:
 1) **instruction.md** (verbatim) — evaluate it thoroughly for agentic SciCode suitability.
-2) **Part A — API summary** (stars, dates, releases, topics, description).
+2) **Part A — API summary** (stars, dates, releases, topics, description, derived signals).
 3) **Part B — Repository exploration** (README excerpt, languages, root listing, key manifest file excerpts, sample file paths from the git tree).
+4) **Part C — Task-local files** (e.g. presence and excerpt of `browsing_sources.md`, used for Error Diagnosis verification).
 
 ## How to use the evidence
 - **Domain classification** and **scientific computing relevance** must be justified using **Part B** (cite README lines, path patterns like `src/`, `tests/`, notebooks, domain-specific folders, dependency manifests) — not guesswork from the repo name alone.
-- **Agentic SciCode conversion** must be justified using **instruction.md + Part B**: e.g. clear entrypoints, runnable code, tests/benchmarks, modular structure, CLI/notebooks, data artifacts, or realistic bug-injection surfaces for Error Diagnosis.
+- **Agentic SciCode conversion** must be justified using **instruction.md + Part B**: clear entrypoints, runnable code, tests/benchmarks, modular structure, CLI/notebooks, data artifacts, or realistic bug-injection surfaces for Error Diagnosis.
+- For G1–G5 below, prefer the **derived signals** in Part A (computed deterministically from the API/tree). Do not contradict them without strong evidence.
 - If Part B is missing or too thin, lean **NEEDS_REVIEW** and say what extra files or pinning would be needed.
 
 ## Domains (same as SciCode)
@@ -563,11 +733,34 @@ The scientific domain should map plausibly to one of: physics, math, materials s
 - Result Interpretation
 - Error Diagnosis
 
-## Open-source repo requirements (evaluate from Part A + Part B + instruction)
-1) **Actively maintained**: recent `pushed_at`, not archived/disabled; corroborate with README/changelog signals if visible.
-2) **Stars**: **prefer** >= 500 stars. Below that is not an automatic fail but must be flagged and usually NEEDS_REVIEW unless other signals are exceptional.
-3) **Releases**: **prefer** at least one **non-draft** GitHub release with `published_at` **after 2024-12-31** (i.e. 2025+). If releases are missing or only old, flag risk and lean NEEDS_REVIEW unless stable tags are evident elsewhere in exploration.
-4) **Error Diagnosis** tasks: the task design should **fork a known-good release (or pinned tag/commit)**, then **inject a realistic bug** so solvers debug real code — not random trivia. If instruction.md implies Error Diagnosis but this pattern is impossible given the repo layout, REJECT or NEEDS_REVIEW with reasoning.
+## HARD REQUIREMENTS (G1–G3) — ALL MUST HOLD
+
+### G1. ACTIVE PYTHON OR R REPOSITORY
+The repository's PRIMARY language MUST be Python or R, AND the repo must be actively maintained (recent `pushed_at`, not archived/disabled). Use `primary_language` + `actively_maintained_heuristic` from Part A's derived signals. Reject if primary language is something else (C++/Rust/Go/JS/Julia/MATLAB/etc.) — bindings or thin wrappers do not count.
+
+### G2. CLEAR TEST SUITE PRESENT
+The repository MUST contain a clear, organized test suite. Acceptable evidence: a `tests/` or `test/` directory at root, a `testthat/` directory (R packages), `*_test.py` / `test_*.py` / `conftest.py` files, an R package `tests.R` etc. Use `tests_present` + `has_tests_dir` + `test_path_examples` from Part A. Reject if there is no organized test suite (notebooks alone do not satisfy).
+
+### G3. REPRODUCIBLE INSTALL VIA pip / conda / R install.packages
+The repository MUST be installable through one of: `pip install` (pyproject.toml / setup.py / requirements.txt / Pipfile), `conda install` or `conda env create` (environment.yml / conda.yml), or `R install.packages` (DESCRIPTION). Use `install_methods_detected` from Part A. Manifest presence is necessary but not sufficient — also confirm the README documents installation steps. Reject if no standard install path exists.
+
+## CONDITIONAL REQUIREMENTS
+
+### G4. TOOL ORCHESTRATION → PIPELINE CHAINS 3+ TOOLS
+Applies ONLY when primary or secondary task type is "Tool Orchestration". The repo's pipeline MUST naturally chain 3+ distinct tools or stages (e.g. a bioinformatics workflow alignment → variant calling → annotation, or a molecular dynamics pipeline preparation → simulation → analysis). Use `workflow_engines_detected` from Part A as a starting hint (snakemake / nextflow / cwl / dvc / airflow / Makefile / pipelines/ dirs), then confirm by reading README + paths for the actual sequence of tools. Reject if Tool Orchestration is requested but the project is a single library / single-stage tool.
+
+### G5. ERROR DIAGNOSIS → PINNED COMMIT + INJECTED BUG + browsing_sources.md
+Applies ONLY when primary or secondary task type is "Error Diagnosis". ALL of the following MUST hold:
+  (a) instruction.md (or task config) pins the repo to a known-good commit/tag/release.
+  (b) A specific, realistic bug is injected on top of that pinned base.
+  (c) `browsing_sources.md` exists in the task directory and documents the bug for reviewers — use Part C `browsing_sources_present` + excerpt.
+  (d) `browsing_sources.md` is REVIEWER-ONLY: it must NOT be referenced from instruction.md (Part C `referenced_in_instruction` must be false) so the agent does not see it.
+  (e) The bug is detectable through pipeline output (failing test, wrong numeric result, runtime error) — not pure cosmetic/style.
+Reject if Error Diagnosis is requested but any of (a)–(e) fails.
+
+## SOFT PREFERENCES (downgrade APPROVE → NEEDS_REVIEW when violated)
+- Stars >= 500
+- At least one non-draft release with `published_at` after 2024-12-31
 
 ## OUTPUT (JSON only)
 
@@ -604,6 +797,45 @@ The scientific domain should map plausibly to one of: physics, math, materials s
     "gaps_or_ambiguities": ["..."],
     "suggested_task_author_fixes": ["..."]
   }},
+  "hard_requirements": {{
+    "active_python_or_r_repo": {{
+      "satisfied": true|false|null,
+      "primary_language": "Python|R|other",
+      "actively_maintained": true|false|null,
+      "reasoning": "..."
+    }},
+    "clear_tests_present": {{
+      "satisfied": true|false|null,
+      "evidence": "concrete paths/frameworks observed",
+      "reasoning": "..."
+    }},
+    "reproducible_install": {{
+      "satisfied": true|false|null,
+      "install_methods": ["pip"|"conda"|"R install.packages"],
+      "manifests_seen": ["pyproject.toml", "..."],
+      "readme_documents_install": true|false|null,
+      "reasoning": "..."
+    }}
+  }},
+  "conditional_requirements": {{
+    "tool_orchestration_chains_3plus": {{
+      "applicable": true|false,
+      "satisfied": true|false|null,
+      "tools_or_stages_identified": ["..."],
+      "workflow_engines": ["..."],
+      "reasoning": "..."
+    }},
+    "error_diagnosis_setup": {{
+      "applicable": true|false,
+      "satisfied": true|false|null,
+      "pinned_commit_or_release": true|false|null,
+      "bug_described_in_browsing_sources": true|false|null,
+      "browsing_sources_md_present": true|false|null,
+      "browsing_sources_md_reviewer_only": true|false|null,
+      "bug_detectable_via_pipeline_output": true|false|null,
+      "reasoning": "..."
+    }}
+  }},
   "repo_health": {{
     "actively_maintained": true|false|null,
     "stargazers_count": null,
@@ -620,22 +852,25 @@ The scientific domain should map plausibly to one of: physics, math, materials s
   "red_flags": [],
   "overall_verdict": "APPROVE|REJECT|NEEDS_REVIEW",
   "confidence": 0.0-1.0,
-  "reasoning": "2-6 sentences; mention instruction.md + Part B explicitly"
+  "reasoning": "2-6 sentences; mention instruction.md + Part B + applicable G1–G5 explicitly"
 }}
 ```
 
 Decision hints:
-- REJECT if domain is not scientific (per evidence), or project is archived/disabled, or agentic task is not credible, or instruction.md cannot be executed/graded against this repo, or Error Diagnosis is requested but infeasible.
-- NEEDS_REVIEW if exploration is incomplete, stars/release preferences not met, or instruction/repo alignment is uncertain.
-- APPROVE only if domain + agentic fit are strong **with explicit evidence citations**, instruction.md is strong, and repo health meets or closely approximates preferences.
+- REJECT if any of: domain is not scientific (per evidence), project archived/disabled, G1/G2/G3 fails, applicable G4/G5 fails, agentic task not credible, instruction.md cannot be executed/graded against this repo.
+- NEEDS_REVIEW if: exploration is incomplete, any hard or applicable conditional requirement is `null`, soft preferences (stars/release) are unmet, or instruction/repo alignment is uncertain.
+- APPROVE only if: domain + agentic fit are strong with explicit evidence citations, instruction.md is strong, all G1–G3 are satisfied, every applicable conditional requirement is satisfied, soft preferences are met.
 
 Return JSON only.
 """
 
 
-def enforce_rules(result: dict[str, Any], bundle: dict[str, Any]) -> dict[str, Any]:
-    """Light guardrails; do not override explicit REJECT without cause."""
-    verdict = result.get("overall_verdict")
+def enforce_rules(
+    result: dict[str, Any],
+    bundle: dict[str, Any],
+    browsing: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Deterministic guardrails for G1-G5 + soft preferences."""
     repo_meta = bundle.get("repo") or {}
     archived = repo_meta.get("archived") is True
     disabled = repo_meta.get("disabled") is True
@@ -648,29 +883,114 @@ def enforce_rules(result: dict[str, Any], bundle: dict[str, Any]) -> dict[str, A
         )
         return result
 
-    stars = repo_meta.get("stargazers_count")
-    if isinstance(stars, int) and stars < 500 and verdict == "APPROVE":
-        result["overall_verdict"] = "NEEDS_REVIEW"
+    derived = derive_repo_signals(bundle)
+    hard = result.get("hard_requirements") or {}
+    cond = result.get("conditional_requirements") or {}
+    tt = result.get("task_type_classification") or {}
+    primary_type = tt.get("primary_type")
+    secondary_types = tt.get("secondary_types") if isinstance(tt.get("secondary_types"), list) else []
+
+    rejection_reasons: list[str] = []
+    review_reasons: list[str] = []
+
+    # G1: Active Python or R repo.
+    g1 = hard.get("active_python_or_r_repo", {})
+    g1_lang = derived["primary_language_is_python_or_r"]
+    g1_maint = _actively_maintained_heuristic(repo_meta)
+    if g1_lang is False:
+        rejection_reasons.append(
+            f"primary language is {derived['primary_language']!r}, not Python or R (G1)"
+        )
+    elif g1_maint is False:
+        rejection_reasons.append("repository is not actively maintained (G1)")
+    elif g1.get("satisfied") is False:
+        rejection_reasons.append(
+            f"G1 active Python/R repo failed per model: {g1.get('reasoning', '')}"
+        )
+    elif g1_lang is None or g1_maint is None:
+        review_reasons.append("primary-language or maintenance signal could not be verified (G1)")
+
+    # G2: Clear tests present.
+    g2 = hard.get("clear_tests_present", {})
+    if derived["tests"]["tests_present"] is False and g2.get("satisfied") is not True:
+        rejection_reasons.append("no organized test suite found (G2)")
+    elif g2.get("satisfied") is False:
+        rejection_reasons.append(f"G2 tests check failed per model: {g2.get('reasoning', '')}")
+
+    # G3: Reproducible install.
+    g3 = hard.get("reproducible_install", {})
+    if not derived["install"]["has_reproducible_install_manifest"] and g3.get("satisfied") is not True:
+        rejection_reasons.append(
+            "no pip/conda/R install manifest detected (G3)"
+        )
+    elif g3.get("satisfied") is False:
+        rejection_reasons.append(
+            f"G3 reproducible install failed per model: {g3.get('reasoning', '')}"
+        )
+    elif g3.get("readme_documents_install") is False:
+        review_reasons.append("install manifests exist but README does not document install (G3)")
+    elif g3.get("satisfied") is None:
+        review_reasons.append("install reproducibility could not be verified (G3)")
+
+    # G4: Tool Orchestration must chain 3+ tools.
+    is_tool_orch = primary_type == "Tool Orchestration" or "Tool Orchestration" in secondary_types
+    g4 = cond.get("tool_orchestration_chains_3plus", {})
+    g4_applicable = g4.get("applicable") if g4.get("applicable") is not None else is_tool_orch
+    if g4_applicable:
+        if g4.get("satisfied") is False:
+            rejection_reasons.append("Tool Orchestration task does not chain 3+ tools (G4)")
+        elif g4.get("satisfied") is None:
+            review_reasons.append("Tool Orchestration 3+ tool chain could not be verified (G4)")
+
+    # G5: Error Diagnosis setup.
+    is_err_diag = primary_type == "Error Diagnosis" or "Error Diagnosis" in secondary_types
+    g5 = cond.get("error_diagnosis_setup", {})
+    g5_applicable = g5.get("applicable") if g5.get("applicable") is not None else is_err_diag
+    if g5_applicable:
+        bs = browsing or {}
+        # Deterministic checks override the model where possible.
+        if bs.get("present") is False:
+            rejection_reasons.append(
+                "Error Diagnosis task is missing browsing_sources.md in the task directory (G5c)"
+            )
+        elif bs.get("referenced_in_instruction") is True:
+            rejection_reasons.append(
+                "browsing_sources.md is referenced from instruction.md, breaking reviewer-only "
+                "isolation (G5d)"
+            )
+        else:
+            for label, key in [
+                ("pinned commit/release", "pinned_commit_or_release"),
+                ("bug detectable via pipeline output", "bug_detectable_via_pipeline_output"),
+                ("bug described in browsing_sources.md", "bug_described_in_browsing_sources"),
+            ]:
+                if g5.get(key) is False:
+                    rejection_reasons.append(f"Error Diagnosis missing {label} (G5)")
+            if g5.get("satisfied") is None and not rejection_reasons:
+                review_reasons.append("Error Diagnosis setup could not be fully verified (G5)")
+
+    # Apply rejection / review aggregation.
+    if rejection_reasons:
+        result["overall_verdict"] = "REJECT"
         result["reasoning"] = (
-            "NEEDS_REVIEW: Star count is below the >=500 preference. "
+            f"REJECTED: {'; '.join(rejection_reasons)}. "
             + str(result.get("reasoning", ""))
         )
         return result
 
-    rh = result.get("repo_health", {})
-    if rh.get("has_release_post_2024") is False and verdict == "APPROVE":
-        result["overall_verdict"] = "NEEDS_REVIEW"
-        result["reasoning"] = (
-            "NEEDS_REVIEW: No release after 2024-12-31 detected in sampled GitHub releases; "
-            "confirm tagging policy or add an exception rationale. "
-            + str(result.get("reasoning", ""))
-        )
-        return result
+    # Soft preferences (only downgrade APPROVE).
+    if result.get("overall_verdict") == "APPROVE":
+        stars = repo_meta.get("stargazers_count")
+        rh = result.get("repo_health", {})
+        if isinstance(stars, int) and stars < 500:
+            review_reasons.append("star count below the >=500 preference")
+        if rh.get("has_release_post_2024") is False:
+            review_reasons.append("no release after 2024-12-31 in sampled GitHub releases")
 
-    if rh.get("actively_maintained") is False and verdict == "APPROVE":
+    if review_reasons and result.get("overall_verdict") == "APPROVE":
         result["overall_verdict"] = "NEEDS_REVIEW"
         result["reasoning"] = (
-            "NEEDS_REVIEW: Repo does not appear actively maintained from metadata. "
+            f"NEEDS_REVIEW: {'; '.join(review_reasons)}. "
             + str(result.get("reasoning", ""))
         )
 
@@ -689,6 +1009,25 @@ def screen_task_github(
     print(f"  Fetching GitHub metadata + repository exploration for {owner}/{repo}...")
     bundle = fetch_repo_bundle(owner, repo, token, explore_budget=explore_budget)
     repo_context = build_screening_context(bundle)
+    browsing = detect_browsing_sources(task_dir)
+
+    browsing_block_lines = [
+        "## Part C — Task-local files",
+        "",
+        f"- `browsing_sources.md` present in task dir: **{browsing['present']}**",
+        f"- referenced from instruction.md: **{browsing['referenced_in_instruction']}** "
+        "(must be False to remain reviewer-only)",
+        f"- char count: {browsing['char_count']}",
+    ]
+    if browsing.get("excerpt"):
+        browsing_block_lines.extend([
+            "",
+            "### browsing_sources.md excerpt (reviewer-only)",
+            "```markdown",
+            browsing["excerpt"],
+            "```",
+        ])
+    browsing_block = "\n".join(browsing_block_lines)
 
     prompt = SCREENING_PROMPT.format(
         task_name=task_name,
@@ -698,7 +1037,8 @@ def screen_task_github(
     )
     user_content = (
         f"{prompt}\n\n## instruction.md (verbatim)\n\n{instruction}\n\n"
-        f"## Repository material for screening\n\n{repo_context}"
+        f"## Repository material for screening\n\n{repo_context}\n\n"
+        f"{browsing_block}"
     )
 
     print(f"  Sending to {model} for evaluation...")
@@ -732,6 +1072,8 @@ def screen_task_github(
         "repo": repo,
         "model_used": model,
         "github_api_summary": bundle,
+        "derived_signals": derive_repo_signals(bundle),
+        "browsing_sources": browsing,
         "exploration_stats": {
             "readme_chars": len(exp.get("readme_excerpt") or ""),
             "manifest_excerpts": sorted((exp.get("file_excerpts") or {}).keys()),
@@ -742,7 +1084,7 @@ def screen_task_github(
 
     if not result.get("error"):
         enrich_repo_health_from_api(result, bundle)
-        result = enforce_rules(result, bundle)
+        result = enforce_rules(result, bundle, browsing=browsing)
     return result
 
 
@@ -992,6 +1334,80 @@ def generate_markdown_report(results: list[dict[str, Any]]) -> str:
         lines.append("")
         if rh.get("reasoning"):
             lines.append(str(rh["reasoning"]).strip())
+            lines.append("")
+
+        # Hard requirements G1-G3
+        hard = r.get("hard_requirements") or {}
+        derived = (meta.get("derived_signals") or {})
+        lines.append("#### Hard requirements (G1-G3)")
+        lines.append("")
+        g1 = hard.get("active_python_or_r_repo", {})
+        g2 = hard.get("clear_tests_present", {})
+        g3 = hard.get("reproducible_install", {})
+        lines.append("| Requirement | Status | Evidence |")
+        lines.append("|-------------|--------|----------|")
+        lines.append(
+            f"| **G1** Active Python/R repo | {_yes_no_unknown(g1.get('satisfied'))} | "
+            f"primary lang: `{derived.get('primary_language', '?')}`, "
+            f"maintained={_yes_no_unknown(g1.get('actively_maintained'))} |"
+        )
+        tests_info = derived.get("tests") or {}
+        lines.append(
+            f"| **G2** Clear tests present | {_yes_no_unknown(g2.get('satisfied'))} | "
+            f"has_tests_dir={tests_info.get('has_tests_dir')}, "
+            f"examples={tests_info.get('test_path_examples', [])[:3]} |"
+        )
+        install_info = derived.get("install") or {}
+        lines.append(
+            f"| **G3** Reproducible install | {_yes_no_unknown(g3.get('satisfied'))} | "
+            f"methods={install_info.get('methods_detected', [])}, "
+            f"readme_documents_install={_yes_no_unknown(g3.get('readme_documents_install'))} |"
+        )
+        lines.append("")
+        for label, req in [("G1", g1), ("G2", g2), ("G3", g3)]:
+            if req.get("reasoning"):
+                lines.append(f"- **{label}:** {str(req['reasoning']).strip()}")
+        lines.append("")
+
+        # Conditional requirements G4 (Tool Orchestration), G5 (Error Diagnosis)
+        cond = r.get("conditional_requirements") or {}
+        g4 = cond.get("tool_orchestration_chains_3plus", {})
+        g5 = cond.get("error_diagnosis_setup", {})
+        if g4.get("applicable") or g5.get("applicable"):
+            lines.append("#### Conditional requirements")
+            lines.append("")
+            if g4.get("applicable"):
+                tools = g4.get("tools_or_stages_identified") or []
+                engines = g4.get("workflow_engines") or []
+                lines.append(
+                    f"- **G4** Tool Orchestration chains 3+ tools: "
+                    f"{_yes_no_unknown(g4.get('satisfied'))}"
+                )
+                if engines:
+                    lines.append(f"  - workflow engines: {', '.join(str(e) for e in engines)}")
+                if tools:
+                    lines.append(f"  - tools/stages identified: {', '.join(str(t) for t in tools)}")
+                if g4.get("reasoning"):
+                    lines.append(f"  - {str(g4['reasoning']).strip()}")
+            if g5.get("applicable"):
+                bs_meta = meta.get("browsing_sources") or {}
+                lines.append(
+                    f"- **G5** Error Diagnosis setup: "
+                    f"{_yes_no_unknown(g5.get('satisfied'))}"
+                )
+                lines.append(
+                    f"  - pinned commit/release: {_yes_no_unknown(g5.get('pinned_commit_or_release'))}"
+                )
+                lines.append(
+                    f"  - bug detectable via pipeline output: "
+                    f"{_yes_no_unknown(g5.get('bug_detectable_via_pipeline_output'))}"
+                )
+                lines.append(
+                    f"  - browsing_sources.md present: {_yes_no_unknown(bs_meta.get('present'))} "
+                    f"(referenced_in_instruction={_yes_no_unknown(bs_meta.get('referenced_in_instruction'))})"
+                )
+                if g5.get("reasoning"):
+                    lines.append(f"  - {str(g5['reasoning']).strip()}")
             lines.append("")
 
         # Criteria scores

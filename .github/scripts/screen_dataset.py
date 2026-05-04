@@ -3,7 +3,18 @@
 Dataset Screening QC for SciCode Benchmark
 
 Evaluates whether a task's dataset bundle in data/ plus instruction.md is suitable
-for conversion into a SciCode-style task, with explicit task-type and recency checks.
+for conversion into a SciCode-style task.
+
+Hard requirements enforced (all must hold for APPROVE):
+    D1. Dataset is publicly accessible without auth (or via documented free-account API)
+    D2. Schema is described on the source landing page
+    D3. Public leaderboard and prior solutions exist for difficulty calibration
+    D4. Dataset published 2020 or later
+    D5. instruction.md includes a data dictionary with column semantics
+    D6. Result Interpretation tasks have published academic papers analyzing the dataset
+
+Soft preference (downgrades APPROVE → NEEDS_REVIEW when violated):
+    - Top public solution is >=12 months old (stability / leakage hygiene)
 
 Usage:
     python screen_dataset.py --task-dir tasks/my_task
@@ -224,27 +235,43 @@ Use these exact labels in your output.
 
 ---
 
-## DATASET RECENCY + LEAKAGE RULE
+## HARD REQUIREMENTS (D1–D6) — ALL MUST HOLD
 
-The dataset should satisfy:
-1) Published in 2020 or later (hard requirement)
-2) If it is a Kaggle competition, prefer competitions closed >= 12 months ago to reduce public-solution leakage risk
+Rely on instruction.md, dataset metadata files, README/data dictionary files, dataset URLs, and any leaderboard/citation hints in the supplied context. You do not have web access — when evidence is absent rather than negative, mark `satisfied: null` (treat as NEEDS_REVIEW); only mark `satisfied: false` when there is positive evidence the requirement is violated.
 
-Interpretation:
-- If publication year is clearly < 2020 => REJECT
-- If publication date cannot be established => NEEDS_REVIEW
-- If competition closed recently (< 12 months) => add a leakage-risk red flag and generally NEEDS_REVIEW unless strong mitigation is present
+### D1. PUBLIC ACCESSIBILITY
+The dataset MUST be publicly available without authentication, OR available via a documented free-account API (e.g., Kaggle API with a free account, NCBI/ENA via free token, HuggingFace public datasets). Reject if access requires paid licenses, restricted credentials, institutional approval, application/IRB gates, or a closed-data agreement.
+
+### D2. SCHEMA DESCRIBED ON SOURCE LANDING PAGE
+The dataset's source landing page (Kaggle dataset/competition page, Zenodo record, HuggingFace dataset card, journal supplement, etc.) MUST describe the schema — column names with types/units/semantics, file layout, etc. Look for: a referenced data dictionary, a schema section in metadata files, or an explicit citation to the landing page in instruction.md asserting that columns are documented there. Reject if the schema is undocumented at source.
+
+### D3. PUBLIC LEADERBOARD + PRIOR SOLUTIONS EXIST
+A public leaderboard or comparable benchmark of prior solutions MUST exist so task difficulty can be calibrated against what non-frontier methods achieve (Kaggle competition leaderboard, paperswithcode benchmark, OpenML run history, published baselines with reported metrics, etc.). Reject if there is no external reference performance to anchor difficulty.
+
+### D4. DATASET PUBLISHED 2020 OR LATER
+Dataset's original publication/release date MUST be 2020 or later. Older datasets risk being in pretraining corpora and produce noisier evaluation signal. If the publication year is clearly < 2020, REJECT. If unknown, mark `satisfied: null`.
+
+### D5. DATA DICTIONARY + COLUMN SEMANTICS IN instruction.md
+instruction.md (specifically its `input_data` / dataset description section, if structured) MUST include a data dictionary covering column names, types, units, allowed values, and what each column means semantically. A bare CSV path or a vague "dataset has features and a target" line is NOT sufficient. Reject if column semantics are missing from instruction.md (even if they exist on the source landing page — they need to be embedded in the task as well).
+
+### D6. RESULT INTERPRETATION TASKS REQUIRE ANALYTIC LITERATURE
+This requirement applies ONLY when the primary or secondary task type is "Result Interpretation". When it does apply, the dataset MUST have published academic papers that analyze it — providing ground-truth scientific interpretations to grade against. Look for citations, references in instruction.md, or PDFs in data/ that constitute prior analyses of this dataset. Reject if Result Interpretation is required but no analytic literature is referenced. If the task is not Result Interpretation, mark `applicable: false` and `satisfied: true` (vacuously).
 
 ---
 
-## EVALUATION CRITERIA
+## SOFT PREFERENCE: TOP-SOLUTION RECENCY
 
-Assess:
+For competitions or benchmarks: PREFER cases where the top public solution is ≥ 12 months old (stability / leakage hygiene). If the top public solution is < 12 months old, do NOT reject — instead push to NEEDS_REVIEW and add a leakage-risk red flag. This is about the age of the BEST PUBLISHED SOLUTION, not the competition close date — solutions can keep being published after a competition closes.
+
+---
+
+## QUALITY CRITERIA (SCORED 1–5)
+
 1) Task type fit: maps cleanly to at least one required task type
 2) Scientific coding depth: requires non-trivial scientific reasoning/coding (not simple EDA only)
 3) Data adequacy: provided dataset assets appear sufficient for the requested task
 4) Reproducibility: can a solver reasonably execute and validate outputs from available data/instructions
-5) Leakage risk: chance that public solutions/leaderboards make the task trivial
+5) Leakage risk: chance that public solutions/leaderboards make the task trivial (level: low|medium|high)
 
 ---
 
@@ -261,13 +288,57 @@ Assess:
   }},
   "dataset_recency": {{
     "dataset_name": "best inferred name",
-    "source_platform": "kaggle|other|unknown",
+    "source_platform": "kaggle|huggingface|zenodo|other|unknown",
+    "source_url": "URL if found in instruction.md/metadata, else null",
     "publication_date": "YYYY-MM-DD or YYYY or null",
     "published_2020_or_later": true|false|null,
     "is_competition": true|false|null,
-    "competition_close_date": "YYYY-MM-DD or null",
-    "closed_12m_or_more": true|false|null,
+    "top_public_solution_date": "YYYY-MM-DD or null",
+    "top_solution_12m_or_older": true|false|null,
     "reasoning": "how you inferred this"
+  }},
+  "hard_requirements": {{
+    "public_access": {{
+      "satisfied": true|false|null,
+      "access_mode": "open|free_account_api|paid|restricted|unknown",
+      "reasoning": "..."
+    }},
+    "schema_documented_on_source": {{
+      "satisfied": true|false|null,
+      "evidence": "where the schema is documented (e.g., 'Kaggle dataset card column descriptions', 'README.md in data/')",
+      "reasoning": "..."
+    }},
+    "leaderboard_and_priors_exist": {{
+      "satisfied": true|false|null,
+      "leaderboard_url_or_reference": "URL or citation if any",
+      "prior_solutions_evidence": "e.g., 'Kaggle public kernels', 'paperswithcode benchmark', 'baseline reported in instruction.md'",
+      "reasoning": "..."
+    }},
+    "dataset_published_2020_or_later": {{
+      "satisfied": true|false|null,
+      "reasoning": "..."
+    }},
+    "data_dictionary_in_instruction": {{
+      "satisfied": true|false|null,
+      "covers_column_names": true|false,
+      "covers_types": true|false,
+      "covers_units_or_allowed_values": true|false,
+      "covers_semantics": true|false,
+      "reasoning": "..."
+    }},
+    "result_interp_has_analytic_literature": {{
+      "applicable": true|false,
+      "satisfied": true|false|null,
+      "literature_evidence": "list of papers/PDFs/citations or null",
+      "reasoning": "..."
+    }}
+  }},
+  "soft_preferences": {{
+    "top_solution_12m_or_older": {{
+      "applicable": true|false,
+      "satisfied": true|false|null,
+      "reasoning": "..."
+    }}
   }},
   "criteria": {{
     "task_type_fit": {{"satisfied": true|false, "score": 1-5, "reasoning": "..."}},
@@ -294,20 +365,26 @@ Assess:
 
 ## DECISION RULES
 
-- REJECT if:
-  - task does not fit any required task type, OR
-  - dataset publication is clearly before 2020, OR
-  - scientific coding depth is weak (score <= 2), OR
-  - data adequacy is poor (score <= 2)
+- REJECT if any of:
+  - Task does not fit any required task type
+  - D1 public accessibility fails (paid/restricted/closed)
+  - D2 schema is not documented on the source landing page
+  - D3 no public leaderboard or prior solutions exist for difficulty calibration
+  - D4 dataset publication is clearly before 2020
+  - D5 instruction.md lacks a data dictionary with column semantics
+  - D6 task is Result Interpretation but no analytic literature is referenced
+  - Scientific coding depth score <= 2
+  - Data adequacy score <= 2
 - NEEDS_REVIEW if:
-  - publication date is unknown/ambiguous, OR
-  - competition appears closed < 12 months, OR
-  - evidence is mixed and one key criterion is uncertain
+  - Any hard requirement is `null` (insufficient evidence either way)
+  - Top public solution is < 12 months old (soft preference violated)
+  - Evidence is mixed and one key criterion is uncertain
 - APPROVE if:
-  - fits at least one required task type,
-  - publication is 2020+,
-  - key criteria scores are >= 3,
-  - leakage risk is low or mitigated
+  - Fits at least one required task type
+  - All D1–D6 are satisfied (D6 may be vacuous when not Result Interpretation)
+  - Quality criteria scores >= 3
+  - Leakage risk is low or mitigated
+  - Top public solution is >= 12 months old (or not a competition)
 
 Return JSON only.
 """
@@ -337,41 +414,99 @@ def enforce_rules(result: dict[str, Any]) -> dict[str, Any]:
             type_info["reasoning"] = "Normalized by deterministic validation of task type labels."
     result["task_type_classification"] = type_info
 
-    task_fit = inferred_task_fit
-    recency = result.get("dataset_recency", {}).get("published_2020_or_later")
-    leak_recent = result.get("dataset_recency", {}).get("closed_12m_or_more")
-    is_comp = result.get("dataset_recency", {}).get("is_competition")
+    hard = result.get("hard_requirements", {}) or {}
+    soft = result.get("soft_preferences", {}) or {}
+    recency_info = result.get("dataset_recency", {}) or {}
 
-    # Must map to required type.
-    if task_fit is False:
+    rejection_reasons: list[str] = []
+    review_reasons: list[str] = []
+
+    # Task-type gate.
+    if inferred_task_fit is False:
+        rejection_reasons.append("task does not fit any required SciCode task type")
+
+    # D1: public accessibility.
+    d1 = hard.get("public_access", {})
+    if d1.get("satisfied") is False:
+        rejection_reasons.append(
+            f"dataset is not publicly accessible (access_mode={d1.get('access_mode', 'unknown')})"
+        )
+    elif d1.get("satisfied") is None:
+        review_reasons.append("public accessibility could not be verified")
+
+    # D2: schema documented on source landing page.
+    d2 = hard.get("schema_documented_on_source", {})
+    if d2.get("satisfied") is False:
+        rejection_reasons.append("schema is not documented on the source landing page")
+    elif d2.get("satisfied") is None:
+        review_reasons.append("source-page schema documentation could not be verified")
+
+    # D3: leaderboard / prior solutions exist for calibration.
+    d3 = hard.get("leaderboard_and_priors_exist", {})
+    if d3.get("satisfied") is False:
+        rejection_reasons.append("no public leaderboard or prior solutions for difficulty calibration")
+    elif d3.get("satisfied") is None:
+        review_reasons.append("existence of public leaderboard / prior solutions could not be verified")
+
+    # D4: dataset published 2020 or later.
+    # Prefer the structured hard-requirement field; fall back to dataset_recency for back-compat.
+    d4 = hard.get("dataset_published_2020_or_later", {})
+    pub_2020 = d4.get("satisfied")
+    if pub_2020 is None:
+        pub_2020 = recency_info.get("published_2020_or_later")
+    if pub_2020 is False:
+        rejection_reasons.append("dataset appears published before 2020")
+    elif pub_2020 is None:
+        review_reasons.append("dataset publication date could not be verified")
+
+    # D5: data dictionary present in instruction.md.
+    d5 = hard.get("data_dictionary_in_instruction", {})
+    if d5.get("satisfied") is False:
+        rejection_reasons.append("instruction.md lacks a data dictionary with column semantics")
+    elif d5.get("satisfied") is None:
+        review_reasons.append("data dictionary completeness in instruction.md could not be verified")
+
+    # D6: Result Interpretation tasks need analytic literature.
+    d6 = hard.get("result_interp_has_analytic_literature", {})
+    is_result_interp = (
+        primary_type == "Result Interpretation"
+        or "Result Interpretation" in secondary_types
+    )
+    # If applicability flag is missing, infer from task type.
+    d6_applicable = d6.get("applicable")
+    if d6_applicable is None:
+        d6_applicable = is_result_interp
+    if d6_applicable:
+        if d6.get("satisfied") is False:
+            rejection_reasons.append(
+                "Result Interpretation task has no published academic papers analyzing the dataset"
+            )
+        elif d6.get("satisfied") is None:
+            review_reasons.append(
+                "analytic literature for Result Interpretation task could not be verified"
+            )
+
+    # Soft preference: top public solution >= 12 months old.
+    top_pref = soft.get("top_solution_12m_or_older", {})
+    is_competition = recency_info.get("is_competition")
+    if top_pref.get("applicable") or is_competition is True:
+        if top_pref.get("satisfied") is False:
+            review_reasons.append(
+                "top public solution appears <12 months old (leakage hygiene preference)"
+            )
+
+    # Apply verdict adjustments. Rejection always wins; otherwise downgrade APPROVE to NEEDS_REVIEW.
+    if rejection_reasons:
         result["overall_verdict"] = "REJECT"
         result["reasoning"] = (
-            "REJECTED: Task does not fit any required SciCode task type. "
+            f"REJECTED: {'; '.join(rejection_reasons)}. "
             + result.get("reasoning", "")
         )
-
-    # Hard requirement: published in 2020 or later.
-    if recency is False:
-        result["overall_verdict"] = "REJECT"
-        result["reasoning"] = (
-            "REJECTED: Dataset appears published before 2020, violating recency policy. "
-            + result.get("reasoning", "")
-        )
-
-    # If unknown recency, force review.
-    if recency is None and result.get("overall_verdict") == "APPROVE":
+    elif review_reasons and result.get("overall_verdict") == "APPROVE":
         result["overall_verdict"] = "NEEDS_REVIEW"
         result["reasoning"] = (
-            "NEEDS_REVIEW: Dataset publication date could not be verified. "
+            f"NEEDS_REVIEW: {'; '.join(review_reasons)}. "
             + result.get("reasoning", "")
-        )
-
-    # Leakage preference for competitions newer than 12 months.
-    if is_comp is True and leak_recent is False and result.get("overall_verdict") == "APPROVE":
-        result["overall_verdict"] = "NEEDS_REVIEW"
-        result["reasoning"] = (
-            "NEEDS_REVIEW: Competition seems closed less than 12 months ago; "
-            "check leakage-risk mitigations. " + result.get("reasoning", "")
         )
 
     return result
@@ -488,10 +623,13 @@ def generate_markdown_report(results: list[dict[str, Any]]) -> str:
         lines.append(f"- **Primary type:** {type_info.get('primary_type', 'unknown')}")
         lines.append(f"- **Secondary types:** {', '.join(type_info.get('secondary_types', [])) or 'none'}")
         lines.append(f"- **Fits required type:** {type_info.get('fits_required_type')}")
+        lines.append(f"- **Source platform:** {recency.get('source_platform', 'unknown')}")
+        if recency.get("source_url"):
+            lines.append(f"- **Source URL:** {recency.get('source_url')}")
         lines.append(f"- **Publication date:** {recency.get('publication_date')}")
-        lines.append(f"- **Published 2020+:** {recency.get('published_2020_or_later')}")
         lines.append(f"- **Competition:** {recency.get('is_competition')}")
-        lines.append(f"- **Closed >=12m:** {recency.get('closed_12m_or_more')}")
+        lines.append(f"- **Top public solution date:** {recency.get('top_public_solution_date')}")
+        lines.append(f"- **Top solution >=12m old:** {recency.get('top_solution_12m_or_older')}")
         lines.append("")
 
         lines.append("#### Data Inventory")
@@ -500,6 +638,84 @@ def generate_markdown_report(results: list[dict[str, Any]]) -> str:
         lines.append(f"- PDF files: {', '.join(inventory.get('pdf_files', [])) or 'none'}")
         lines.append(f"- Metadata files: {', '.join(inventory.get('metadata_files', [])) or 'none'}")
         lines.append("")
+
+        # Hard requirements D1–D6
+        hard = r.get("hard_requirements", {}) or {}
+        lines.append("#### Hard Requirements")
+        lines.append("")
+
+        def _mark(val: Any) -> str:
+            return {True: "✓", False: "✗", None: "?"}.get(val, "?")
+
+        d1 = hard.get("public_access", {})
+        lines.append(
+            f"- **D1 Public access:** {_mark(d1.get('satisfied'))} "
+            f"(mode: `{d1.get('access_mode', 'unknown')}`)"
+        )
+        if d1.get("reasoning"):
+            lines.append(f"  - {d1['reasoning']}")
+
+        d2 = hard.get("schema_documented_on_source", {})
+        lines.append(f"- **D2 Schema on source page:** {_mark(d2.get('satisfied'))}")
+        if d2.get("evidence"):
+            lines.append(f"  - evidence: {d2['evidence']}")
+        if d2.get("reasoning"):
+            lines.append(f"  - {d2['reasoning']}")
+
+        d3 = hard.get("leaderboard_and_priors_exist", {})
+        lines.append(f"- **D3 Leaderboard + prior solutions:** {_mark(d3.get('satisfied'))}")
+        if d3.get("leaderboard_url_or_reference"):
+            lines.append(f"  - leaderboard: {d3['leaderboard_url_or_reference']}")
+        if d3.get("prior_solutions_evidence"):
+            lines.append(f"  - prior solutions: {d3['prior_solutions_evidence']}")
+        if d3.get("reasoning"):
+            lines.append(f"  - {d3['reasoning']}")
+
+        d4 = hard.get("dataset_published_2020_or_later", {})
+        d4_status = d4.get("satisfied", recency.get("published_2020_or_later"))
+        lines.append(f"- **D4 Published 2020+:** {_mark(d4_status)}")
+        if d4.get("reasoning"):
+            lines.append(f"  - {d4['reasoning']}")
+
+        d5 = hard.get("data_dictionary_in_instruction", {})
+        lines.append(f"- **D5 Data dictionary in instruction.md:** {_mark(d5.get('satisfied'))}")
+        coverage = []
+        if d5.get("covers_column_names"): coverage.append("names")
+        if d5.get("covers_types"): coverage.append("types")
+        if d5.get("covers_units_or_allowed_values"): coverage.append("units/values")
+        if d5.get("covers_semantics"): coverage.append("semantics")
+        if coverage:
+            lines.append(f"  - covers: {', '.join(coverage)}")
+        if d5.get("reasoning"):
+            lines.append(f"  - {d5['reasoning']}")
+
+        d6 = hard.get("result_interp_has_analytic_literature", {})
+        if d6.get("applicable"):
+            lines.append(f"- **D6 Result-Interp analytic literature:** {_mark(d6.get('satisfied'))}")
+            if d6.get("literature_evidence"):
+                lines.append(f"  - evidence: {d6['literature_evidence']}")
+            if d6.get("reasoning"):
+                lines.append(f"  - {d6['reasoning']}")
+        else:
+            lines.append("- **D6 Result-Interp analytic literature:** n/a (not a Result Interpretation task)")
+        lines.append("")
+
+        # Soft preferences
+        soft = r.get("soft_preferences", {}) or {}
+        top_pref = soft.get("top_solution_12m_or_older", {})
+        if top_pref:
+            lines.append("#### Soft Preferences")
+            lines.append("")
+            applicable = top_pref.get("applicable", recency.get("is_competition") is True)
+            if applicable:
+                lines.append(
+                    f"- **Top public solution >=12m old:** {_mark(top_pref.get('satisfied'))}"
+                )
+                if top_pref.get("reasoning"):
+                    lines.append(f"  - {top_pref['reasoning']}")
+            else:
+                lines.append("- Top-solution age preference not applicable.")
+            lines.append("")
 
         lines.append("#### Criteria")
         lines.append("")
