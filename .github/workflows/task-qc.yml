@@ -149,15 +149,15 @@ jobs:
               echo "  ✓ tests/ directory exists"
             fi
 
-            # 5. data/ directory with at least one PDF
+            # 5. data/ directory with at least one file (pdf, md, csv, or other data files)
             if [ ! -d "$TASK_DIR/data" ]; then
-              ERRORS="$ERRORS\n  - Missing data/ directory (must contain research paper PDFs)"
+              ERRORS="$ERRORS\n  - Missing data/ directory (must contain data files like PDFs, CSVs, or markdown)"
             else
-              PDF_COUNT=$(find "$TASK_DIR/data" -name '*.pdf' | wc -l | tr -d ' ')
-              if [ "$PDF_COUNT" -eq 0 ]; then
-                ERRORS="$ERRORS\n  - data/ directory has no PDF files"
+              FILE_COUNT=$(find "$TASK_DIR/data" -type f \( -name '*.pdf' -o -name '*.md' -o -name '*.csv' -o -name '*.json' -o -name '*.txt' -o -name '*.xml' -o -name '*.yaml' -o -name '*.yml' \) | wc -l | tr -d ' ')
+              if [ "$FILE_COUNT" -eq 0 ]; then
+                ERRORS="$ERRORS\n  - data/ directory has no data files (expected pdf, md, csv, json, txt, xml, or yaml)"
               else
-                echo "  ✓ data/ exists with $PDF_COUNT PDF(s)"
+                echo "  ✓ data/ exists with $FILE_COUNT data file(s)"
               fi
             fi
 
