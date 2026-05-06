@@ -8,7 +8,15 @@ Expects per task:
   - data/problem.md — authored scenario statement
   - data/* — reference material (CSV, MD, PDF, JSON, etc.; anything except problem.md at data/ root)
 
-Hard requirements enforced (all must hold for APPROVE):
+Primary criteria (determine APPROVE/REJECT):
+    - Domain fit: must be within SciCode scientific scope
+    - Agentic SciCode fit: score > 2 required
+    - E1 score: realistic self-authored scenario score > 2
+    - E2 score: browsing_sources completeness score > 2
+    - E3 score: data grounding/consistency score > 2
+    - E4 score: well-understood sub-discipline score > 2
+
+Additional gates (E1-E4 satisfied checks) provide extra context but do not directly reject:
     E1. Realistic, self-authored scenario (not a textbook problem, not a copy-paste of
         a public benchmark; the expert IS the source).
     E2. browsing_sources.md documents: (a) the sub-discipline, (b) the real research
@@ -21,6 +29,10 @@ Hard requirements enforced (all must hold for APPROVE):
     E4. The scenario stays inside a well-understood sub-discipline a domain expert
         reviewer can fact-check — no novel inventions / speculative mechanisms /
         unverifiable claims.
+
+When additional gates fail or are uncertain, they trigger NEEDS_REVIEW for human
+oversight but do not outright reject the task. Only primary criteria failures
+cause rejection.
 
 Usage:
     export OPENAI_API_KEY=...
@@ -227,26 +239,40 @@ Assess whether instruction.md + task-root browsing_sources.md + data/problem.md 
 
 ---
 
-## EXPERT-SCENARIO HARD REQUIREMENTS (E1–E4) — ALL MUST HOLD
+## PRIMARY CRITERIA — THESE DETERMINE APPROVE vs REJECT
+
+The following criteria are scored 1-5. A score <= 2 on any of these causes REJECT.
+
+1. **Domain fit**: Must be within SciCode scientific scope (physics, math, materials, biology, chemistry, interdisciplinary)
+2. **Agentic SciCode fit**: Score 1-5, must be > 2
+3. **E1 score**: Realistic self-authored scenario quality, must be > 2
+4. **E2 score**: browsing_sources completeness quality, must be > 2
+5. **E3 score**: Data grounding/consistency quality, must be > 2
+6. **E4 score**: Well-understood sub-discipline quality, must be > 2
+
+---
+
+## ADDITIONAL GATES (E1–E4) — FOR EXTRA CLARITY
+
+These gates provide additional context and quality signals but do NOT directly cause rejection. When any gate fails or is uncertain, the task moves to NEEDS_REVIEW for human oversight. Only the primary criteria (scores) determine APPROVE vs REJECT.
 
 ### E1. REALISTIC SELF-AUTHORED SCENARIO (NOT A TEXTBOOK PROBLEM)
-The author IS the source. The scenario must read like a realistic research/engineering situation a practitioner could plausibly face — NOT a textbook exercise, NOT a homework problem, NOT a verbatim copy from a public benchmark, NOT a thinly disguised standard example. Look for: situational framing (a specific lab, instrument, study, hypothesis), realistic noise/messiness, decision points a practitioner would face. Reject if data/problem.md reads like "compute X from Y using formula Z" with no situational realism, or paraphrases a famous textbook problem.
+The author IS the source. The scenario should read like a realistic research/engineering situation a practitioner could plausibly face — NOT a textbook exercise, NOT a homework problem, NOT a verbatim copy from a public benchmark, NOT a thinly disguised standard example. Look for: situational framing (a specific lab, instrument, study, hypothesis), realistic noise/messiness, decision points a practitioner would face.
 
 ### E2. browsing_sources.md DOCUMENTS SUB-DISCIPLINE + REAL WORKFLOW + AGENT NECESSITY
-browsing_sources.md MUST explicitly cover all three:
+browsing_sources.md SHOULD explicitly cover all three:
   (a) **Sub-discipline** — the specific scientific sub-field is named (e.g., "single-molecule fluorescence spectroscopy", "homogeneous catalysis kinetics", "DFT for solid-state band-structure", "phylogenetic tree reconstruction"). Vague labels like "physics" or "ML" don't satisfy.
   (b) **Real research workflow being emulated** — names the actual workflow practitioners use (instruments, pipelines, common analysis stages) that the scenario emulates.
   (c) **Why an AI agent is needed** — explicitly justifies why this problem requires an AI agent (multi-step reasoning, code + numerical work + judgment), not just a clever spreadsheet, single SQL query, or off-the-shelf calculator.
-Reject if any of (a)/(b)/(c) is missing or only implied.
 
 ### E3. DATA GROUNDED IN PHYSICAL REALITY + INTERNALLY CONSISTENT
-All "data" — numbers in problem.md, reference CSVs/tables, parameters in equations — must be:
+All "data" — numbers in problem.md, reference CSVs/tables, parameters in equations — should be:
   (a) **Plausible** for the claimed physical / biological / chemical setting (units, orders of magnitude, dynamic ranges, signs match conventions in the sub-field).
   (b) **Internally consistent** if invented: a rate constant matches the mechanism it describes; equilibrium constants and concentrations agree; reported lifetimes/rates obey k*tau ~ 1; energies and temperatures imply reasonable Boltzmann factors; molecular weights and densities agree with reported volumes; signal-to-noise levels match instrument claims.
-Cite at least one specific check you actually performed (e.g., "the Arrhenius pre-factor of 1e13 s^-1 is consistent with the unimolecular dissociation framing"). Reject if numbers are physically implausible, inconsistent with each other, or violate the claimed mechanism.
+Cite at least one specific check you actually performed (e.g., "the Arrhenius pre-factor of 1e13 s^-1 is consistent with the unimolecular dissociation framing").
 
 ### E4. WELL-UNDERSTOOD SUB-DISCIPLINE — REVIEWER CAN FACT-CHECK
-The scenario MUST sit inside a well-understood sub-discipline that a domain-expert reviewer can fact-check against established literature or textbooks. Reject if the task relies on:
+The scenario SHOULD sit inside a well-understood sub-discipline that a domain-expert reviewer can fact-check against established literature or textbooks. Flag if the task relies on:
   - Novel inventions (a made-up reaction mechanism, a fictional protein family, a hypothetical particle, a speculative material)
   - Frontier/contested topics where no consensus exists
   - Combinations of niches so obscure that no reviewer could verify without original research
@@ -315,9 +341,27 @@ Name the sub-discipline and confirm it is mature/well-understood.
 ```
 
 Decision hints:
-- **REJECT** if not scientifically in scope, not agentically viable, or any of E1–E4 fails outright.
-- **NEEDS_REVIEW** if any of E1–E4 is borderline, browsing_sources.md is incomplete on (a)/(b)/(c), numerical consistency could not be fully checked, or sub-discipline is uncertain.
-- **APPROVE** only if domain + agentic fit are strong AND all of E1–E4 are satisfied with concrete evidence.
+
+Primary criteria determine APPROVE vs REJECT. Additional gates (E1-E4 satisfied checks) provide context and may trigger NEEDS_REVIEW but do not directly reject.
+
+- **REJECT** if any PRIMARY criterion fails:
+  - Domain does not fit SciCode scientific scope (fits_scicode_scientific_domain = false)
+  - Agentic SciCode fit score <= 2
+  - E1 score <= 2 (realistic self-authored scenario)
+  - E2 score <= 2 (browsing_sources completeness)
+  - E3 score <= 2 (data grounding/consistency)
+  - E4 score <= 2 (well-understood sub-discipline)
+
+- **NEEDS_REVIEW** if:
+  - Any additional gate (E1-E4 satisfied) is `false` or `null`
+  - browsing_sources.md is incomplete on (a)/(b)/(c)
+  - Numerical consistency could not be fully checked
+  - Sub-discipline is uncertain
+  - Evidence is mixed
+
+- **APPROVE** if:
+  - All primary criteria pass (domain fits, all scores > 2)
+  - All additional gates are satisfied (or at least none are failed)
 
 Return JSON only.
 """
@@ -330,96 +374,153 @@ def enforce_rules(
     problem_text: str,
     reference_count: int,
 ) -> dict[str, Any]:
-    """Deterministic guardrails on top of model output for E1-E4 + structural checks."""
+    """
+    Apply deterministic guardrails on top of model output.
+    
+    Primary criteria (cause REJECT when failed):
+        - Domain fit (must be within SciCode scope)
+        - Agentic SciCode fit score > 2
+        - E1 score > 2 (realistic self-authored scenario)
+        - E2 score > 2 (browsing_sources completeness)
+        - E3 score > 2 (data grounding/consistency)
+        - E4 score > 2 (well-understood sub-discipline)
+    
+    Additional gates E1-E4 (cause NEEDS_REVIEW when failed/uncertain, provide context):
+        - E1: Realistic self-authored scenario (satisfied check)
+        - E2: browsing_sources completeness (satisfied check + sub-checks)
+        - E3: Data grounded and consistent (satisfied check + sub-checks)
+        - E4: Well-understood sub-discipline (satisfied check + sub-checks)
+    """
     if result.get("error"):
         return result
 
     rejection_reasons: list[str] = []
     review_reasons: list[str] = []
+    additional_gate_notes: list[str] = []
 
-    # Structural minimums.
+    # ==========================================================================
+    # STRUCTURAL MINIMUMS
+    # ==========================================================================
     if len(problem_text.strip()) < 80:
         rejection_reasons.append("data/problem.md is too short or empty to define a scenario")
     if len(browsing_sources_text.strip()) < 200:
         review_reasons.append("browsing_sources.md is very short; expand sub-discipline / workflow / agent-need reasoning")
 
-    # Domain must fit SciCode scope.
+    # ==========================================================================
+    # PRIMARY CRITERIA — These determine APPROVE vs REJECT
+    # ==========================================================================
+
+    # Domain must fit SciCode scope (primary criterion).
     df = result.get("domain_fit") or {}
     if df.get("fits_scicode_scientific_domain") is False:
         rejection_reasons.append("domain does not fit SciCode scientific scope")
 
-    # Agentic fit gate.
+    # Agentic fit score (primary criterion).
     ag = result.get("agentic_scicode_fit") or {}
     ag_score = ag.get("score_1_5")
     if isinstance(ag_score, (int, float)) and ag_score <= 2:
-        review_reasons.append("agentic SciCode fit score is low (<=2)")
+        rejection_reasons.append(f"agentic SciCode fit score is too low (score={ag_score}/5, need >2)")
 
-    # E1-E4 expert-scenario checks.
+    # E1-E4 SCORES are primary criteria.
     esc = result.get("expert_scenario_checks") or {}
 
     e1 = esc.get("E1_realistic_self_authored", {})
-    if e1.get("satisfied") is False:
-        rejection_reasons.append("E1 fails: scenario is not realistic / looks like a textbook problem")
-    elif e1.get("looks_like_textbook_problem") is True or e1.get("looks_like_known_benchmark") is True:
-        rejection_reasons.append("E1 fails: scenario looks like a textbook or known-benchmark problem")
-    elif e1.get("satisfied") is None:
-        review_reasons.append("E1 (realistic self-authored scenario) could not be confirmed")
+    e1_score = e1.get("score_1_5")
+    if isinstance(e1_score, (int, float)) and e1_score <= 2:
+        rejection_reasons.append(f"E1 realistic self-authored scenario score is too low (score={e1_score}/5, need >2)")
 
     e2 = esc.get("E2_browsing_sources_complete", {})
-    if e2.get("satisfied") is False:
-        rejection_reasons.append("E2 fails: browsing_sources.md is incomplete")
-    else:
-        # Sub-field gates: each of (a)/(b)/(c) must hold.
-        if e2.get("sub_discipline_named") is False:
-            rejection_reasons.append("E2(a) fails: sub-discipline not named in browsing_sources.md")
-        if e2.get("real_research_workflow_described") is False:
-            rejection_reasons.append("E2(b) fails: no real research workflow described in browsing_sources.md")
-        if e2.get("ai_agent_necessity_justified") is False:
-            rejection_reasons.append("E2(c) fails: browsing_sources.md doesn't justify why an AI agent is needed (vs. a spreadsheet)")
-        if e2.get("satisfied") is None and not rejection_reasons:
-            review_reasons.append("E2 browsing_sources completeness could not be confirmed")
+    e2_score = e2.get("score_1_5")
+    if isinstance(e2_score, (int, float)) and e2_score <= 2:
+        rejection_reasons.append(f"E2 browsing_sources completeness score is too low (score={e2_score}/5, need >2)")
 
     e3 = esc.get("E3_data_grounded_and_consistent", {})
-    if e3.get("satisfied") is False:
-        rejection_reasons.append("E3 fails: data is not grounded in physical reality or not internally consistent")
-    else:
-        if e3.get("physically_plausible") is False:
-            rejection_reasons.append("E3 fails: data is not physically plausible for the claimed setting")
-        if e3.get("internally_consistent") is False:
-            rejection_reasons.append("E3 fails: invented numbers are not internally consistent with the claimed mechanism")
-        if e3.get("satisfied") is None and not rejection_reasons:
-            review_reasons.append("E3 numerical consistency could not be fully verified")
+    e3_score = e3.get("score_1_5")
+    if isinstance(e3_score, (int, float)) and e3_score <= 2:
+        rejection_reasons.append(f"E3 data grounding/consistency score is too low (score={e3_score}/5, need >2)")
 
     e4 = esc.get("E4_well_understood_sub_discipline", {})
-    if e4.get("satisfied") is False:
-        rejection_reasons.append("E4 fails: scenario is outside a well-understood, fact-checkable sub-discipline")
-    else:
-        if e4.get("uses_novel_inventions") is True:
-            rejection_reasons.append("E4 fails: scenario uses novel inventions a reviewer cannot fact-check")
-        if e4.get("is_well_understood_factcheckable") is False:
-            rejection_reasons.append("E4 fails: sub-discipline is not well-understood enough for expert fact-checking")
-        if e4.get("satisfied") is None and not rejection_reasons:
-            review_reasons.append("E4 fact-checkability could not be confirmed")
+    e4_score = e4.get("score_1_5")
+    if isinstance(e4_score, (int, float)) and e4_score <= 2:
+        rejection_reasons.append(f"E4 well-understood sub-discipline score is too low (score={e4_score}/5, need >2)")
 
-    # Empty-reference-set advisory (kept from prior policy).
-    if reference_count == 0 and not rejection_reasons:
-        review_reasons.append(
+    # ==========================================================================
+    # ADDITIONAL GATES (E1-E4 satisfied checks) — Provide context, trigger NEEDS_REVIEW
+    # ==========================================================================
+
+    # E1 additional gate checks
+    if e1.get("satisfied") is False:
+        additional_gate_notes.append("[E1] scenario may not be realistic / looks like a textbook problem")
+    elif e1.get("looks_like_textbook_problem") is True or e1.get("looks_like_known_benchmark") is True:
+        additional_gate_notes.append("[E1] scenario looks like a textbook or known-benchmark problem")
+    elif e1.get("satisfied") is None:
+        additional_gate_notes.append("[E1] realistic self-authored scenario could not be confirmed")
+
+    # E2 additional gate checks
+    if e2.get("satisfied") is False:
+        additional_gate_notes.append("[E2] browsing_sources.md may be incomplete")
+    elif e2.get("satisfied") is None:
+        additional_gate_notes.append("[E2] browsing_sources completeness could not be confirmed")
+    # Sub-checks for E2
+    if e2.get("sub_discipline_named") is False:
+        additional_gate_notes.append("[E2a] sub-discipline not named in browsing_sources.md")
+    if e2.get("real_research_workflow_described") is False:
+        additional_gate_notes.append("[E2b] no real research workflow described in browsing_sources.md")
+    if e2.get("ai_agent_necessity_justified") is False:
+        additional_gate_notes.append("[E2c] browsing_sources.md doesn't justify why an AI agent is needed")
+
+    # E3 additional gate checks
+    if e3.get("satisfied") is False:
+        additional_gate_notes.append("[E3] data may not be grounded in physical reality or internally consistent")
+    elif e3.get("satisfied") is None:
+        additional_gate_notes.append("[E3] numerical consistency could not be fully verified")
+    # Sub-checks for E3
+    if e3.get("physically_plausible") is False:
+        additional_gate_notes.append("[E3] data may not be physically plausible for the claimed setting")
+    if e3.get("internally_consistent") is False:
+        additional_gate_notes.append("[E3] invented numbers may not be internally consistent with the claimed mechanism")
+
+    # E4 additional gate checks
+    if e4.get("satisfied") is False:
+        additional_gate_notes.append("[E4] scenario may be outside a well-understood, fact-checkable sub-discipline")
+    elif e4.get("satisfied") is None:
+        additional_gate_notes.append("[E4] fact-checkability could not be confirmed")
+    # Sub-checks for E4
+    if e4.get("uses_novel_inventions") is True:
+        additional_gate_notes.append("[E4] scenario uses novel inventions a reviewer may not be able to fact-check")
+    if e4.get("is_well_understood_factcheckable") is False:
+        additional_gate_notes.append("[E4] sub-discipline may not be well-understood enough for expert fact-checking")
+
+    # Empty-reference-set advisory.
+    if reference_count == 0:
+        additional_gate_notes.append(
             "no reference files found under data/ besides problem.md; expert scenarios normally include reference data or docs"
         )
 
-    # Apply aggregated verdict.
+    # ==========================================================================
+    # APPLY VERDICT
+    # ==========================================================================
+
+    # If any additional gate failed or is uncertain, add to review reasons
+    if additional_gate_notes:
+        review_reasons.extend(additional_gate_notes)
+
+    # Primary criteria failures → REJECT
     if rejection_reasons:
         result["overall_verdict"] = "REJECT"
         result["reasoning"] = (
-            f"REJECTED: {'; '.join(rejection_reasons)}. "
+            f"REJECTED (primary criteria failed): {'; '.join(rejection_reasons)}. "
             + str(result.get("reasoning", ""))
         )
+        if additional_gate_notes:
+            result["reasoning"] += f" Additional gate notes: {'; '.join(additional_gate_notes)}."
         return result
 
+    # Additional gates or other issues trigger NEEDS_REVIEW (only if not already rejected)
     if review_reasons and result.get("overall_verdict") == "APPROVE":
         result["overall_verdict"] = "NEEDS_REVIEW"
         result["reasoning"] = (
-            f"NEEDS_REVIEW: {'; '.join(review_reasons)}. "
+            f"NEEDS_REVIEW (additional gates/checks need attention): {'; '.join(review_reasons)}. "
             + str(result.get("reasoning", ""))
         )
 
@@ -612,7 +713,9 @@ def generate_markdown_report(results: list[dict[str, Any]]) -> str:
 
         esc = r.get("expert_scenario_checks") or {}
         if esc:
-            lines.append("#### Expert scenario hard requirements (E1-E4)")
+            lines.append("#### Expert scenario checks (E1-E4)")
+            lines.append("")
+            lines.append("*Scores are primary criteria (<=2 = REJECT). Satisfied checks are additional gates (failures trigger NEEDS_REVIEW).*")
             lines.append("")
             lines.append("| Check | OK? | Score | Notes |")
             lines.append("|-------|-----|-------|-------|")

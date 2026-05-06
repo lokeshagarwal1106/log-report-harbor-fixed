@@ -475,8 +475,8 @@ jobs:
               taskMap[r.task][r.agent] = r;
             }
 
-            const MIN = 0.35;
-            const MAX = 0.65;
+            const MIN = 0.40;
+            const MAX = 0.60;
             const lines = ['<!-- scicode-final-verdict -->', '## 🏁 Final Verdict', ''];
             let allPass = true;
 

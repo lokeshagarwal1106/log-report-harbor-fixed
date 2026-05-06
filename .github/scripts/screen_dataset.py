@@ -5,13 +5,23 @@ Dataset Screening QC for SciCode Benchmark
 Evaluates whether a task's dataset bundle in data/ plus instruction.md is suitable
 for conversion into a SciCode-style task.
 
-Hard requirements enforced (all must hold for APPROVE):
+Primary criteria (determine APPROVE/REJECT):
+    - Task type fit: maps cleanly to at least one required task type
+    - Scientific coding depth: requires non-trivial scientific reasoning/coding
+    - Data adequacy: provided dataset assets appear sufficient for the requested task
+    - Reproducibility: can a solver reasonably execute and validate outputs
+
+Additional gates (D1-D6) provide extra clarity but do not directly reject:
     D1. Dataset is publicly accessible without auth (or via documented free-account API)
     D2. Schema is described on the source landing page
     D3. Public leaderboard and prior solutions exist for difficulty calibration
     D4. Dataset published 2020 or later
     D5. instruction.md includes a data dictionary with column semantics
     D6. Result Interpretation tasks have published academic papers analyzing the dataset
+
+When additional gates fail or are uncertain, they trigger NEEDS_REVIEW for human
+oversight but do not outright reject the task. Only primary criteria failures
+cause rejection.
 
 Soft preference (downgrades APPROVE → NEEDS_REVIEW when violated):
     - Top public solution is >=12 months old (stability / leakage hygiene)
@@ -235,27 +245,29 @@ Use these exact labels in your output.
 
 ---
 
-## HARD REQUIREMENTS (D1–D6) — ALL MUST HOLD
+## ADDITIONAL GATES (D1–D6) — FOR EXTRA CLARITY
 
-Rely on instruction.md, dataset metadata files, README/data dictionary files, dataset URLs, and any leaderboard/citation hints in the supplied context. You do not have web access — when evidence is absent rather than negative, mark `satisfied: null` (treat as NEEDS_REVIEW); only mark `satisfied: false` when there is positive evidence the requirement is violated.
+These gates provide additional context and quality signals but do NOT directly cause rejection. When any gate fails or is uncertain, the task moves to NEEDS_REVIEW for human oversight. Only the primary criteria (task type fit, scientific coding depth, data adequacy, reproducibility) determine APPROVE vs REJECT.
+
+Rely on instruction.md, dataset metadata files, README/data dictionary files, dataset URLs, and any leaderboard/citation hints in the supplied context. You do not have web access — when evidence is absent rather than negative, mark `satisfied: null`; only mark `satisfied: false` when there is positive evidence the requirement is violated.
 
 ### D1. PUBLIC ACCESSIBILITY
-The dataset MUST be publicly available without authentication, OR available via a documented free-account API (e.g., Kaggle API with a free account, NCBI/ENA via free token, HuggingFace public datasets). Reject if access requires paid licenses, restricted credentials, institutional approval, application/IRB gates, or a closed-data agreement.
+The dataset SHOULD be publicly available without authentication, OR available via a documented free-account API (e.g., Kaggle API with a free account, NCBI/ENA via free token, HuggingFace public datasets). Flag if access requires paid licenses, restricted credentials, institutional approval, application/IRB gates, or a closed-data agreement.
 
 ### D2. SCHEMA DESCRIBED ON SOURCE LANDING PAGE
-The dataset's source landing page (Kaggle dataset/competition page, Zenodo record, HuggingFace dataset card, journal supplement, etc.) MUST describe the schema — column names with types/units/semantics, file layout, etc. Look for: a referenced data dictionary, a schema section in metadata files, or an explicit citation to the landing page in instruction.md asserting that columns are documented there. Reject if the schema is undocumented at source.
+The dataset's source landing page (Kaggle dataset/competition page, Zenodo record, HuggingFace dataset card, journal supplement, etc.) SHOULD describe the schema — column names with types/units/semantics, file layout, etc. Look for: a referenced data dictionary, a schema section in metadata files, or an explicit citation to the landing page in instruction.md asserting that columns are documented there.
 
 ### D3. PUBLIC LEADERBOARD + PRIOR SOLUTIONS EXIST
-A public leaderboard or comparable benchmark of prior solutions MUST exist so task difficulty can be calibrated against what non-frontier methods achieve (Kaggle competition leaderboard, paperswithcode benchmark, OpenML run history, published baselines with reported metrics, etc.). Reject if there is no external reference performance to anchor difficulty.
+A public leaderboard or comparable benchmark of prior solutions SHOULD exist so task difficulty can be calibrated against what non-frontier methods achieve (Kaggle competition leaderboard, paperswithcode benchmark, OpenML run history, published baselines with reported metrics, etc.).
 
 ### D4. DATASET PUBLISHED 2020 OR LATER
-Dataset's original publication/release date MUST be 2020 or later. Older datasets risk being in pretraining corpora and produce noisier evaluation signal. If the publication year is clearly < 2020, REJECT. If unknown, mark `satisfied: null`.
+Dataset's original publication/release date SHOULD be 2020 or later. Older datasets risk being in pretraining corpora and produce noisier evaluation signal. If unknown, mark `satisfied: null`.
 
 ### D5. DATA DICTIONARY + COLUMN SEMANTICS IN instruction.md
-instruction.md (specifically its `input_data` / dataset description section, if structured) MUST include a data dictionary covering column names, types, units, allowed values, and what each column means semantically. A bare CSV path or a vague "dataset has features and a target" line is NOT sufficient. Reject if column semantics are missing from instruction.md (even if they exist on the source landing page — they need to be embedded in the task as well).
+instruction.md (specifically its `input_data` / dataset description section, if structured) SHOULD include a data dictionary covering column names, types, units, allowed values, and what each column means semantically. A bare CSV path or a vague "dataset has features and a target" line is NOT sufficient.
 
 ### D6. RESULT INTERPRETATION TASKS REQUIRE ANALYTIC LITERATURE
-This requirement applies ONLY when the primary or secondary task type is "Result Interpretation". When it does apply, the dataset MUST have published academic papers that analyze it — providing ground-truth scientific interpretations to grade against. Look for citations, references in instruction.md, or PDFs in data/ that constitute prior analyses of this dataset. Reject if Result Interpretation is required but no analytic literature is referenced. If the task is not Result Interpretation, mark `applicable: false` and `satisfied: true` (vacuously).
+This applies ONLY when the primary or secondary task type is "Result Interpretation". When it does apply, the dataset SHOULD have published academic papers that analyze it — providing ground-truth scientific interpretations to grade against. Look for citations, references in instruction.md, or PDFs in data/ that constitute prior analyses of this dataset. If the task is not Result Interpretation, mark `applicable: false` and `satisfied: true` (vacuously).
 
 ---
 
@@ -265,13 +277,15 @@ For competitions or benchmarks: PREFER cases where the top public solution is �
 
 ---
 
-## QUALITY CRITERIA (SCORED 1–5)
+## PRIMARY CRITERIA (SCORED 1–5) — THESE DETERMINE APPROVE vs REJECT
 
-1) Task type fit: maps cleanly to at least one required task type
-2) Scientific coding depth: requires non-trivial scientific reasoning/coding (not simple EDA only)
-3) Data adequacy: provided dataset assets appear sufficient for the requested task
-4) Reproducibility: can a solver reasonably execute and validate outputs from available data/instructions
-5) Leakage risk: chance that public solutions/leaderboards make the task trivial (level: low|medium|high)
+These are the main criteria for decision-making. A score <= 2 on any of these (except leakage risk) causes REJECT.
+
+1) Task type fit: maps cleanly to at least one required task type (satisfied: true/false)
+2) Scientific coding depth: requires non-trivial scientific reasoning/coding (not simple EDA only) — score <= 2 = REJECT
+3) Data adequacy: provided dataset assets appear sufficient for the requested task — score <= 2 = REJECT
+4) Reproducibility: can a solver reasonably execute and validate outputs from available data/instructions — score <= 2 = REJECT
+5) Leakage risk: chance that public solutions/leaderboards make the task trivial (level: low|medium|high) — "high" triggers NEEDS_REVIEW
 
 ---
 
@@ -298,6 +312,7 @@ For competitions or benchmarks: PREFER cases where the top public solution is �
     "reasoning": "how you inferred this"
   }},
   "hard_requirements": {{
+    "_note": "These are ADDITIONAL GATES for context. Failures trigger NEEDS_REVIEW, not REJECT.",
     "public_access": {{
       "satisfied": true|false|null,
       "access_mode": "open|free_account_api|paid|restricted|unknown",
@@ -341,6 +356,7 @@ For competitions or benchmarks: PREFER cases where the top public solution is �
     }}
   }},
   "criteria": {{
+    "_note": "PRIMARY CRITERIA - scores <= 2 cause REJECT (except leakage_risk which triggers NEEDS_REVIEW if high)",
     "task_type_fit": {{"satisfied": true|false, "score": 1-5, "reasoning": "..."}},
     "scientific_coding_depth": {{"satisfied": true|false, "score": 1-5, "reasoning": "..."}},
     "data_adequacy": {{"satisfied": true|false, "score": 1-5, "reasoning": "..."}},
@@ -365,25 +381,24 @@ For competitions or benchmarks: PREFER cases where the top public solution is �
 
 ## DECISION RULES
 
-- REJECT if any of:
-  - Task does not fit any required task type
-  - D1 public accessibility fails (paid/restricted/closed)
-  - D2 schema is not documented on the source landing page
-  - D3 no public leaderboard or prior solutions exist for difficulty calibration
-  - D4 dataset publication is clearly before 2020
-  - D5 instruction.md lacks a data dictionary with column semantics
-  - D6 task is Result Interpretation but no analytic literature is referenced
-  - Scientific coding depth score <= 2
-  - Data adequacy score <= 2
+Primary criteria determine APPROVE vs REJECT. Additional gates (D1-D6) provide context and may trigger NEEDS_REVIEW but do not directly reject.
+
+- REJECT if any PRIMARY criterion fails:
+  - Task does not fit any required task type (task_type_fit.satisfied = false)
+  - Scientific coding depth score <= 2 (scientific_coding_depth.score <= 2)
+  - Data adequacy score <= 2 (data_adequacy.score <= 2)
+  - Reproducibility score <= 2 (reproducibility.score <= 2)
+
 - NEEDS_REVIEW if:
-  - Any hard requirement is `null` (insufficient evidence either way)
+  - Any additional gate (D1-D6) is `satisfied: false` or `satisfied: null`
   - Top public solution is < 12 months old (soft preference violated)
+  - Leakage risk is "high"
   - Evidence is mixed and one key criterion is uncertain
+
 - APPROVE if:
-  - Fits at least one required task type
-  - All D1–D6 are satisfied (D6 may be vacuous when not Result Interpretation)
-  - Quality criteria scores >= 3
-  - Leakage risk is low or mitigated
+  - All primary criteria pass (scores >= 3, task type fits)
+  - Leakage risk is low or medium
+  - All additional gates are satisfied (or at least none are failed)
   - Top public solution is >= 12 months old (or not a competition)
 
 Return JSON only.
@@ -395,7 +410,23 @@ Return JSON only.
 # =============================================================================
 
 def enforce_rules(result: dict[str, Any]) -> dict[str, Any]:
-    """Apply deterministic guardrails on top of model output."""
+    """
+    Apply deterministic guardrails on top of model output.
+    
+    Primary criteria (cause REJECT when failed):
+        - Task type fit
+        - Scientific coding depth (score > 2)
+        - Data adequacy (score > 2)
+        - Reproducibility (score > 2)
+    
+    Additional gates D1-D6 (cause NEEDS_REVIEW when failed/uncertain, provide context):
+        - D1: Public accessibility
+        - D2: Schema documented on source
+        - D3: Leaderboard/prior solutions exist
+        - D4: Dataset published 2020+
+        - D5: Data dictionary in instruction.md
+        - D6: Result Interpretation has analytic literature
+    """
     type_info = result.get("task_type_classification", {})
     primary_type = type_info.get("primary_type")
     secondary_types = type_info.get("secondary_types") or []
@@ -414,57 +445,90 @@ def enforce_rules(result: dict[str, Any]) -> dict[str, Any]:
             type_info["reasoning"] = "Normalized by deterministic validation of task type labels."
     result["task_type_classification"] = type_info
 
+    criteria = result.get("criteria", {}) or {}
     hard = result.get("hard_requirements", {}) or {}
     soft = result.get("soft_preferences", {}) or {}
     recency_info = result.get("dataset_recency", {}) or {}
 
     rejection_reasons: list[str] = []
     review_reasons: list[str] = []
+    additional_gate_notes: list[str] = []
 
-    # Task-type gate.
+    # ==========================================================================
+    # PRIMARY CRITERIA — These determine APPROVE vs REJECT
+    # ==========================================================================
+
+    # Task-type fit (primary criterion).
     if inferred_task_fit is False:
         rejection_reasons.append("task does not fit any required SciCode task type")
+
+    # Scientific coding depth (primary criterion).
+    sci_depth = criteria.get("scientific_coding_depth", {})
+    sci_depth_score = sci_depth.get("score")
+    if sci_depth_score is not None and sci_depth_score <= 2:
+        rejection_reasons.append(
+            f"scientific coding depth is too low (score={sci_depth_score}/5, need >2)"
+        )
+
+    # Data adequacy (primary criterion).
+    data_adequacy = criteria.get("data_adequacy", {})
+    data_adequacy_score = data_adequacy.get("score")
+    if data_adequacy_score is not None and data_adequacy_score <= 2:
+        rejection_reasons.append(
+            f"data adequacy is insufficient (score={data_adequacy_score}/5, need >2)"
+        )
+
+    # Reproducibility (primary criterion).
+    reproducibility = criteria.get("reproducibility", {})
+    reproducibility_score = reproducibility.get("score")
+    if reproducibility_score is not None and reproducibility_score <= 2:
+        rejection_reasons.append(
+            f"reproducibility is too low (score={reproducibility_score}/5, need >2)"
+        )
+
+    # ==========================================================================
+    # ADDITIONAL GATES (D1-D6) — Provide context, trigger NEEDS_REVIEW if failed
+    # ==========================================================================
 
     # D1: public accessibility.
     d1 = hard.get("public_access", {})
     if d1.get("satisfied") is False:
-        rejection_reasons.append(
-            f"dataset is not publicly accessible (access_mode={d1.get('access_mode', 'unknown')})"
+        additional_gate_notes.append(
+            f"[D1] dataset may not be publicly accessible (access_mode={d1.get('access_mode', 'unknown')})"
         )
     elif d1.get("satisfied") is None:
-        review_reasons.append("public accessibility could not be verified")
+        additional_gate_notes.append("[D1] public accessibility could not be verified")
 
     # D2: schema documented on source landing page.
     d2 = hard.get("schema_documented_on_source", {})
     if d2.get("satisfied") is False:
-        rejection_reasons.append("schema is not documented on the source landing page")
+        additional_gate_notes.append("[D2] schema may not be documented on the source landing page")
     elif d2.get("satisfied") is None:
-        review_reasons.append("source-page schema documentation could not be verified")
+        additional_gate_notes.append("[D2] source-page schema documentation could not be verified")
 
     # D3: leaderboard / prior solutions exist for calibration.
     d3 = hard.get("leaderboard_and_priors_exist", {})
     if d3.get("satisfied") is False:
-        rejection_reasons.append("no public leaderboard or prior solutions for difficulty calibration")
+        additional_gate_notes.append("[D3] no public leaderboard or prior solutions found for difficulty calibration")
     elif d3.get("satisfied") is None:
-        review_reasons.append("existence of public leaderboard / prior solutions could not be verified")
+        additional_gate_notes.append("[D3] existence of public leaderboard / prior solutions could not be verified")
 
     # D4: dataset published 2020 or later.
-    # Prefer the structured hard-requirement field; fall back to dataset_recency for back-compat.
     d4 = hard.get("dataset_published_2020_or_later", {})
     pub_2020 = d4.get("satisfied")
     if pub_2020 is None:
         pub_2020 = recency_info.get("published_2020_or_later")
     if pub_2020 is False:
-        rejection_reasons.append("dataset appears published before 2020")
+        additional_gate_notes.append("[D4] dataset appears published before 2020")
     elif pub_2020 is None:
-        review_reasons.append("dataset publication date could not be verified")
+        additional_gate_notes.append("[D4] dataset publication date could not be verified")
 
     # D5: data dictionary present in instruction.md.
     d5 = hard.get("data_dictionary_in_instruction", {})
     if d5.get("satisfied") is False:
-        rejection_reasons.append("instruction.md lacks a data dictionary with column semantics")
+        additional_gate_notes.append("[D5] instruction.md lacks a data dictionary with column semantics")
     elif d5.get("satisfied") is None:
-        review_reasons.append("data dictionary completeness in instruction.md could not be verified")
+        additional_gate_notes.append("[D5] data dictionary completeness in instruction.md could not be verified")
 
     # D6: Result Interpretation tasks need analytic literature.
     d6 = hard.get("result_interp_has_analytic_literature", {})
@@ -472,19 +536,22 @@ def enforce_rules(result: dict[str, Any]) -> dict[str, Any]:
         primary_type == "Result Interpretation"
         or "Result Interpretation" in secondary_types
     )
-    # If applicability flag is missing, infer from task type.
     d6_applicable = d6.get("applicable")
     if d6_applicable is None:
         d6_applicable = is_result_interp
     if d6_applicable:
         if d6.get("satisfied") is False:
-            rejection_reasons.append(
-                "Result Interpretation task has no published academic papers analyzing the dataset"
+            additional_gate_notes.append(
+                "[D6] Result Interpretation task has no published academic papers analyzing the dataset"
             )
         elif d6.get("satisfied") is None:
-            review_reasons.append(
-                "analytic literature for Result Interpretation task could not be verified"
+            additional_gate_notes.append(
+                "[D6] analytic literature for Result Interpretation task could not be verified"
             )
+
+    # ==========================================================================
+    # SOFT PREFERENCES
+    # ==========================================================================
 
     # Soft preference: top public solution >= 12 months old.
     top_pref = soft.get("top_solution_12m_or_older", {})
@@ -495,17 +562,34 @@ def enforce_rules(result: dict[str, Any]) -> dict[str, Any]:
                 "top public solution appears <12 months old (leakage hygiene preference)"
             )
 
-    # Apply verdict adjustments. Rejection always wins; otherwise downgrade APPROVE to NEEDS_REVIEW.
+    # Leakage risk check.
+    leakage = criteria.get("leakage_risk", {})
+    if leakage.get("level") == "high":
+        review_reasons.append("leakage risk is high")
+
+    # ==========================================================================
+    # APPLY VERDICT
+    # ==========================================================================
+
+    # If any additional gate failed or is uncertain, add to review reasons
+    if additional_gate_notes:
+        review_reasons.extend(additional_gate_notes)
+
+    # Primary criteria failures → REJECT
     if rejection_reasons:
         result["overall_verdict"] = "REJECT"
         result["reasoning"] = (
-            f"REJECTED: {'; '.join(rejection_reasons)}. "
+            f"REJECTED (primary criteria failed): {'; '.join(rejection_reasons)}. "
             + result.get("reasoning", "")
         )
+        if additional_gate_notes:
+            result["reasoning"] += f" Additional gate notes: {'; '.join(additional_gate_notes)}."
+
+    # Additional gates or soft preferences trigger NEEDS_REVIEW (only if not already rejected)
     elif review_reasons and result.get("overall_verdict") == "APPROVE":
         result["overall_verdict"] = "NEEDS_REVIEW"
         result["reasoning"] = (
-            f"NEEDS_REVIEW: {'; '.join(review_reasons)}. "
+            f"NEEDS_REVIEW (additional gates/preferences need attention): {'; '.join(review_reasons)}. "
             + result.get("reasoning", "")
         )
 
@@ -639,9 +723,11 @@ def generate_markdown_report(results: list[dict[str, Any]]) -> str:
         lines.append(f"- Metadata files: {', '.join(inventory.get('metadata_files', [])) or 'none'}")
         lines.append("")
 
-        # Hard requirements D1–D6
+        # Additional gates D1–D6 (provide context, do not directly reject)
         hard = r.get("hard_requirements", {}) or {}
-        lines.append("#### Hard Requirements")
+        lines.append("#### Additional Gates (D1-D6)")
+        lines.append("")
+        lines.append("*These gates provide additional context. Failures trigger NEEDS_REVIEW but do not directly reject.*")
         lines.append("")
 
         def _mark(val: Any) -> str:
