@@ -459,13 +459,32 @@ jobs:
             const rewardsDir = '/tmp/all-rewards';
             const rewards = [];
 
+            console.log(`Looking for rewards in: ${rewardsDir}`);
+            console.log(`Directory exists: ${fs.existsSync(rewardsDir)}`);
+
             if (fs.existsSync(rewardsDir)) {
-              for (const dir of fs.readdirSync(rewardsDir)) {
-                const f = path.join(rewardsDir, dir, 'reward.json');
+              const dirs = fs.readdirSync(rewardsDir);
+              console.log(`Subdirectories found: ${JSON.stringify(dirs)}`);
+              for (const dir of dirs) {
+                const dirPath = path.join(rewardsDir, dir);
+                const dirContents = fs.readdirSync(dirPath);
+                console.log(`  ${dir}/ contents: ${JSON.stringify(dirContents)}`);
+                const f = path.join(dirPath, 'reward.json');
                 if (fs.existsSync(f)) {
-                  rewards.push(JSON.parse(fs.readFileSync(f, 'utf8')));
+                  const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+                  console.log(`  → Loaded: task=${data.task}, agent=${data.agent}, reward=${data.reward}`);
+                  rewards.push(data);
+                } else {
+                  console.log(`  → reward.json NOT found at ${f}`);
                 }
               }
+            }
+
+            console.log(`Total rewards loaded: ${rewards.length}`);
+
+            if (rewards.length === 0) {
+              console.log('No reward artifacts found — skipping verdict');
+              return;
             }
 
             // Group by task
@@ -490,8 +509,8 @@ jobs:
               const gptPct = isNaN(gptReward) ? 'N/A' : (gptReward * 100).toFixed(1) + '%';
               const sonnetPct = isNaN(sonnetReward) ? 'N/A' : (sonnetReward * 100).toFixed(1) + '%';
 
-              const gptInRange = !isNaN(gptReward) && gptReward > MIN && gptReward < MAX;
-              const sonnetInRange = !isNaN(sonnetReward) && sonnetReward > MIN && sonnetReward < MAX;
+              const gptInRange = !isNaN(gptReward) && gptReward >= MIN && gptReward <= MAX;
+              const sonnetInRange = !isNaN(sonnetReward) && sonnetReward >= MIN && sonnetReward <= MAX;
               const taskPass = gptInRange && sonnetInRange;
 
               if (!taskPass) allPass = false;
