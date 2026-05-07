@@ -1,0 +1,62 @@
+[task]
+name = "sciagent/qt_sequence_correlation_matching"
+description = "Enumerate quaternion-type valid binary-sequence quadruples of length 14 with rowsum decomposition (6, 4, 2, 0); count N and report intermediate filter-stage survivors."
+keywords = ["MATH", "COG-01", "COG-02", "COG-05", "TOOL-02", "DATA-04", "INT-05", "TSK-01", "TSK-06", "level-3"]
+
+[metadata]
+task_id = "MATH-CODE-2026-007"
+domain = "SCI-08"
+level = 3
+task_type = "code_generation"
+tags = ["COG-01", "COG-02", "COG-05", "TOOL-02", "DATA-04", "INT-05", "TSK-01", "TSK-06"]
+author = "tkhongsap"
+date_created = "2026-04-26"
+
+[input_data]
+description = "Single arXiv preprint (Bennett, Bright, Colinot, Nayak, January 2026) describing the quaternion-type sequence enumeration algorithm, mounted read-only at /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "2601.22337v1.pdf", size_mb = 0.81, format = "pdf" },
+]
+
+[expected_output]
+description = "Integer count N of QT quadruples for n=14 with rowsum decomposition (6, 4, 2, 0), plus deterministic filter-stage telemetry, a Python module exposing count_qt_quadruples(n, rowsums), a bar-chart figure of survivor counts, and a Context/Methods/Results/Discussion report."
+schema = { answer_json_keys = ["N", "rowsum_decomposition", "stage_counts"], figures = ["survivor_counts.png"], code_files = ["code/qt_enumeration.py"], report_sections = ["Context", "Methods", "Results", "Discussion"] }
+final_answer_N = 3192
+rowsum_decomposition = [6, 4, 2, 0]
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.0
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+figures = ["solution/survivor_counts.png"]
+golden_answer_json = "solution/answer.json"
+
+[constraints]
+timeout_sec = 1800
+cpus = 2
+memory_mb = 6144
+gpu = false
+allow_internet = true
+allow_iteration = true
+max_iterations = 25
+disk_mb = 10240
+
+[agent]
+timeout_sec = 1800
+
+[environment]
+cpus = 2
+memory_mb = 6144
+allow_internet = true
+
+[verifier]
+timeout_sec = 1200
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"

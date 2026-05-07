@@ -1,0 +1,28 @@
+{
+  "N": 3192,
+  "rowsum_decomposition": [
+    6,
+    4,
+    2,
+    0
+  ],
+  "stage_counts": {
+    "raw_sequence_counts": {
+      "rowsum_6": 1001,
+      "rowsum_4": 2002,
+      "rowsum_2": 3003,
+      "rowsum_0": 3432
+    },
+    "psd_filtered_sequence_counts": {
+      "rowsum_6": 931,
+      "rowsum_4": 1834,
+      "rowsum_2": 2464,
+      "rowsum_0": 3122
+    },
+    "surviving_pairs": {
+      "L1_(6,0)": 3066,
+      "L2_(4,2)": 2268
+    },
+    "verified_quadruples": 3192
+  }
+}

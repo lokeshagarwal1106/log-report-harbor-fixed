@@ -1,0 +1,60 @@
+[task]
+name = "sciagent/CHEM-2026-001-spin-mint-energy-drift-ratio"
+description = "Implement and compare a structure-preserving (Spin-MInt) and an angle-based propagator for a one-dimensional two-level spin-mapping Hamiltonian; report the ratio of maximum-absolute mapped-Hamiltonian drifts over a 400-step trajectory."
+keywords = ["SCI-02", "COG-01", "COG-02", "COG-05", "COG-06", "TOOL-02", "DATA-04", "INT-05", "TSK-01", "TSK-06", "level-3"]
+
+[metadata]
+task_id = "CHEM-2026-001"
+domain = "SCI-02"
+subdomain = "Theoretical and Computational Chemistry"
+level = 3
+task_type = "code_generation"
+tags = ["COG-01", "COG-02", "COG-05", "COG-06", "TOOL-02", "DATA-04", "INT-05", "TSK-01", "TSK-06"]
+author = "aaboutaka"
+date_created = "2026-04-26"
+
+[input_data]
+description = "No external data. Task is parameterized by the model functions h_x(R)=0.10*exp(-R^2), h_z(R)=0.20*R, M=1, and the deterministic initial condition R0=-1.2, P0=1.5, s0=(0,0,0.5), T=40.0, dt=0.1."
+data_path = "/home/agent/data/"
+files = []
+
+[expected_output]
+description = "Final scalar Q = D_angle / D_symplectic plus the three intermediate scalars H0, D_symplectic, and D_angle that verify the two trajectories were propagated correctly."
+schema = { answer_json_keys = ["Q", "H0", "D_symplectic", "D_angle"], figures = ["energy_drift.png"], report_sections = ["Context", "Methods", "Results", "Discussion"] }
+report_word_count_min = 1200
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.001    # tighter than the 0.05 default; this is a deterministic numerical computation, not a stochastic estimate
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+figures = ["solution/energy_drift.png"]
+golden_answer_json = "solution/answer.json"
+
+[constraints]
+timeout_sec = 1800     # 30 min — the trajectory itself is fast; the budget allows time for the agent to read the paper, write the report, and iterate
+cpus = 2
+memory_mb = 16384
+gpu = false
+allow_internet = true
+allow_iteration = false
+max_iterations = 1
+disk_mb = 10240
+
+[agent]
+timeout_sec = 1800
+
+[environment]
+cpus = 2
+memory_mb = 16384
+allow_internet = true
+
+[verifier]
+timeout_sec = 600
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"

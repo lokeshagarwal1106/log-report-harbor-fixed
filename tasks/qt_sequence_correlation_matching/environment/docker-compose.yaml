@@ -1,0 +1,7 @@
+services:
+  main:
+    volumes:
+      - type: bind
+        source: ../data
+        target: /home/agent/data
+        read_only: true

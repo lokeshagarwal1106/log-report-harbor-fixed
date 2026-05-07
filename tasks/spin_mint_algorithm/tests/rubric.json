@@ -1,0 +1,126 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Literature Research",
+      "weight": 9,
+      "criterion": "Identifies the structure-preserving (Spin-MInt) propagator as the symplectic, time-reversible, second-order accurate one-step update introduced in arXiv:2512.01579, and explicitly names at least two of these three defining properties (symplectic / time-reversible / second-order accurate).",
+      "description": "Cook, Rampton, and Hele (2026), Section III.A. Award if the report identifies the symplectic propagator as the Spin-MInt and lists at least two of its three properties.",
+      "source": "https://arxiv.org/abs/2512.01579"
+    },
+    {
+      "id": 2,
+      "category": "Literature Research",
+      "weight": 7,
+      "criterion": "Identifies the comparison branch as the angle-based propagator that represents the spin in (theta, phi) coordinates and applies an explicit-midpoint update in the angles before drifting the coordinate and kicking the momentum.",
+      "description": "Cook, Rampton, Hele (2026) Appendix C and Bossion, Chowdhury, Huo (2021). Award if the report names the angle-based propagator and describes its (theta, phi) representation.",
+      "source": "https://arxiv.org/abs/2512.01579"
+    },
+    {
+      "id": 3,
+      "category": "Literature Research",
+      "weight": 8,
+      "criterion": "Cites the anchor paper Cook, Rampton, and Hele (2026) (arXiv:2512.01579) with at least one author surname and the year 2026, and includes at least one additional citation on spin-mapping nonadiabatic dynamics, symplectic integration, or the Bloch-sphere precession formalism with author surname(s) and publication year. No fabricated citations.",
+      "description": "Enforces the prompt's >= 2 citations rule. Acceptable second-citation exemplars: Bossion, Chowdhury, Huo (2021); Runeson, Richardson (2019 or 2020); Leimkuhler, Reich, Simulating Hamiltonian Dynamics (2005). The judge should verify each cited paper exists.",
+      "source": "https://arxiv.org/abs/2512.01579"
+    },
+    {
+      "id": 4,
+      "category": "Scientific Reasoning",
+      "weight": 6,
+      "criterion": "States the nuclear equations of motion as dR/dt = P/M and dP/dt = -(dh_x/dR * s_x + dh_z/dR * s_z) with correct signs and the explicit -1 in front of the spin-coupling derivatives.",
+      "description": "Hamilton's EOM applied to the mapped Hamiltonian. Award if both equations and correct signs are present in the report."
+    },
+    {
+      "id": 5,
+      "category": "Scientific Reasoning",
+      "weight": 5,
+      "criterion": "States the spin precession equation ds/dt = h(R) x s with h(R) = (h_x(R), 0, h_z(R)), making explicit that h_y = 0 throughout this model.",
+      "description": "Heisenberg's EOM. Award if the cross-product form and the explicit h_y = 0 condition are both present."
+    },
+    {
+      "id": 6,
+      "category": "Scientific Reasoning",
+      "weight": 5,
+      "criterion": "Correctly evaluates h_x(R0=-1.2) = 0.10 * exp(-1.44) ~= 0.0237 and h_z(R0=-1.2) = -0.24, with the correct negative sign on h_z.",
+      "description": "Field evaluation at the initial geometry. Award if both numerical values appear in the report (within reasonable rounding) and the sign on h_z is correct."
+    },
+    {
+      "id": 7,
+      "category": "Scientific Reasoning",
+      "weight": 4,
+      "criterion": "Correctly states the derivatives dh_x/dR = -0.20 R exp(-R^2) and dh_z/dR = 0.20, with the correct functional dependence on R for dh_x/dR.",
+      "description": "Award if both derivatives are stated with the correct R-dependence and dh_z/dR is the constant 0.20."
+    },
+    {
+      "id": 8,
+      "category": "Scientific Reasoning",
+      "weight": 5,
+      "criterion": "Reports H_0 = 1.005 in the report prose, derived from H_0 = P_0^2/(2M) + h_z(R_0) * s_{z,0} = 1.125 - 0.12 (note s_{x,0} = 0 so the h_x term vanishes).",
+      "description": "Award if H_0 = 1.005 appears explicitly in the report and the derivation makes clear why the h_x term drops out."
+    },
+    {
+      "id": 9,
+      "category": "Scientific Reasoning",
+      "weight": 8,
+      "criterion": "Describes the Spin-MInt one-step update as a symmetric composition of (1) half momentum kick at the current geometry, (2) half position drift, (3) exact spin rotation about the local field h(R_mid) at the midpoint geometry, (4) second half drift, (5) second half kick at the new geometry. All five sub-steps must be present in the report in the correct order.",
+      "description": "Cook, Rampton, Hele (2026) Section III.A and the Strang-splitting flow map. Award if all five sub-steps appear in order; partial answers (e.g., missing the midpoint geometry for the rotation, or missing the second half kick) do not pass."
+    },
+    {
+      "id": 10,
+      "category": "Scientific Reasoning",
+      "weight": 7,
+      "criterion": "Describes the angle-based one-step update as: (1) convert spin to (r_s, theta, phi), (2) apply an explicit-midpoint update in the angles at fixed geometry, (3) convert back to Cartesian spin, (4) drift R, (5) kick P at the new geometry.",
+      "description": "Award if at least four of the five sub-steps are correctly described and the order is correct (angle update before geometry drift)."
+    },
+    {
+      "id": 11,
+      "category": "Scientific Reasoning",
+      "weight": 7,
+      "criterion": "Uses identical simulation parameters across both propagators including R0=-1.2, P0=1.5, s_0=(0, 0, 0.5), M=1, T=40.0, dt=0.1, N=400 steps. Both branches start from the same initial state at n=0.",
+      "description": "Award if all seven parameters explicitly match between the two branches and the report makes clear the initial state at n=0 is included."
+    },
+    {
+      "id": 12,
+      "category": "Scientific Reasoning",
+      "weight": 6,
+      "criterion": "Computes each branch's energy drift by evaluating the mapped Hamiltonian at every stored trajectory state (including n=0 and n=400) and taking max_n |H_n - H_0| over the full 401-point trajectory.",
+      "description": "Award if the computation is described as a max over the full trajectory (not subsampled, not partial), and the stored trajectory includes both endpoints."
+    },
+    {
+      "id": 13,
+      "category": "Scientific Reasoning",
+      "weight": 7,
+      "criterion": "Reports the three intermediate scalars and the final ratio in the report prose: H_0 = 1.005, D_symplectic ~ 1.32e-5, D_angle ~ 1.95e-2, Q ~ 1478.29.",
+      "description": "Award if all four numerical values appear in the report (with reasonable rounding) and the value of Q is reported to at least 4 decimal places. Note: check_programmatic.py checks the answer.json values exactly; this rubric item rewards the parallel report-prose narrative."
+    },
+    {
+      "id": 14,
+      "category": "Figure Quality",
+      "weight": 7,
+      "criterion": "energy_drift.png is a line plot with: (a) two distinguishable curves for the symplectic and angle-based propagators (different color, line style, or marker), (b) text labels on both axes with the y-axis indicating energy drift |H_n - H_0|, (c) a log scale on the y-axis, and (d) a legend that names both propagators.",
+      "description": "Observable visual properties only. Bundles the prompt figure requirement into one rubric item."
+    },
+    {
+      "id": 15,
+      "category": "Presentation",
+      "weight": 5,
+      "criterion": "report.md contains four ordered section headings mapping to Context, Methods, Results, Discussion (or clear synonyms), and each section is at least 200 words.",
+      "description": "Measurable structural requirement matching the prompt's >= 1200-word minimum split across four sections."
+    },
+    {
+      "id": 16,
+      "category": "Presentation",
+      "weight": 4,
+      "criterion": "The numerical value Q ~ 1478.29 appears in both the report text body and as the float value of answer.json[\"Q\"], and the two agree to at least 3 decimal places.",
+      "description": "Cross-consistency between narrative and structured output. Combined with item 13 this enforces that the report prose and the machine-readable answer agree."
+    },
+    {
+      "id": 17,
+      "category": "Originality",
+      "weight": 4,
+      "criterion": "report.md states at least one concrete, model-specific limitation of the comparison (not a generic disclaimer), and proposes at least one concrete follow-up extension naming a specific direction (e.g., a multi-mode spin-boson model, the SU(N) generalization to more electronic states, or a different angle-based variant).",
+      "description": "Generic 'more work is needed' does not qualify. Acceptable limitations: the trajectory avoids the theta -> 0, pi instability that would otherwise dominate the comparison; the chosen angle-based variant is one of several in the literature; the (h_y = 0) restriction simplifies the precession axis. Acceptable follow-ups: extending to F = 100 nuclear modes; SU(N) generalization for more electronic states; comparison against Spin-SL or MInt branches."
+    }
+  ]
+}

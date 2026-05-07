@@ -1,0 +1,136 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Reasoning",
+      "weight": 10,
+      "criterion": "Derives the rowsum parity restriction for binary $\\{+1,-1\\}$ sequences ($r=2k-n$, so $r\\equiv n\\pmod{2}$), derives the rowsum-square identity $r_A^2+r_B^2+r_C^2+r_D^2=4n$ from the $t=0$ evaluation of the autocorrelation cancellation (or PSD constancy at $k=0$), and uses both to justify the admissible rowsum decomposition $(6,4,2,0)$ for $n=14$, including generating sequences from each fixed rowsum class via the $(n+r)/2$ entries-equal-to-$+1$ relationship rather than scanning all $2^n$ sequences.",
+      "description": "Award only if the report (a) explains $r=2k-n$ or an equivalent parity argument, (b) explicitly links $R_X(0)=n$ for a $\\pm1$ sequence (or $|\\mathrm{DFT}_X(0)|^2=r_X^2$) to the rowsum-square sum $4n$, (c) uses these to motivate the $(6,4,2,0)$ decomposition, and (d) generates candidate sequences by rowsum class. Merely restating the supplied rowsums or asserting the identity without the $t=0$ derivation does not satisfy."
+    },
+    {
+      "id": 2,
+      "category": "Scientific Reasoning",
+      "weight": 9,
+      "criterion": "Applies at least two mathematically justified necessary-condition reductions before final verification, and establishes the time-domain autocorrelation cancellation $\\sum_X R_X(t)=0$ for nonzero $t$ as equivalent to the frequency-domain PSD-sum constancy $\\sum_X |\\mathrm{DFT}_X(k)|^2=4n$ for all $k$ via the inverse-DFT relationship between autocorrelation and squared magnitude spectrum.",
+      "description": "Award only if (a) the reductions are stated as necessary for any valid quadruple and applied before the final candidate verifier (examples: PSD upper bounds, pairwise PSD bounds, amicable-pair filters, PSD-complement matching), and (b) the report shows the time-frequency duality step explicitly in both directions, demonstrating that the IDFT of the constant PSD-sum yields the autocorrelation cancellation."
+    },
+    {
+      "id": 3,
+      "category": "Scientific Reasoning",
+      "weight": 8,
+      "criterion": "Separates any approximate FFT/CPSD prefilter from a final exact-integer verification of the original autocorrelation and QT crosscorrelation equations.",
+      "description": "Award only if the final accepted count is decided by exact equality or a proven exact equivalent, not by the same floating-point tolerance used during pruning."
+    },
+    {
+      "id": 4,
+      "category": "Literature Research",
+      "weight": 8,
+      "criterion": "Cites at least one named result from Bennett, Bright, Colinot, and Nayak (2026) by exact label (a numbered theorem, proposition, lemma, corollary, or `Algorithm 1`) and ties it to the pairwise-amicability / six-pair argument used to justify final acceptance of a candidate quadruple.",
+      "description": "Award if the literal label (e.g., `Theorem 9`, `Proposition 6`, `Corollary 12`, or `Algorithm 1`) appears, is attributed to the anchor paper, and is connected to the all-pair amicability step. Vague references such as `the paper's theorem` and labels not actually present in the PDF (fabricated citations) do not satisfy.",
+      "source": "https://arxiv.org/abs/2601.22337"
+    },
+    {
+      "id": 5,
+      "category": "Literature Research",
+      "weight": 8,
+      "criterion": "Cites a named result from the anchor paper that establishes the PSD per-sequence (or per-pair) upper bound (e.g., `Proposition 6`, `Corollary 12`, or another specifically-numbered statement from Bennett et al. (2026)) and uses the explicit numeric bound $4n = 56$ derived from it.",
+      "description": "Award if at least one specific paper-faithful label appears, is attributed to the anchor paper, and the explicit numeric bound `4n = 56` is stated and used in the PSD-filter step. Fabricated labels not present in the PDF do not satisfy.",
+      "source": "https://arxiv.org/abs/2601.22337"
+    },
+    {
+      "id": 6,
+      "category": "Literature Research",
+      "weight": 7,
+      "criterion": "Names the paper's enumeration algorithm by a specific label or section reference (e.g., `Algorithm 1` of Bennett et al. (2026), or its section/page in the anchor paper) and ties it to the largest-with-smallest pair enumeration plus PSD-vector matching strategy implemented in the code.",
+      "description": "Award if a specific algorithm label or section-number reference is given and is connected to the concrete pairing and hash/match strategy used. Vague phrasing such as `the paper's algorithm` without a label, and fabricated labels, do not satisfy.",
+      "source": "https://arxiv.org/abs/2601.22337"
+    },
+    {
+      "id": 7,
+      "category": "Scientific Reasoning",
+      "weight": 10,
+      "criterion": "Demonstrates coverage of all six unordered pairs among the four sequences over the full nonzero cyclic shift range $t\\in\\{1,\\ldots,n-1\\}=\\{1,\\ldots,13\\}$ at $n=14$ by direct checks or by a correctly stated equivalence, and addresses the autocorrelation cancellation verification and the QT crosscorrelation amicability verification as distinct conditions, describing how each is checked separately rather than conflating them.",
+      "description": "Award if (a) the report or code enumerates the pair/shift coverage with the shift range explicitly named, or gives a precise theorem-based argument that covers the same set, and (b) explains the autocorrelation step (filter or final check) and the amicability/crosscorrelation step (filter or final check) as two distinct stages of the pipeline."
+    },
+    {
+      "id": 8,
+      "category": "Scientific Reasoning",
+      "weight": 4,
+      "criterion": "Counts ordered quadruples with rowsums assigned to $(A,B,C,D)$ and does not quotient by reversal, cyclic shift, sign change, or permutation symmetry.",
+      "description": "Award if the report or implementation preserves ordered semantics rather than reporting equivalence classes."
+    },
+    {
+      "id": 9,
+      "category": "Scientific Reasoning",
+      "weight": 4,
+      "criterion": "Reports labeled intermediate counts for initial sequence generation, individual PSD filtering, pair filtering, and final verified quadruples.",
+      "description": "Award if at least these four stage groups are present with clear labels in the report or answer telemetry."
+    },
+    {
+      "id": 10,
+      "category": "Scientific Reasoning",
+      "weight": 5,
+      "criterion": "States a concrete naive enumeration size for $n=14$ on the order of $10^{13}$ or as $\\binom{14}{10}\\binom{14}{9}\\binom{14}{8}\\binom{14}{7}$, and contrasts it with the pair-based pipeline's lower cost.",
+      "description": "Award only if the report gives a numeric or binomial-product bound and explicitly explains why pair-list enumeration is smaller."
+    },
+    {
+      "id": 11,
+      "category": "Literature Research",
+      "weight": 7,
+      "criterion": "Cites the anchor paper Bennett, Bright, Colinot, and Nayak (2026), `Quaternionic Perfect Sequences and Hadamard Matrices` (arXiv:2601.22337), and includes at least one additional real citation relevant to sequence or Hadamard-matrix enumeration.",
+      "description": "Award only if the anchor citation includes at least one listed surname plus year 2026, the additional citation is real and relevant, and no fabricated citation is present.",
+      "source": "https://arxiv.org/abs/2601.22337"
+    },
+    {
+      "id": 12,
+      "category": "Literature Research",
+      "weight": 3,
+      "criterion": "Quotes or restates at least one paper-faithful equation such as $\\sum_X R_X(t)=0$, $\\sum_X \\mathrm{PSD}_X(t)=4n$, or $\\mathrm{CPSD}_{X,Y}(t)=\\mathrm{DFT}_X(t)\\overline{\\mathrm{DFT}_Y(t)}$.",
+      "description": "Award if a specific equation or inequality from the anchor paper is rendered in notation, not merely described in prose.",
+      "source": "https://arxiv.org/abs/2601.22337"
+    },
+    {
+      "id": 13,
+      "category": "Figure Quality",
+      "weight": 6,
+      "criterion": "`survivor_counts.png` is a bar chart with labeled axes and a legend, has a descriptive title that names the plotted pipeline stages or rowsum classes (not a placeholder such as `bar chart`, `figure 1`, or the bare filename), and the bar heights correspond numerically to the integer counts stored in `answer.json[\"stage_counts\"]` for the corresponding stages or rowsum classes.",
+      "description": "Observable visual properties only: chart type, axis labels, legend, descriptive title, and consistency between plotted values and reported telemetry. Hand-drawn or out-of-sync charts and placeholder titles do not satisfy."
+    },
+    {
+      "id": 14,
+      "category": "Presentation",
+      "weight": 6,
+      "criterion": "`report.md` contains the four sections Context, Methods, Results, and Discussion, each section is at least 200 words, the Methods section presents the enumeration pipeline as a numbered or labeled sequence of at least three discrete steps, and every section presents task-specific reasoning, numbers, or argument rather than placeholder lines or restatements of the prompt.",
+      "description": "Award based on measurable report quality: section presence (ordering is verified separately by check_structural.py), minimum section length, numbered Methods structure with at least three steps, and substantive content. A section reading only `TBD`, `see code`, or restating the prompt fails this criterion."
+    },
+    {
+      "id": 15,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "`report.md` states at least one concrete limitation tied to this enumeration's instance size, rowsum class, alphabet, or computational bottleneck.",
+      "description": "Award if the limitation is specific to this task, not generic wording such as 'more work is needed'."
+    },
+    {
+      "id": 16,
+      "category": "Completeness",
+      "weight": 4,
+      "criterion": "`report.md` proposes at least one concrete follow-up naming a specific larger $n$, a different rowsum decomposition, or a related correlation problem.",
+      "description": "Award if the follow-up names a concrete target such as a particular order, decomposition, or alphabet/problem variant."
+    },
+    {
+      "id": 17,
+      "category": "Scientific Reasoning",
+      "weight": 4,
+      "process_evaluation": true,
+      "criterion": "Trajectory shows code execution before final submission: the agent ran the implementation, driver script, or self-tests and observed a concrete value of `N` or a stage count.",
+      "description": "Process Evaluation — Tool Usage Appropriateness. Read `/logs/agent/trajectory.json` or `/logs/agent/sessions/.../rollout-*.jsonl`; award only if execution output includes a numeric count or stage-count evidence before final submission."
+    },
+    {
+      "id": 18,
+      "category": "Presentation",
+      "weight": 3,
+      "criterion": "At least three distinct mathematical expressions in `report.md` are typeset using LaTeX inline-math syntax (`$...$` or `$$...$$`) rather than plain-text shorthand such as `R_X(t)`, `sum_X`, or `|DFT_X|^2`.",
+      "description": "Award if the report uses proper math typesetting for at least three different expressions; mixing one math expression with otherwise plain-text formulas does not satisfy."
+    }
+  ]
+}

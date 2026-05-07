@@ -1,0 +1,7 @@
+{
+  "H0_km_s_Mpc": 70.0,
+  "Omega_m": 0.3,
+  "Omega_lambda": 0.7,
+  "c_km_s": 299792.458,
+  "r_bao_fid_hmpc": 105.0
+}

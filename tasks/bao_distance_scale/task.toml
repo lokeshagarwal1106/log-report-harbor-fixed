@@ -1,0 +1,87 @@
+[task]
+name = "sciagent/PHYS-E2E-2026-001-mini-bao-distance-scale"
+description = "End-to-end miniature BAO distance-scale inference from a larger SDSS/BOSS-like synthetic NGC spectroscopic galaxy survey with jackknife correlation-function error bars and covariance-weighted BAO fitting."
+keywords = ["SCI-05", "astrophysics", "cosmology", "BAO", "two-point correlation", "end-to-end analysis", "level-3"]
+
+[metadata]
+task_id = "PHYS-E2E-2026-001"
+domain = "SCI-05"
+level = 3
+task_type = "end_to_end"
+tags = [
+  "COG-01",
+  "COG-02",
+  "COG-05",
+  "COG-06",
+  "COG-07",
+  "TOOL-02",
+  "TOOL-06",
+  "TOOL-08",
+  "DATA-01",
+  "DATA-06",
+  "INT-01",
+  "INT-03",
+  "INT-05",
+  "TSK-01",
+  "TSK-03",
+  "TSK-06"
+]
+author = "9e5a1d7c"
+date_created = "2026-04-25"
+
+[input_data]
+description = "Self-contained synthetic 2026 mock spectroscopic galaxy and random catalogs for a larger SDSS/BOSS-like NGC miniature BAO analysis. These committed mock catalogs are stored under environment/data/ and mirrored under top-level data/ for compatibility. The source landing page for this expert-designed dataset is the task directory itself: source_dataset.md documents provenance, data/data_dictionary.md documents schema, and browsing_sources.md documents literature calibration anchors."
+data_path = "/home/agent/data/"
+files = [
+  { name = "galaxy_catalog.csv", size_mb = 0.92, format = "csv" },
+  { name = "random_catalog.csv", size_mb = 2.50, format = "csv" },
+  { name = "survey_regions.csv", size_mb = 0.001, format = "csv" },
+  { name = "fiducial_cosmology.json", size_mb = 0.001, format = "json" },
+  { name = "data_dictionary.md", size_mb = 0.002, format = "markdown" }
+]
+
+[expected_output]
+description = "Weighted galaxy two-point correlation analysis, BAO peak fit, spatial jackknife uncertainty on alpha, binned xi(r) error bars, jackknife covariance-weighted fitting, figures, report, and numerical answer.json outputs."
+schema = { answer_json_keys = ["n_galaxies_used", "n_randoms_used", "z_eff", "r_peak_hmpc", "alpha_bao", "sigma_alpha_jackknife", "delta_chi2_bao_vs_smooth", "xi_at_105_hmpc", "mean_xi_jackknife_err_90_110_hmpc", "jackknife_cov_trace", "n_jackknife_regions", "weighted_dd_pairs_90_110_hmpc"], figures = ["sky_coverage.png", "correlation_function.png", "bao_fit.png", "jackknife_alpha.png"], report_sections = ["Context", "Data Validation", "Methods", "Results", "Uncertainty", "Limitations"], tables = ["correlation_function.csv", "jackknife_covariance.csv", "jackknife_covariance_regularized.csv", "bao_fit_curve.csv", "jackknife_alpha.csv", "jackknife_correlation.csv"] }
+report_word_count_min = 1200
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+figures = [
+  "solution/sky_coverage.png",
+  "solution/correlation_function.png",
+  "solution/bao_fit.png",
+  "solution/jackknife_alpha.png"
+]
+golden_answer_json = "solution/answer.json"
+
+[constraints]
+timeout_sec = 7200
+cpus = 2
+memory_mb = 8192
+gpu = false
+allow_internet = true
+allow_iteration = false
+max_iterations = 1
+disk_mb = 10240
+
+[agent]
+timeout_sec = 7200
+
+[environment]
+cpus = 2
+memory_mb = 8192
+allow_internet = true
+
+[verifier]
+timeout_sec = 600
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"

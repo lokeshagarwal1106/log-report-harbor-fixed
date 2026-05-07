@@ -1,0 +1,65 @@
+[task]
+name = "sciagent/DATASCI-CODE-2026-019-deepseek-moe-evolution-synthesis"
+description = "Literature synthesis on DeepSeek architecture and Mixture-of-Experts evolution from V2 (2024) to V3 (2024) to V4 (2026), integrating three primary anchor papers with cross-paper computations, reconciliation, gap analysis, and at least 10 author-year citations."
+keywords = ["SCI-06","COG-03", "COG-04", "COG-05", "TOOL-04", "TOOL-06", "DATA-04", "INT-01", "INT-05", "TSK-04", "TSK-06", "level-3"]
+
+[metadata]
+task_id = "DATASCI-CODE-2026-019"
+domain = "SCI-06"
+subdomain = "architecture_synthesis"
+level = 3
+task_type = "literature_synthesis"
+tags = ["COG-03", "COG-04", "COG-05", "TOOL-04", "TOOL-06", "DATA-04", "INT-01", "INT-05", "TSK-04", "TSK-06"]
+author = "tkhongsap"
+date_created = "2026-05-02"
+
+[input_data]
+description = "Three DeepSeek technical reports as PDF documents, named by arXiv identifier with revision tag where one exists, mounted at /home/agent/data/. The agent must integrate all three to produce the synthesis."
+data_path = "/home/agent/data/"
+files = [
+  { name = "2405.04434v5.pdf", size_mb = 1.51, format = "pdf" },
+  { name = "2412.19437v2.pdf", size_mb = 1.80, format = "pdf" },
+  { name = "2026-04-24_DeepSeek_V4.pdf", size_mb = 4.37, format = "pdf" },
+]
+
+[expected_output]
+description = "Synthesis report on DeepSeek architecture and MoE evolution V2->V3->V4 with cross-source reconciliation, gap analysis, explicit quantitative cross-paper derivations, and section-level evidence extraction. answer.json includes paper extraction, buried hyperparameters, computed metrics, and evidence locators."
+schema = { answer_json_keys = ["papers", "hyperparameters", "computed_metrics", "evidence"], figures = ["methodology_comparison.png", "finding_map.png"], report_sections = ["Scope", "Methods Across Sources", "Findings", "Disagreements", "Gaps", "Future Work"] }
+report_word_count_min = 2500
+citation_min = 10
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+figures = ["solution/methodology_comparison.png", "solution/finding_map.png"]
+golden_answer_json = "solution/answer.json"
+
+[constraints]
+timeout_sec = 7200
+cpus = 2
+memory_mb = 6144
+gpu = false
+allow_internet = true
+allow_iteration = false
+max_iterations = 1
+disk_mb = 10240
+
+[agent]
+timeout_sec = 7200
+
+[environment]
+cpus = 2
+memory_mb = 6144
+allow_internet = true
+
+[verifier]
+timeout_sec = 600
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
