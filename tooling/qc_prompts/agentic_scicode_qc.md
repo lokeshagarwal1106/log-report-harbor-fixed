@@ -351,7 +351,7 @@ Rubrics are the scoring guide used to evaluate an LLM's response.
 
 ### 6.1 Count
 
-- [ ] **12–30 rubric items** total (more complex tasks may have up to 30+).
+- [ ] **At least 25 rubric items** total (more complex tasks may have 30+). Rubrics with fewer than 25 items must be flagged via `count_in_range: false`.
 
 ### 6.2 Per-Rubric-Item Schema
 
