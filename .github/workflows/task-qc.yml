@@ -349,15 +349,26 @@ jobs:
           echo "task_name=$TASK_NAME" >> $GITHUB_OUTPUT
           echo "task_dir=$TASK_DIR" >> $GITHUB_OUTPUT
 
-          EXCEPTIONS=$(grep -oP 'Exceptions\s*┃\s*\K[0-9]+' /tmp/harbor_output.txt | tail -1 || echo "0")
-          if [ "$EXCEPTIONS" != "0" ] && [ -n "$EXCEPTIONS" ]; then
+          # Detect exceptions — Harbor prints a table where header and data are on separate lines:
+          #   ┃ Trials ┃ Exceptions ┃  Mean ┃
+          #   │      0 │          1 │ 0.000 │
+          # Extract the data row (line with │ ... │ ... │ ... │) after "Exceptions" header
+          EXCEPTIONS=$(awk '/Exceptions/{found=1; next} found && /│/{split($0,a,"│"); gsub(/[^0-9]/,"",a[3]); print a[3]; exit}' /tmp/harbor_output.txt)
+          EXCEPTIONS=${EXCEPTIONS:-0}
+
+          if [ "$EXCEPTIONS" != "0" ]; then
             echo "::error::Harbor encountered $EXCEPTIONS exception(s) during evaluation"
-            cat /tmp/harbor_output.txt
             exit 1
           fi
 
           if [ "$EXIT_CODE" -ne 0 ]; then
             echo "::error::Harbor run failed with exit code $EXIT_CODE"
+            exit 1
+          fi
+
+          # Fail if reward is 0 (indicates something went wrong even without a reported exception)
+          if [ "$REWARD" = "0.000" ] || [ "$REWARD" = "0" ] || [ "$REWARD" = "N/A" ]; then
+            echo "::error::Harbor eval returned reward=$REWARD — likely an infrastructure or task error"
             exit 1
           fi
 
