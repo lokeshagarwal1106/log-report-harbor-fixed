@@ -319,6 +319,15 @@ jobs:
           chmod +x "$TASK_DIR/tests/test.sh"
           echo "Injected canonical test.sh into $TASK_DIR/tests/"
 
+      - name: Check Docker DNS
+        run: |
+          docker run --rm python:3.11-slim sh -lc '
+            cat /etc/os-release
+            cat /etc/resolv.conf
+            getent hosts deb.debian.org || true
+            apt-get update
+          '
+
       - name: Run Harbor eval (${{ matrix.agent.label }})
         id: harbor
         env:
