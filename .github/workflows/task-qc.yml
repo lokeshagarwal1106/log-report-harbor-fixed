@@ -264,7 +264,7 @@ jobs:
             }
 
   harbor-eval:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     needs: [detect-tasks, validate-structure]
     if: needs.validate-structure.result == 'success' && needs.validate-structure.outputs.has_valid == 'true'
     strategy:
