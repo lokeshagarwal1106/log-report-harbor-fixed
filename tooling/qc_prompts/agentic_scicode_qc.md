@@ -81,6 +81,20 @@ Before reviewing content, verify all required files and directories exist. If an
 
 ---
 
+## STEP 0.1: ANSWER LEAK (GATE)
+
+Verify that none of the agent-facing files leak the answer to the prompt (`instruction.md`). You may find the prescribed solution under `solution/`. The following are agent-facing:
+- `instruction.md` - the main prompt, always exposed to the agent.
+- `data/` - contains papers or datasets depending on what the task requires. Always exposed to the agent.
+- `broken_project/` - if the task type is "Error Diagnosis", this is present and exposed to the agent. Otherwise, not.
+
+- [ ] None of the files exposed to the agent leak the solution to the prompt or any key-value pairs expected in `solution/answer.json`
+- [ ] None of the files exposed to the agent are misleading for finding the correct solution to the prompt, such as by presenting an incorrect answer as the correct answer
+
+> **The checks in this step are gates, so if any check above fails, set score to 0.0 and passed to false. Do not proceed further.**
+
+---
+
 ## STEP 1: METADATA VALIDATION (`task.toml`)
 
 Verify the metadata file contains all required fields with valid values.
@@ -113,7 +127,7 @@ tags = [                                    # Secondary labels (COG/TOOL/DATA/IN
   "BIO-EXP"                                 # Optional: BIO-EXP, PHY-EXP, CS-EXP, MATH, ENG, GEO
 ]
 
-author = "<your-mercor-expert-id>"          # Hex string
+author = "<your-mercor-expert-id>"          # Expert identifier; not a placeholder. Hex IDs and named slugs are both acceptable.
 date_created = "2026-04-28"                 # Format: yyyy-mm-dd
 
 
@@ -192,6 +206,8 @@ ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
 - [ ] No placeholder or template values remain (e.g. `"<creator_id>"`, `"your_problem_id"`).
 
 ---
+
+
 
 ## STEP 2: PROMPT QUALITY (`instruction.md`)
 
@@ -328,13 +344,15 @@ This step cross-verifies alignment with the papers listed in `browsing_sources.m
 - [ ] **Deterministic**: The code must be fully deterministic. Running it multiple times should product the same output(s). To that end, any randomness is controlled with a specific seed and code should not depend on external factors such as system time, temperature, etc.
 - [ ] **Self-contained**: The code should be fully executable without access to internet or external APIs, except for tool orchestration tasks, which may use the following APIs: NCBI, UniProt, PDB, Materials Project, PubChem, Semantic Scholar
 - [ ] **Alignment with golden_solution.md**: The reference implementation code mirrors the step-by-step procedure desribed in `golden_solution.md` file. No deviations or irrelevant code exist.
-- [ ] **Validate inputs and raise errors**: Must raise a `ValueError` for invalid data. Malformed inputs must be rejected.
+- [ ] **Validate inputs and raise errors**: Must raise a `ValueError` for invalid data. Malformed inputs must be rejected. `instructions.md` may also have it'sn own input-validation requirments.
 - [ ] **Python as primary language**: Code, other than `solution/solve.sh` must be written in Python primarily in `solution/solve.py`. Helper scripts that are invoked by `solve.py` may be written in R for Bioinformatics or Data Science tasks.
 - [ ] **Bash script wrapper**: `solution/solve.sh` is just a thin wrapper calling the `solution/solve.py` file. For example, `python solve.py`
 - [ ] **Language conventions**: All code follows the conventions of the language it is written in.
 - [ ] **Imports Placement**: All the library imports should ideally be placed at the top of the code
 - [ ] **Imports Allowlist**: The code must use the following libraries and versions specified only. For Python, `python=3.11, numpy=1.24, pandas=2.0, scikit-learn=1.3, scipy=1.11, matplotlib=3.7, seaborn=0.12, jupyter=1.0, biopython=1.81, rdkit=2023.03, pymatgen=2023.9, pytorch=2.1` and for R, `BiocManager::install(c("DESeq2", "edgeR", "limma", "clusterProfiler")), install.packages(c("tidyverse", "ggplot2", "lme4", "caret"))`
 - [ ] **Follows standard coding principles**: The code follows industry standard coding principles and best practicies such as modularity, separation of concerns, etc.
+- [ ] **No Hidden Hyperparameter Dependencies**: For every default constant in `solution/solve.py` and it's helper code files whose value affects an `solution/answer.json` field that the agent is expected to reproduce within programmatic tolerance, the constant is clearly disclosed in `instructions.md` or the research paper or the tolerance is wide enough that defensible alternative choices stay within the band.
+
 
 ### Image requirements
 - [ ] **Produced by code**: All the images in  `solution/` directory are produced directly by running the code solution.
@@ -408,8 +426,9 @@ Each criterion must satisfy **all** of the following:
 ### 6.8 No Coding/Programmable Checks
 
 - [ ] No coding criteria should be included (checks that validate the quality of the code written, like type hints, error validation, etc)
-- [ ] Criteria should not check numerical precision of specific `answer.json` values
+- [ ] Criteria should not check numerical precision of specific `solution/answer.json` values
 - [ ] Criteria should not check for file existence or validate output structure requirements
+
 
 ### 6.9 Stacking Detection
 
@@ -473,6 +492,8 @@ Ensure prompt, papers/datasets/repository, golden solution, rubrics and tests ar
 - [ ] **No untested requirements** — Important behaviors in the golden solution are covered by rubric items or as programmatic checks in `tests/`
 - [ ] **Rubric → Golden solution coverage** — Every rubric criterion can be satisfied by the golden solution.
 - [ ] **Final answer consistency** — The numerical final answer in `golden_solution.md` matches the output of `solve.py`.
+- [ ] **Tolerance consistency** — task.toml [eval_config].programmatic_tolerance, the RTOL / ATOL constants in tests/check_programmatic.py, and any tolerance language in `instruction.md` (e.g. "5% relative", "1e-12") must agree for each parameter being evaluated.
+- [ ] **Metadata Consistency** — All the task metadata from `task.toml` must align with the rest of the task content (e.g., `instruction.md`, `data/`, etc.)
 
 ---
 
@@ -506,6 +527,7 @@ Compute a quantified score (0.0–1.0) from the checks above using the following
 | Step | Weight | Description |
 |------|--------|-------------|
 | Step 0: File Structure | GATE | If fails, score = 0.0. Not weighted — it's a prerequisite. |
+| Step 0.1: Solution Leaks | GATE | If fails, score = 0.0. Not weighted — it's a prerequisite. |
 | Step 1: Metadata | 5 | Correct schema, valid field values. |
 | Step 2: Prompt Quality | 20 | Outcome-based, sufficient context, code-solvable, unambiguous, not too easy. |
 | Step 3: Source Validation | 10 | Source specific requirement checks, open source permissible sources, appropriately documented. |
@@ -518,7 +540,7 @@ Compute a quantified score (0.0–1.0) from the checks above using the following
 For each step, compute: (number of checks passed) / (total checks in that step).
 Final score = weighted average of per-step scores (using weights above, total = 100).
 
-Set `passed` to `true` if score >= 0.85 AND Step 0 passes AND no critical scientific errors are found.
+Set `passed` to `true` if score >= 0.85 AND Step 0, Step 0.1 passes AND no critical scientific errors are found.
 
 ---
 
@@ -547,6 +569,13 @@ Your output must be valid JSON with this structure:
         "check_structural_exists": true,
         "llm_judge_exists": true,
         "test_sh_exists": true
+      }
+    },
+    "step_0_1_answer_leaks": {
+      "passed": true,
+      "checks": {
+        "no_solution_leak": true,
+        "no_misleading_fake_solutions": true
       }
     },
     "step_1_metadata": {
@@ -624,6 +653,7 @@ Your output must be valid JSON with this structure:
         "imports_placement": true,
         "imports_allowlist_adherence": true,
         "standard_coding_principles": true,
+        "no_hidden_hyperparameter_dependencies": true,
         "images_produced_by_code": true,
         "image_name_matching": true,
         "image_alignment_with_golden_solution": true,
@@ -691,7 +721,9 @@ Your output must be valid JSON with this structure:
         "no_hidden_requirements": true,
         "no_untested_requirements": true,
         "rubric_golden_coverage": true,
-        "final_answer_consistency": true
+        "final_answer_consistency": true,
+        "tolerance_consistency": true,
+        "metadata_consistency": true
       }
     },
     "step_8_style": {
