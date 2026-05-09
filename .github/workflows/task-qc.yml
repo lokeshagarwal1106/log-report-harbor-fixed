@@ -311,6 +311,24 @@ jobs:
           pip install uv
           uv pip install harbor --system
 
+      - name: Check task test.sh matches canonical
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          if [ -f "$TASK_DIR/tests/test.sh" ]; then
+            if ! diff -q .github/scripts/test.sh "$TASK_DIR/tests/test.sh" > /dev/null 2>&1; then
+              echo "::error::$TASK_DIR/tests/test.sh differs from canonical .github/scripts/test.sh"
+              echo "Differences:"
+              diff .github/scripts/test.sh "$TASK_DIR/tests/test.sh" || true
+              echo ""
+              echo "Do NOT upload a custom test.sh — CI uses the canonical version."
+              echo "See docs/WRITING_TESTS.md for details."
+              exit 1
+            fi
+            echo "test.sh matches canonical version."
+          else
+            echo "No test.sh in task (OK — canonical version will be injected)."
+          fi
+
       - name: Inject canonical test.sh into task
         run: |
           TASK_DIR="${{ matrix.task }}"
