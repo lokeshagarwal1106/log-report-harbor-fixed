@@ -383,13 +383,37 @@ jobs:
           EXCEPTIONS=$(awk '/Exceptions/{found=1; next} found && /│/{split($0,a,"│"); gsub(/[^0-9]/,"",a[3]); print a[3]; exit}' /tmp/harbor_output.txt)
           EXCEPTIONS=${EXCEPTIONS:-0}
 
-          if [ "$EXCEPTIONS" != "0" ]; then
-            echo "::error::Harbor encountered $EXCEPTIONS exception(s) during evaluation"
-            exit 1
-          fi
+          if [ "$EXCEPTIONS" != "0" ] || [ "$EXIT_CODE" -ne 0 ]; then
+            echo "::error::Harbor encountered $EXCEPTIONS exception(s) during evaluation (exit code $EXIT_CODE)"
 
-          if [ "$EXIT_CODE" -ne 0 ]; then
-            echo "::error::Harbor run failed with exit code $EXIT_CODE"
+            echo ""
+            echo "========== AGENT LOGS =========="
+            # Find and print the agent log (claude-code.txt or similar)
+            AGENT_LOG=$(find jobs/ -name 'claude-code.txt' -o -name 'agent.txt' 2>/dev/null | sort | tail -1)
+            if [ -n "$AGENT_LOG" ] && [ -f "$AGENT_LOG" ]; then
+              echo "--- $AGENT_LOG (last 200 lines) ---"
+              tail -200 "$AGENT_LOG"
+            else
+              echo "No agent log found"
+            fi
+
+            echo ""
+            echo "========== TRAJECTORY (last 100 lines) =========="
+            TRAJ=$(find jobs/ -name 'trajectory.json' 2>/dev/null | sort | tail -1)
+            if [ -n "$TRAJ" ] && [ -f "$TRAJ" ]; then
+              echo "--- $TRAJ ---"
+              tail -100 "$TRAJ"
+            else
+              echo "No trajectory found"
+            fi
+
+            echo ""
+            echo "========== RESULT JSON =========="
+            RESULT=$(find jobs/ -name 'result.json' -maxdepth 2 2>/dev/null | sort | tail -1)
+            if [ -n "$RESULT" ] && [ -f "$RESULT" ]; then
+              cat "$RESULT"
+            fi
+
             exit 1
           fi
 
