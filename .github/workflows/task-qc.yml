@@ -420,6 +420,34 @@ jobs:
           # Fail if reward is 0 (indicates something went wrong even without a reported exception)
           if [ "$REWARD" = "0.000" ] || [ "$REWARD" = "0" ] || [ "$REWARD" = "N/A" ]; then
             echo "::error::Harbor eval returned reward=$REWARD — likely an infrastructure or task error"
+
+            echo ""
+            echo "========== REWARD DETAILS =========="
+            DETAILS=$(find jobs/ -name 'reward_details.json' 2>/dev/null | sort | tail -1)
+            if [ -n "$DETAILS" ] && [ -f "$DETAILS" ]; then
+              cat "$DETAILS"
+            fi
+
+            echo ""
+            echo "========== AGENT LOGS (last 100 lines) =========="
+            AGENT_LOG=$(find jobs/ -name '*.txt' -path '*/agent/*' 2>/dev/null | sort | tail -1)
+            if [ -n "$AGENT_LOG" ] && [ -f "$AGENT_LOG" ]; then
+              echo "--- $AGENT_LOG ---"
+              tail -100 "$AGENT_LOG"
+            else
+              echo "No agent log found"
+            fi
+
+            echo ""
+            echo "========== VERIFIER LOGS =========="
+            VLOG=$(find jobs/ -name '*.txt' -path '*/verifier/*' 2>/dev/null | sort | tail -1)
+            if [ -n "$VLOG" ] && [ -f "$VLOG" ]; then
+              echo "--- $VLOG ---"
+              tail -100 "$VLOG"
+            else
+              echo "No verifier log found"
+            fi
+
             exit 1
           fi
 
