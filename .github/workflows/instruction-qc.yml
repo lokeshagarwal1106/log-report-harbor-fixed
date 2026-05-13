@@ -43,9 +43,14 @@ jobs:
       - name: Find changed task directories with instruction.md present
         id: find
         run: |
+          # Three-dot diff (base...head) resolves the merge-base of the two
+          # SHAs and lists ONLY files the PR side of history introduced — so
+          # files that came into the branch via a `git merge main` (the
+          # "Update branch" button) don't get mis-attributed as PR changes.
+          # The two-dot variant (base..head) does NOT do that and would re-QC
+          # every task that's been added to main since the PR was opened.
           CHANGED=$(git diff --name-only \
-            "${{ github.event.pull_request.base.sha }}" \
-            "${{ github.event.pull_request.head.sha }}" \
+            "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
             | grep '^tasks/' | grep -v '^tasks/_template/' || true)
 
           if [ -z "$CHANGED" ]; then
@@ -58,6 +63,7 @@ jobs:
           # Unique tasks/<name> dirs that actually contain an instruction.md.
           # If instruction.md hasn't been authored yet, instruction_qc has
           # nothing to do, so we skip the task here rather than failing later.
+          # Any task the PR modifies — brand-new OR edits to existing — gets QC'd.
           KEEP=()
           for DIR in $(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u); do
             if [ -f "$DIR/instruction.md" ]; then
@@ -101,9 +107,25 @@ jobs:
       pull-requests: write
 
     steps:
-      - uses: actions/checkout@v4
+      # The PR head provides the *task content* being QC'd. Tasks/ lives at
+      # the workspace root so existing relative paths ("tasks/<name>/...")
+      # keep working.
+      - name: Checkout PR head (task content under review)
+        uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # The base branch (typically main) provides the *workflow infra* —
+      # judge.py, rubric.md, feedback.md, requirements.txt. We pin to the
+      # base ref instead of the PR head so a PR that predates an infra
+      # change (or doesn't carry .github/scripts at all, e.g. downstream-
+      # synced repos with stale PR heads) still QCs against the canonical
+      # scripts the workflow file expects.
+      - name: Checkout base ref (instruction_qc scripts)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
+          path: base
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -123,7 +145,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install instruction_qc deps
-        run: pip install -r .github/scripts/instruction_qc/requirements.txt
+        run: pip install -r base/.github/scripts/instruction_qc/requirements.txt
 
       - name: Run instruction_qc
         id: qc
@@ -143,7 +165,7 @@ jobs:
           # the failing case; the workflow step's failure is reasserted at the
           # end.
           set +e
-          python3 .github/scripts/instruction_qc/judge.py "$TASK_DIR" \
+          python3 base/.github/scripts/instruction_qc/judge.py "$TASK_DIR" \
             --log "$OUT_LOG" \
             > "$OUT_JSON" \
             2> "$OUT_ERR"
