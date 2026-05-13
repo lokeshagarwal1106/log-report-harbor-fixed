@@ -224,7 +224,7 @@ The prompt is the text shown to the LLM. It must be challenging enough to **indu
 - [ ] **No typos or grammatical errors** in the prompt text.
 - [ ] **Unambiguous Ground Truth**: The problem is not ambiguously worded and it is not open ended or vague such that multiple meaningfully distinct solutions are valid.
 - [ ] **Timeless**: The answer to the problem does not change with time. This might happen if the problem construction depends on unanchored time references such as "yesterday", "last month", etc.
-- [ ] **Alignment with Domain**: The problem falls within the `domain` selected within the task.toml file. Here's a map of domain codes and domain names for your reference: SCI-01 / Bioinformatics, SCI-02 / Computational Chemistry, SCI-03 / Materials Science, SCI-04 / Data Science, SCI-05 / Physics Simulation, SCI-06 / Literature Research, SCI-07 / Experimental Design, SCI-08 / Scientific Reasoning.
+- [ ] **Alignment with Domain**: The problem falls within the `domain` selected within the `task.toml` file. Here's a map of domain codes and domain names for your reference: SCI-01 / Bioinformatics, SCI-02 / Scientific Computation, SCI-03 / Chemistry, SCI-04 / Materials Science, SCI-05 / Data Science, SCI-06 / Physics Simulation, SCI-07 / Literature Research, SCI-08 / Biology Expansion, SCI-09 / Physics Expansion, SCI-10 / CS Expansion, SCI-11 / Mathematics, SCI-12 / Engineering, SCI-13 / Geoscience
 
 
 ---
@@ -252,6 +252,7 @@ Following checks are required on the paper(s) uploaded:
 - [ ] Implementable in clean Python (or R for Bioinformatics / Data Science tasks)
 - [ ] Has well-defined inputs and outputs which can be represented in code
 - [ ] Primary paper is not a survey, review, meta-analysis, pure theory, or "train a bigger neural net" result
+- [ ] Author names mentioned in `browsing_sources.md` align with the uploaded paper authors
 
 #### Source 2 - Kaggle / dataset requirements
 - [ ] Dataset is publicly available without authentication (or available via a documented free-account API)
@@ -359,7 +360,6 @@ This step cross-verifies alignment with the papers listed in `browsing_sources.m
 - [ ] **Name matching**: All the image names exactly match the ones produced by the code, and referenced in `golden_solution.md`
 - [ ] **Alignment with golden_solution.md**: All the images contain the content described/referenced in `golden_solution.md` file and figures semantically align with the conclusions made.
 - [ ] **Legible**: The image must be high-quality and human readable. None of the image contents are cutoff.
-
 
 ---
 
@@ -479,8 +479,8 @@ Review every rubric item against this list. If any pattern is detected, flag it.
 
 ### 6.12 Difficulty Target
 
-- [ ] Rubrics are calibrated such that **GPT-5 and Claude Sonnet 4.6 both score <40%** on the task.
-- [ ] The golden solution should achieve **>90%** on the rubric.
+- [ ] Rubrics are calibrated such that **GPT-5 and Claude Sonnet 4.6 both score >35% and <65%** on the task.
+- [ ] The golden solution should achieve **100%** on the rubric.
 
 ---
 
@@ -755,6 +755,6 @@ Your output must be valid JSON with this structure:
 }
 ```
 
-The `passed` field should be `true` only if score >= 0.85, Step 0 passes, and no critical scientific errors exist.
+The `passed` field should be `true` only if score >= 0.85, Step 0, Step 0.1 passes, and no critical scientific errors exist.
 
 **SSOT for downstream consumption:** The `score` field (0.0–1.0) is the single source of truth for task quality. Downstream systems (e.g., scicode-search-template auto-merge logic) should read `evaluation.score` from the check result metadata to make approval decisions.
