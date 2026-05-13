@@ -1,0 +1,266 @@
+name: Instruction QC
+
+# Runs the instruction_qc LLM-as-judge on every changed task. One per-task PR
+# comment + one JSON artifact per task. Advisory only — the check stays green
+# regardless of the verdict; the reviewer decides whether the feedback in the
+# comment is blocking. Only genuine infra failures (judge.py crash, missing
+# OPENAI_API_KEY, JSON parse error) fail the run.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**'
+      - '!tasks/_template/**'
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  detect-tasks:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    if: github.event_name == 'pull_request_target'
+    outputs:
+      tasks: ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Find changed task directories with instruction.md present
+        id: find
+        run: |
+          CHANGED=$(git diff --name-only \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}" \
+            | grep '^tasks/' | grep -v '^tasks/_template/' || true)
+
+          if [ -z "$CHANGED" ]; then
+            echo "No task files changed"
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Unique tasks/<name> dirs that actually contain an instruction.md.
+          # If instruction.md hasn't been authored yet, instruction_qc has
+          # nothing to do, so we skip the task here rather than failing later.
+          KEEP=()
+          for DIR in $(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u); do
+            if [ -f "$DIR/instruction.md" ]; then
+              KEEP+=("$DIR")
+            else
+              echo "  skip $DIR (no instruction.md)"
+            fi
+          done
+
+          if [ ${#KEEP[@]} -eq 0 ]; then
+            echo "No changed tasks have an instruction.md yet"
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Emit as JSON array for the matrix.
+          JSON="["
+          FIRST=true
+          for DIR in "${KEEP[@]}"; do
+            if [ "$FIRST" = true ]; then FIRST=false; else JSON="$JSON,"; fi
+            JSON="$JSON\"$DIR\""
+          done
+          JSON="$JSON]"
+          echo "tasks=$JSON" >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+          echo "Found tasks: $JSON"
+
+  instruction-qc:
+    runs-on: ubuntu-latest
+    needs: detect-tasks
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-tasks.outputs.has_tasks == 'true')
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJson(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.task_path) || needs.detect-tasks.outputs.tasks) }}
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch OPENAI_API_KEY from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install instruction_qc deps
+        run: pip install -r .github/scripts/instruction_qc/requirements.txt
+
+      - name: Run instruction_qc
+        id: qc
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          TASK_NAME=$(basename "$TASK_DIR")
+          echo "task_name=$TASK_NAME" >> "$GITHUB_OUTPUT"
+
+          OUT_JSON="/tmp/instruction_qc_${TASK_NAME}.json"
+          OUT_ERR="/tmp/instruction_qc_${TASK_NAME}.stderr"
+          OUT_LOG="/tmp/instruction_qc_${TASK_NAME}.jsonl"
+
+          # judge.py exits 0 on PASS_*, 1 on NEEDS_REVISION / REJECT. We catch
+          # the exit so we can still post a PR comment + upload artifacts for
+          # the failing case; the workflow step's failure is reasserted at the
+          # end.
+          set +e
+          python3 .github/scripts/instruction_qc/judge.py "$TASK_DIR" \
+            --log "$OUT_LOG" \
+            > "$OUT_JSON" \
+            2> "$OUT_ERR"
+          EXIT=$?
+          set -e
+          echo "judge_exit=$EXIT" >> "$GITHUB_OUTPUT"
+
+          # Surface the trigger + score for the GitHub Actions summary.
+          python3 - <<PY
+          import json, os, pathlib
+          d = json.loads(pathlib.Path("$OUT_JSON").read_text())
+          rec = d.get("recommendation", "?")
+          trig = d.get("trigger", "?")
+          sc = d.get("score", "?"); mx = d.get("max_score", "?")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"recommendation={rec}\n")
+              f.write(f"trigger={trig}\n")
+              f.write(f"score={sc}/{mx}\n")
+          PY
+
+      - name: Format PR comment
+        if: github.event_name == 'pull_request_target'
+        env:
+          TASK_PATH: ${{ matrix.task }}
+          TASK_NAME: ${{ steps.qc.outputs.task_name }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          task_path = os.environ["TASK_PATH"]
+          task_name = os.environ["TASK_NAME"]
+          wf_url = os.environ["WORKFLOW_URL"]
+          d = json.loads(pathlib.Path(f"/tmp/instruction_qc_{task_name}.json").read_text())
+
+          rec = d.get("recommendation", "?")
+          trig = d.get("trigger", "?")
+          sc, mx = d.get("score", "?"), d.get("max_score", "?")
+          fb = (d.get("feedback") or {}).get("text", "_(no feedback text — the grader stage may have failed; see artifact)_")
+
+          badge = {
+              "PASS_REVIEWER":   "✅ **PASS_REVIEWER**",
+              "PASS_TASKER":     "✅ **PASS_TASKER**",
+              "NEEDS_REVISION":  "🔧 **NEEDS_REVISION**",
+              "REJECT":          "❌ **REJECT**",
+          }.get(rec, f"**{rec}**")
+
+          # Surface rubrics scoring < 8 in a collapsible breakdown.
+          breakdown_rows = []
+          rubrics = (d.get("grader") or {}).get("rubrics") or {}
+          for rid, block in rubrics.items():
+              if not isinstance(block, dict): continue
+              score = block.get("score")
+              if isinstance(score, (int, float)) and int(score) < 8:
+                  fb_text = (block.get("feedback") or "").replace("|", "\\|").replace("\n", " ")[:200]
+                  breakdown_rows.append(f"| {rid} | {int(score)} | {fb_text} |")
+
+          breakdown_md = ""
+          if breakdown_rows:
+              breakdown_md = (
+                  "\n<details>\n<summary>Per-rubric breakdown (scores &lt; 8)</summary>\n\n"
+                  "| Rubric | Score | Grader feedback |\n"
+                  "|--------|------:|-----------------|\n"
+                  + "\n".join(breakdown_rows) + "\n\n</details>\n"
+              )
+
+          body = (
+              f"<!-- instruction-qc:{task_name} -->\n"
+              f"## Instruction QC: `{task_path}`\n\n"
+              f"**Verdict:** {badge} &nbsp; **Score:** {sc}/{mx} &nbsp; **Trigger:** `{trig}`\n\n"
+              f"{fb}\n"
+              f"{breakdown_md}\n"
+              f"---\n"
+              f"*Auto-generated by [`instruction_qc`](../tree/main/.github/scripts/instruction_qc) · "
+              f"[Workflow run]({wf_url})*\n"
+          )
+          pathlib.Path("/tmp/instruction_qc_comment.md").write_text(body)
+          print(body[:400] + " ...")
+          PY
+
+      - name: Upsert PR comment
+        if: github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MARKER: "<!-- instruction-qc:${{ steps.qc.outputs.task_name }} -->"
+        run: |
+          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq "[.[] | select(.user.type == \"Bot\") | select(.body | contains(\"$MARKER\"))] | last | .id // empty")
+          if [ -n "$EXISTING" ]; then
+            echo "Updating existing comment $EXISTING"
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING" \
+              -F body=@/tmp/instruction_qc_comment.md > /dev/null
+          else
+            echo "Creating new comment"
+            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -F body=@/tmp/instruction_qc_comment.md > /dev/null
+          fi
+
+      - name: Upload result artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instruction-qc-${{ steps.qc.outputs.task_name }}
+          path: |
+            /tmp/instruction_qc_${{ steps.qc.outputs.task_name }}.json
+            /tmp/instruction_qc_${{ steps.qc.outputs.task_name }}.stderr
+            /tmp/instruction_qc_${{ steps.qc.outputs.task_name }}.jsonl
+          retention-days: 30
+
+      - name: Summary (advisory — verdict does NOT fail the check)
+        if: always()
+        run: |
+          REC="${{ steps.qc.outputs.recommendation }}"
+          TRIG="${{ steps.qc.outputs.trigger }}"
+          SCORE="${{ steps.qc.outputs.score }}"
+          echo "### Instruction QC: \`${{ matrix.task }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Verdict: **$REC** (\`$TRIG\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Score:   $SCORE" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Advisory: this check does not block merge — reviewer decides based on the PR comment." >> "$GITHUB_STEP_SUMMARY"
