@@ -411,8 +411,14 @@ jobs:
         if: always()
         run: |
           TASK_DIR="${{ matrix.task }}"
-          diff -u /tmp/rubric-refinement/rubric_original.json "$TASK_DIR/tests/rubric.json" \
-            > /tmp/rubric-refinement/final_diff.patch || true
+          # Earlier steps may have failed before creating the work dir.
+          mkdir -p /tmp/rubric-refinement
+          if [ ! -f /tmp/rubric-refinement/rubric_original.json ]; then
+            : > /tmp/rubric-refinement/final_diff.patch
+          else
+            diff -u /tmp/rubric-refinement/rubric_original.json "$TASK_DIR/tests/rubric.json" \
+              > /tmp/rubric-refinement/final_diff.patch || true
+          fi
           echo "Diff size: $(wc -l < /tmp/rubric-refinement/final_diff.patch) lines"
 
       - name: Determine commit eligibility
@@ -469,6 +475,8 @@ jobs:
           CAN_COMMIT: ${{ steps.commit_check.outputs.can_commit }}
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # Earlier steps may have failed before creating the work dir.
+          mkdir -p /tmp/rubric-refinement
           python3 - <<'PY'
           import json, os, pathlib
           task_path = os.environ["TASK_PATH"]
@@ -586,6 +594,8 @@ jobs:
         if: always()
         run: |
           TASK_DIR="${{ matrix.task }}"
+          # Earlier steps may have failed before creating the work dir.
+          mkdir -p /tmp/rubric-refinement
           if [ -f "$TASK_DIR/tests/rubric.json" ]; then
             cp "$TASK_DIR/tests/rubric.json" /tmp/rubric-refinement/rubric_final.json
           fi
