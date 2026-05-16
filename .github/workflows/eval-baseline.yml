@@ -142,7 +142,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 1          # serial commits-back keep the head branch tidy
+      max-parallel: 4          # run multiple (task × model) rows in parallel;
+                               # commit-back has a rebase-retry loop that handles
+                               # concurrent pushes to the same branch.
       matrix:
         task: ${{ fromJson(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.task_path) || needs.detect-eligible.outputs.tasks) }}
         agent:
@@ -242,7 +244,11 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          MODEL_SAFE=$(echo "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
+          # `echo "$x" | tr -c ...` was buggy: echo's trailing newline is NOT
+          # in the keep-class so `tr -c` mapped it to `-`, producing e.g.
+          # "gpt-5-" instead of "gpt-5". Use printf (no trailing newline) so
+          # MODEL_SAFE matches what run_baseline.sh wrote.
+          MODEL_SAFE=$(printf '%s' "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
           PATH_TO_COMMIT="${{ matrix.task }}/eval/${MODEL_SAFE}/"
 
           if [ ! -d "$PATH_TO_COMMIT" ]; then
@@ -285,7 +291,8 @@ jobs:
       - name: Job summary
         if: always()
         run: |
-          MODEL_SAFE=$(echo "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
+          # See commit-back step for why we use printf, not echo, here.
+          MODEL_SAFE=$(printf '%s' "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
           META="${{ matrix.task }}/eval/${MODEL_SAFE}/meta.json"
           IS_FORK="${{ github.event.workflow_run.head_repository.full_name != github.repository }}"
           {

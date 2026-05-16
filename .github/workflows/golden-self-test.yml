@@ -166,31 +166,33 @@ jobs:
           # exactly as it runs in prod (test.sh).
           docker run --rm \
             -v "$PWD/$TASK/solution:/home/agent/results:ro" \
-            -v "$PWD/$TASK/tests:/home/agent/tests:ro" \
-            -v "$PWD/$TASK/task.toml:/home/agent/task.toml:ro" \
+            -v "$PWD/$TASK/tests:/tests:ro" \
             -v "/tmp/verifier-logs:/logs/verifier:rw" \
             -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
-            -e SCI_RESULTS_DIR=/home/agent/results \
-            -e LOG_ROOT=/logs/verifier \
             "scicode-golden:${{ github.run_id }}-${{ strategy.job-index }}" \
-            bash -lc 'cd /home/agent && bash tests/test.sh' \
+            bash /tests/test.sh \
             > /tmp/verifier-logs/run.log 2>&1
           RC=$?
           echo "exit_code: $RC"
+          echo "=== run log (last 50 lines) ==="
           tail -50 /tmp/verifier-logs/run.log || true
+          echo "=== verifier-logs dir contents ==="
+          ls -la /tmp/verifier-logs/ || true
 
-          # Parse the final reward from the verifier output. test.sh writes a
-          # summary JSON to /logs/verifier/<task>.json or similar — fall back
-          # to scanning the run log for a reward line.
+          # Canonical orchestrator writes:
+          #   /logs/verifier/reward.txt         — plain float (final score)
+          #   /logs/verifier/reward_details.json — full breakdown
+          # Both surface as /tmp/verifier-logs/* on the host via our mount.
           REWARD=""
-          for cand in /tmp/verifier-logs/final.json /tmp/verifier-logs/summary.json /tmp/verifier-logs/result.json; do
-            if [ -s "$cand" ]; then
-              REWARD=$(jq -r '.score // .reward // .final_reward // empty' "$cand" 2>/dev/null)
-              [ -n "$REWARD" ] && [ "$REWARD" != "null" ] && break
-            fi
-          done
+          if [ -s /tmp/verifier-logs/reward.txt ]; then
+            REWARD=$(tr -d '[:space:]' < /tmp/verifier-logs/reward.txt)
+          fi
+          if [ -z "$REWARD" ] && [ -s /tmp/verifier-logs/reward_details.json ]; then
+            REWARD=$(jq -r '.final_reward // empty' /tmp/verifier-logs/reward_details.json 2>/dev/null)
+          fi
           if [ -z "$REWARD" ] || [ "$REWARD" = "null" ]; then
-            REWARD=$(grep -oE '(reward|score|final_reward)[":= ]+[0-9.]+' /tmp/verifier-logs/run.log 2>/dev/null | tail -1 | grep -oE '[0-9.]+$')
+            # Last-ditch fallback: scan run.log for a "Final reward: <float>" line.
+            REWARD=$(grep -oE '[Ff]inal[ _]reward[":= ]+[0-9.]+' /tmp/verifier-logs/run.log 2>/dev/null | tail -1 | grep -oE '[0-9.]+$')
           fi
           [ -z "$REWARD" ] && REWARD="0"
           echo "reward=$REWARD" >> "$GITHUB_OUTPUT"
