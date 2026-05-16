@@ -43,7 +43,15 @@ env:
 jobs:
   aggregate:
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    if: github.event.workflow_run.event == 'pull_request_target'
+    # Accept any upstream trigger event. The chain has TWO trigger styles:
+    #   - pull_request_target (Validate / Instruction QC / Verifier QC / Golden / Determinism)
+    #   - workflow_run        (Eval Baseline triggered by Validate; Rubric Synth by Eval)
+    # Restricting to pull_request_target would silently skip Eval + Synth updates,
+    # leaving the aggregate comment perpetually missing those rows. PR resolution
+    # below short-circuits cleanly if there's no PR to comment on.
+    if: >
+      github.event.workflow_run.event == 'pull_request_target' ||
+      github.event.workflow_run.event == 'workflow_run'
     steps:
       - uses: actions/checkout@v4
         with:

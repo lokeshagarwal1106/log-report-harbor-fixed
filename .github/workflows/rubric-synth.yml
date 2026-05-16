@@ -96,16 +96,33 @@ jobs:
             # Any task dir that has a trajectory.json under eval/<model>/run/
             # is a candidate. We then filter to those that need a (re)synth —
             # either tests/synth/rubric_eval.json is missing OR older than trajectory.json.
-            CANDIDATES=$(find tasks -mindepth 4 -maxdepth 4 \
-              -path 'tasks/*/eval/*/run/trajectory.json' -print 2>/dev/null \
+            #
+            # NOTE: trajectory.json is at depth 5 from `tasks/`:
+            #   tasks(0) / <name>(1) / eval(2) / <model>(3) / run(4) / trajectory.json(5)
+            # Previously this used -mindepth 4 -maxdepth 4 which stopped at the
+            # `run/` dir and never saw trajectory.json. Drop the depth gate;
+            # the -path pattern is selective enough.
+            CANDIDATES=$(find tasks -path 'tasks/*/eval/*/run/trajectory.json' -print 2>/dev/null \
               | sed -E 's|^(tasks/[^/]+)/.*|\1|' | sort -u)
+            echo "Candidates with a trajectory.json:"
+            echo "$CANDIDATES" | sed 's/^/  /'
             KEEP=()
             for t in $CANDIDATES; do
               [ "$t" = "tasks/_template" ] && continue
-              TRAJ=$(find "$t/eval" -maxdepth 3 -name trajectory.json | head -1)
+              # Pick the most-recent trajectory across all models present
+              # (e.g. multiple agents in the eval-baseline matrix each commit
+              # their own eval/<model>/run/trajectory.json).
+              TRAJ=$(find "$t/eval" -name trajectory.json -printf '%T@ %p\n' 2>/dev/null \
+                     | sort -nr | head -1 | cut -d' ' -f2-)
               RE="$t/tests/synth/rubric_eval.json"
+              if [ -z "$TRAJ" ]; then
+                continue
+              fi
               if [ ! -f "$RE" ] || [ "$TRAJ" -nt "$RE" ]; then
+                echo "  NEEDS SYNTH: $t  (traj=$TRAJ  rubric_eval=$([ -f "$RE" ] && echo present || echo missing))"
                 KEEP+=("$t")
+              else
+                echo "  fresh: $t  (rubric_eval newer than trajectory)"
               fi
             done
             if [ ${#KEEP[@]} -eq 0 ]; then
