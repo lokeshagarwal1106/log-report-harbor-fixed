@@ -26,52 +26,115 @@ mkdir -p /tmp/eval /logs/verifier
 echo "0.0" > /logs/verifier/reward.txt
 trap 'echo "[test.sh] exited $(date -u +%FT%TZ) rc=$?" >> /logs/verifier/test-trace.log' EXIT
 
+# Helper: capture each substep's stdout+stderr into a per-step trace file so
+# setup failures (argparse errors, missing files, import errors) are recoverable
+# from artifacts instead of vanishing into Harbor's truncated console buffer.
+SETUP_ERRORS=()
+
+run_substep() {
+  # $1 = label (used for the per-step trace + setup_errors)
+  # $2 = result_file we expect the substep to write
+  # $3 = fallback JSON to emit if the substep failed entirely
+  # remaining args = the command to run
+  local LABEL="$1" RESULT_FILE="$2" FALLBACK="$3"
+  shift 3
+  local TRACE="/logs/verifier/${LABEL}.log"
+
+  if [ ! -f "$1" ]; then
+    local MSG="$LABEL: script not found at $1"
+    echo "::error::$MSG"
+    echo "$MSG" | tee "$TRACE"
+    echo "$FALLBACK" > "$RESULT_FILE"
+    SETUP_ERRORS+=("$MSG")
+    return 0
+  fi
+
+  python3 "$@" >"$TRACE" 2>&1
+  local RC=$?
+  cat "$TRACE"
+
+  if [ $RC -ne 0 ]; then
+    local MSG="$LABEL exited $RC — see $TRACE"
+    echo "::error::$MSG"
+    echo "$FALLBACK" > "$RESULT_FILE"
+    SETUP_ERRORS+=("$MSG")
+    return 0
+  fi
+
+  if [ ! -s "$RESULT_FILE" ]; then
+    local MSG="$LABEL produced no result file at $RESULT_FILE"
+    echo "::error::$MSG"
+    echo "$FALLBACK" > "$RESULT_FILE"
+    SETUP_ERRORS+=("$MSG")
+    return 0
+  fi
+}
+
 # Step 1: Programmatic numerical checks
 echo "=== Programmatic checks ==="
-if python3 /tests/check_programmatic.py \
+run_substep "check_programmatic" /tmp/eval/programmatic.json \
+  '{"score": 0.0, "error": "check_programmatic.py failed"}' \
+  /tests/check_programmatic.py \
   --output /home/agent/results/ \
-  --result-file /tmp/eval/programmatic.json; then
-  echo "Programmatic checks completed"
-else
-  echo "WARNING: check_programmatic.py failed (exit $?), defaulting to 0"
-  echo '{"score": 0.0, "error": "check_programmatic.py failed"}' > /tmp/eval/programmatic.json
-fi
+  --result-file /tmp/eval/programmatic.json
 
 # Step 2: Structural checks (folded into programmatic 50/50)
 echo "=== Structural checks ==="
-if python3 /tests/check_structural.py \
+run_substep "check_structural" /tmp/eval/structural.json \
+  '{"score": 0.0, "error": "check_structural.py failed"}' \
+  /tests/check_structural.py \
   --output /home/agent/results/ \
-  --result-file /tmp/eval/structural.json; then
-  echo "Structural checks completed"
-else
-  echo "WARNING: check_structural.py failed (exit $?), defaulting to 0"
-  echo '{"score": 0.0, "error": "check_structural.py failed"}' > /tmp/eval/structural.json
-fi
+  --result-file /tmp/eval/structural.json
 
 # Step 3: LLM-as-judge
 echo "=== LLM judge ==="
-if python3 /tests/llm_judge.py \
+run_substep "llm_judge" /tmp/eval/llm_judge.json \
+  '{"score_fraction": 0.0, "error": "llm_judge.py failed"}' \
+  /tests/llm_judge.py \
   --agent-output /home/agent/results/ \
   --rubric /tests/rubric.json \
-  --result-file /tmp/eval/llm_judge.json; then
-  echo "LLM judge completed"
-else
-  echo "WARNING: llm_judge.py failed (exit $?), defaulting to 0"
-  echo '{"score_fraction": 0.0, "error": "llm_judge.py failed"}' > /tmp/eval/llm_judge.json
-fi
+  --result-file /tmp/eval/llm_judge.json
+
+# Export setup errors as JSON for the aggregation step.
+{
+  printf '['
+  FIRST=1
+  for E in ${SETUP_ERRORS[@]+"${SETUP_ERRORS[@]}"}; do
+    if [ "$FIRST" -eq 1 ]; then FIRST=0; else printf ','; fi
+    printf '%s' "$E" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()), end="")'
+  done
+  printf ']'
+} > /tmp/eval/setup_errors.json
 
 # Step 4: aggregate
+# NB: this MUST use `if ! python3 - <<'PY' ... PY then ... fi` shape rather
+# than `python3 - <<'PY' 2>&1 || { ... }`. The latter is a bash parse error
+# because the heredoc body swallows the `}` of the brace group — the script
+# never starts, the upfront 0.0 reward.txt is the only thing Harbor ever sees,
+# and every task silently scores 0.000 regardless of agent quality.
 echo "=== Computing final reward ==="
-python3 - <<'PY' 2>&1 || {
-  echo "WARNING: aggregation failed, leaving reward.txt at 0.0"
-  exit 0
-}
+if ! python3 - <<'PY' 2>&1
 import json
 from pathlib import Path
 
 prog = json.loads(Path('/tmp/eval/programmatic.json').read_text())
 struct = json.loads(Path('/tmp/eval/structural.json').read_text())
 llm = json.loads(Path('/tmp/eval/llm_judge.json').read_text())
+setup_errors = []
+se_path = Path('/tmp/eval/setup_errors.json')
+if se_path.is_file():
+    try:
+        setup_errors = json.loads(se_path.read_text() or '[]')
+    except Exception:
+        setup_errors = []
+# If setup_errors.json was missing (e.g., older test.sh on a task that
+# hasn't been resynced), fall back to the per-component error keys so
+# downstream tooling can still distinguish setup failures from real 0.0s.
+if not se_path.is_file():
+    for label, blob in (('programmatic', prog), ('structural', struct), ('llm_judge', llm)):
+        err = blob.get('error') if isinstance(blob, dict) else None
+        if err:
+            setup_errors.append(f"{label}: {err}")
 
 prog_score = float(prog.get('score', 0.0))
 struct_score = float(struct.get('score', 0.0))
@@ -85,6 +148,7 @@ Path('/logs/verifier/reward.txt').write_text(str(round(final, 4)))
 
 details = {
     'final_reward': round(final, 4),
+    'setup_errors': setup_errors,
     'components': {
         # Alias the AutoQC bot expects (workflow reads components.programmatic.score).
         'programmatic': {
@@ -107,7 +171,14 @@ Path('/logs/verifier/reward_details.json').write_text(json.dumps(details, indent
 print(f"Final reward: {final:.4f}")
 print(f"  programmatic (num+struct): {programmatic:.4f} × 0.30 = {0.30 * programmatic:.4f}")
 print(f"  llm_judge:                 {llm_score:.4f} × 0.70 = {0.70 * llm_score:.4f}")
+if setup_errors:
+    print("\n::warning::Verifier setup errors detected — final reward may not reflect agent quality:")
+    for err in setup_errors:
+        print(f"  - {err}")
 PY
+then
+  echo "::error::aggregation step failed, leaving reward.txt at 0.0"
+fi
 
 echo "=== Verifier complete ==="
 echo "Reward file: $(cat /logs/verifier/reward.txt)"

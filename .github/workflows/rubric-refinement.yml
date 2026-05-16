@@ -262,6 +262,38 @@ jobs:
               PREV_DETAILS="$WORK_DIR/reward_details_${ITER_LABEL}.json"
             fi
 
+            # Preserve the full verifier log dir so setup failures (missing
+            # check_structural.py, argparse errors, missing API keys) can be
+            # diagnosed from artifacts rather than vanishing into Harbor's
+            # truncated console output.
+            local VDIR
+            for VDIR in $(find jobs/ -type d -name 'verifier' 2>/dev/null | sort); do
+              rm -rf "$WORK_DIR/verifier_${ITER_LABEL}"
+              cp -r "$VDIR" "$WORK_DIR/verifier_${ITER_LABEL}"
+            done
+
+            # Inspect reward_details.setup_errors and surface them loudly so
+            # they don't masquerade as a real 0.0 score.
+            local SETUP_ERROR_COUNT=0
+            if [ -n "$DETAILS" ] && [ -f "$DETAILS" ]; then
+              SETUP_ERROR_COUNT=$(REWARD_DETAILS="$DETAILS" ITER="$ITER_LABEL" python3 - <<'PY'
+          import json, os, sys
+          path = os.environ["REWARD_DETAILS"]
+          label = os.environ["ITER"]
+          try:
+              d = json.load(open(path))
+              errs = d.get("setup_errors") or []
+          except Exception as exc:
+              sys.stderr.write(f"::warning::could not parse reward_details.json: {exc}\n")
+              print(0); sys.exit(0)
+          for e in errs:
+              sys.stderr.write(f"::warning::verifier setup error (iter={label}): {e}\n")
+          print(len(errs))
+          PY
+              )
+              SETUP_ERROR_COUNT=${SETUP_ERROR_COUNT:-0}
+            fi
+
             local RESULTS=""
             local D
             for D in $(find jobs/ -type d -name 'results' 2>/dev/null | sort); do
@@ -292,7 +324,7 @@ jobs:
             fi
 
             if [ "$ITER_FIRST" = true ]; then ITER_FIRST=false; else ITER_HISTORY+=","; fi
-            ITER_HISTORY+="{\"iter\":$ITER_LABEL,\"reward\":\"$REWARD_DISPLAY\",\"in_range\":$IN_RANGE_BOOL,\"exceptions\":$EXCEPTIONS,\"harbor_exit\":$HARBOR_EXIT}"
+            ITER_HISTORY+="{\"iter\":$ITER_LABEL,\"reward\":\"$REWARD_DISPLAY\",\"in_range\":$IN_RANGE_BOOL,\"exceptions\":$EXCEPTIONS,\"setup_errors\":$SETUP_ERROR_COUNT,\"harbor_exit\":$HARBOR_EXIT}"
 
             if [ "$IN_RANGE_BOOL" = "true" ]; then
               echo "Reward $REWARD is in target band [$TARGET_MIN, $TARGET_MAX]"
@@ -510,16 +542,30 @@ jobs:
           final = s["final_reward"] or "N/A"
 
           rows = []
+          any_setup_errors = False
           for h in history:
               in_range = "✅" if h["in_range"] else "❌"
               label = "Baseline" if h["iter"] == 0 else f"Iter {h['iter']}"
-              rows.append(f"| {label} | {h['reward']} | {in_range} | {h['exceptions']} |")
+              setup = h.get("setup_errors", 0)
+              if setup:
+                  any_setup_errors = True
+              rows.append(
+                  f"| {label} | {h['reward']} | {in_range} | {h['exceptions']} | {setup} |"
+              )
 
           history_md = "\n".join([
-              "| Step | Reward | In Band | Exceptions |",
-              "|------|-------:|:-------:|-----------:|",
+              "| Step | Reward | In Band | Exceptions | Setup errors |",
+              "|------|-------:|:-------:|-----------:|-------------:|",
               *rows,
           ])
+          if any_setup_errors:
+              history_md += (
+                  "\n\n> ⚠️ One or more iterations recorded verifier **setup errors** "
+                  "(missing test scripts, argparse failures, or missing API keys). "
+                  "The reward shown reflects fallback zeros, not agent quality — "
+                  "download the workflow artifact and inspect `verifier_*/` logs "
+                  "and `reward_details_*.json` `setup_errors[]`."
+              )
 
           diff_path = pathlib.Path("/tmp/rubric-refinement/final_diff.patch")
           diff_text = diff_path.read_text() if diff_path.is_file() else ""

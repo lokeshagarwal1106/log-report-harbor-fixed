@@ -160,9 +160,13 @@ def check_figures(output_dir: Path) -> dict:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
-    parser.add_argument("--reference", required=True)
+    # Accepted for canonical-test.sh compatibility; reference values are inlined
+    # in REFERENCE above so the flag is optional.
+    parser.add_argument("--reference", required=False, default=None)
     parser.add_argument("--tolerance", type=float, default=0.01)
     parser.add_argument("--result-file", required=True)
+    # Accepted for canonical-test.sh compatibility; structural fold deferred.
+    parser.add_argument("--structural-result", required=False, default=None)
     args = parser.parse_args()
 
     output_dir = Path(args.output)
