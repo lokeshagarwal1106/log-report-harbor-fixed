@@ -312,3 +312,75 @@ jobs:
               echo "- :warning: no meta.json — baseline did not complete cleanly"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Propagate the PR context (PR number, head ref, post-push head SHA) to
+  # downstream workflow_run-triggered workflows (Rubric Synth, QC Aggregate,
+  # etc.). Without this, the second-hop workflow_run sees
+  # github.event.workflow_run.head_branch == 'main' (the default branch where
+  # this workflow file lives), and workflow_run.pull_requests[] is empty —
+  # so Rubric Synth can't resolve the PR and ends up checking out main where
+  # no trajectory.json exists yet.
+  #
+  # The downstream workflow downloads the `pr-context` artifact from this
+  # run via `gh run download --name pr-context` and reads pr-context.json.
+  propagate-context:
+    name: Propagate PR context to downstream workflows
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [detect-eligible, baseline]
+    if: |
+      always() &&
+      needs.detect-eligible.outputs.has_tasks == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    steps:
+      - name: Resolve current PR head (post baseline commit-back)
+        id: tip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH:   ${{ needs.detect-eligible.outputs.head_ref }}
+          PR_NUM:   ${{ needs.detect-eligible.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          # head_ref came from detect-eligible (the PR's head branch). Look up
+          # the branch's current tip via the API — this includes any baseline
+          # commit the matrix just pushed.
+          if [ -n "$PR_NUM" ]; then
+            HEAD_SHA=$(gh pr view "$PR_NUM" --repo "${{ github.repository }}" \
+              --json headRefOid --jq '.headRefOid')
+          else
+            HEAD_SHA=$(gh api "repos/${{ github.repository }}/branches/$BRANCH" \
+              --jq '.commit.sha' 2>/dev/null || echo "")
+          fi
+          # Fall back to the pre-commit SHA if the lookup fails for any reason
+          # (e.g. branch was deleted). Downstream will still attempt checkout.
+          if [ -z "$HEAD_SHA" ]; then
+            HEAD_SHA="${{ needs.detect-eligible.outputs.head_sha }}"
+          fi
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Write pr-context.json
+        env:
+          PR_NUM:   ${{ needs.detect-eligible.outputs.pr_number }}
+          HEAD_REF: ${{ needs.detect-eligible.outputs.head_ref }}
+          HEAD_SHA: ${{ steps.tip.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pr-context
+          jq -n \
+            --arg pr   "$PR_NUM" \
+            --arg ref  "$HEAD_REF" \
+            --arg sha  "$HEAD_SHA" \
+            --arg repo "${{ github.repository }}" \
+            --arg run  "${{ github.run_id }}" \
+            '{pr_number: $pr, head_ref: $ref, head_sha: $sha, repository: $repo, source_run_id: $run}' \
+            > /tmp/pr-context/pr-context.json
+          echo "pr-context.json contents:"
+          cat /tmp/pr-context/pr-context.json
+
+      - name: Upload pr-context artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-context
+          path: /tmp/pr-context/pr-context.json
+          retention-days: 7
+          if-no-files-found: error
