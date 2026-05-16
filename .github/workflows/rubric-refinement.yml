@@ -1,0 +1,572 @@
+name: Rubric Refinement
+
+# Iterative rubric calibration: when a task's tests/rubric.json changes, run
+# (edit → harbor eval → check band) up to MAX_ITER times. Each iteration the
+# judge LLM edits rubric.json based on the previous run's agent output and the
+# target score band [TARGET_MIN, TARGET_MAX]. The loop always terminates on an
+# eval step — no rubric is committed without being tested.
+#
+# Same-repo PRs: bot auto-commits the refined rubric.json back to the PR head.
+# Fork PRs: bot uploads the refined rubric + diff as an artifact and posts a
+# diff comment (base-repo GITHUB_TOKEN cannot push to forks).
+#
+# Loop-prevention: skipped when the PR head commit was authored by
+# github-actions[bot] with the chore(rubric-refinement) marker — otherwise the
+# auto-commit re-triggers this workflow indefinitely.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**/tests/rubric.json'
+      - '!tasks/_template/**'
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+      target_min:
+        description: 'Minimum target reward (default 0.35)'
+        required: false
+        type: string
+        default: '0.35'
+      target_max:
+        description: 'Maximum target reward (default 0.55)'
+        required: false
+        type: string
+        default: '0.55'
+      max_iterations:
+        description: 'Maximum refinement iterations (default 3)'
+        required: false
+        type: string
+        default: '3'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  detect-tasks:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    if: github.event_name == 'pull_request_target'
+    outputs:
+      tasks: ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+      skip_reason: ${{ steps.find.outputs.skip_reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Check head commit author (loop-prevention)
+        id: loop_guard
+        run: |
+          HEAD_AUTHOR=$(git log -1 --format='%an' HEAD)
+          HEAD_MSG=$(git log -1 --format='%s%n%b' HEAD)
+          echo "Head commit author: $HEAD_AUTHOR"
+          if [ "$HEAD_AUTHOR" = "github-actions[bot]" ] && echo "$HEAD_MSG" | grep -q 'chore(rubric-refinement)'; then
+            echo "Head commit is a self-generated rubric refinement commit — skipping to prevent loop"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Find changed task dirs with tests/rubric.json
+        id: find
+        run: |
+          if [ "${{ steps.loop_guard.outputs.skip }}" = "true" ]; then
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            echo "skip_reason=self_commit" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Three-dot diff: only PR-introduced changes (skip files brought in
+          # via `git merge main` from the base branch).
+          CHANGED=$(git diff --name-only \
+            "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
+            | grep '^tasks/' | grep -v '^tasks/_template/' | grep '/tests/rubric.json$' || true)
+
+          if [ -z "$CHANGED" ]; then
+            echo "No tests/rubric.json files changed"
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            echo "skip_reason=no_rubric_changes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEEP=()
+          for FILE in $CHANGED; do
+            DIR=$(echo "$FILE" | sed 's|/tests/rubric.json$||')
+            if [ -f "$DIR/instruction.md" ] && [ -f "$DIR/tests/rubric.json" ]; then
+              KEEP+=("$DIR")
+            else
+              echo "  skip $DIR (missing instruction.md or rubric.json)"
+            fi
+          done
+
+          if [ ${#KEEP[@]} -eq 0 ]; then
+            echo "No eligible tasks"
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            echo "skip_reason=no_eligible_tasks" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          JSON="["
+          FIRST=true
+          for DIR in "${KEEP[@]}"; do
+            if [ "$FIRST" = true ]; then FIRST=false; else JSON="$JSON,"; fi
+            JSON="$JSON\"$DIR\""
+          done
+          JSON="$JSON]"
+          echo "tasks=$JSON" >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+          echo "Found tasks: $JSON"
+
+  refine:
+    runs-on: ubuntu-latest
+    needs: detect-tasks
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-tasks.outputs.has_tasks == 'true')
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        task: ${{ fromJson(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.task_path) || needs.detect-tasks.outputs.tasks) }}
+    permissions:
+      id-token: write
+      contents: write
+      pull-requests: write
+    env:
+      MAX_ITER: ${{ inputs.max_iterations || '3' }}
+      TARGET_MIN: ${{ inputs.target_min || '0.35' }}
+      TARGET_MAX: ${{ inputs.target_max || '0.55' }}
+
+    steps:
+      - name: Checkout PR head (task content)
+        uses: actions/checkout@v4
+        with:
+          # Use head.sha — head.ref (branch name) does not exist on the base
+          # repo for fork PRs; head.sha resolves via refs/pull/<n>/head.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch secrets from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv, Harbor, and rubric_refinement deps
+        run: |
+          pip install uv
+          uv pip install harbor --system
+          pip install -r .github/scripts/rubric_refinement/requirements.txt
+
+      - name: Check task test.sh matches canonical
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          if [ -f "$TASK_DIR/tests/test.sh" ]; then
+            if ! diff -q .github/scripts/test.sh "$TASK_DIR/tests/test.sh" > /dev/null 2>&1; then
+              echo "::error::$TASK_DIR/tests/test.sh differs from canonical .github/scripts/test.sh"
+              echo "Do NOT upload a custom test.sh."
+              exit 1
+            fi
+          fi
+
+      - name: Inject canonical test.sh into task
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          mkdir -p "$TASK_DIR/tests"
+          cp .github/scripts/test.sh "$TASK_DIR/tests/test.sh"
+          chmod +x "$TASK_DIR/tests/test.sh"
+
+      - name: Run refinement loop
+        id: loop
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+        run: |
+          set -uo pipefail
+          TASK_DIR="${{ matrix.task }}"
+          TASK_NAME=$(basename "$TASK_DIR")
+          WORK_DIR="/tmp/rubric-refinement"
+          mkdir -p "$WORK_DIR"
+
+          cp "$TASK_DIR/tests/rubric.json" "$WORK_DIR/rubric_original.json"
+
+          PREV_RESULTS=""
+          PREV_DETAILS=""
+          FINAL_REWARD=""
+          STOPPED_REASON=""
+          ITERATIONS_RUN=0
+          ITER_HISTORY="["
+          ITER_FIRST=true
+
+          for ITER in $(seq 1 "$MAX_ITER"); do
+            echo ""
+            echo "================ Iteration $ITER / $MAX_ITER ================"
+            ITERATIONS_RUN=$ITER
+
+            # ---- Step 1: edit rubric -------------------------------------------
+            echo "--- Edit rubric ---"
+            REFINE_ARGS=(
+              "$TASK_DIR"
+              --iteration "$ITER"
+              --target-min "$TARGET_MIN"
+              --target-max "$TARGET_MAX"
+              --log "$WORK_DIR/refine_log.jsonl"
+            )
+            if [ -n "$PREV_RESULTS" ]; then
+              REFINE_ARGS+=(--prev-agent-output-dir "$PREV_RESULTS")
+            fi
+            if [ -n "$PREV_DETAILS" ]; then
+              REFINE_ARGS+=(--prev-eval-json "$PREV_DETAILS")
+            fi
+
+            set +e
+            python3 .github/scripts/rubric_refinement/refine.py "${REFINE_ARGS[@]}" \
+              > "$WORK_DIR/edit_${ITER}.json" \
+              2> "$WORK_DIR/edit_${ITER}.stderr"
+            EDIT_EXIT=$?
+            set -e
+
+            if [ $EDIT_EXIT -ne 0 ]; then
+              echo "::error::refine.py failed on iteration $ITER (exit $EDIT_EXIT)"
+              echo "--- refine.py stderr ---"
+              cat "$WORK_DIR/edit_${ITER}.stderr"
+              STOPPED_REASON="refine_failure_iter_${ITER}"
+              break
+            fi
+
+            cp "$TASK_DIR/tests/rubric.json" "$WORK_DIR/rubric_after_iter_${ITER}.json"
+            echo "Rubric edit applied; new rubric saved to $WORK_DIR/rubric_after_iter_${ITER}.json"
+
+            # ---- Step 2: run harbor eval (loop ALWAYS terminates here) ---------
+            echo "--- Run eval (Sonnet 4.6) ---"
+            rm -rf jobs/
+
+            set +e
+            harbor run \
+              -p "$TASK_DIR" \
+              -a claude-code \
+              -m claude-sonnet-4-6 \
+              --env docker -y --debug \
+              2>&1 | tee "$WORK_DIR/harbor_${ITER}.log"
+            HARBOR_EXIT=${PIPESTATUS[0]}
+            set -e
+
+            REWARD=$(grep -oP 'Mean: \K[0-9.]+' "$WORK_DIR/harbor_${ITER}.log" | tail -1 || echo "")
+
+            # Detect Harbor exceptions
+            EXCEPTIONS=$(awk '/Exceptions/{found=1; next} found && /│/{split($0,a,"│"); gsub(/[^0-9]/,"",a[3]); print a[3]; exit}' "$WORK_DIR/harbor_${ITER}.log" 2>/dev/null || echo "")
+            EXCEPTIONS=${EXCEPTIONS:-0}
+
+            # Stash artifacts for next iteration's judge call
+            DETAILS=$(find jobs/ -name 'reward_details.json' 2>/dev/null | sort | tail -1)
+            if [ -n "$DETAILS" ] && [ -f "$DETAILS" ]; then
+              cp "$DETAILS" "$WORK_DIR/reward_details_${ITER}.json"
+              PREV_DETAILS="$WORK_DIR/reward_details_${ITER}.json"
+            fi
+
+            # Harbor's agent-results live inside the job tree; find the one that
+            # contains report.md / code / figures.
+            RESULTS=""
+            for D in $(find jobs/ -type d -name 'results' 2>/dev/null | sort); do
+              if [ -f "$D/report.md" ] || [ -d "$D/code" ] || [ -d "$D/figures" ]; then
+                RESULTS="$D"
+              fi
+            done
+            if [ -n "$RESULTS" ] && [ -d "$RESULTS" ]; then
+              rm -rf "$WORK_DIR/results_${ITER}"
+              cp -r "$RESULTS" "$WORK_DIR/results_${ITER}"
+              PREV_RESULTS="$WORK_DIR/results_${ITER}"
+            fi
+
+            FINAL_REWARD="$REWARD"
+            IN_RANGE_BOOL="false"
+
+            if [ -z "$REWARD" ]; then
+              echo "::warning::No reward parsed from harbor output on iteration $ITER"
+              REWARD_DISPLAY="N/A"
+            else
+              REWARD_DISPLAY="$REWARD"
+              IN_RANGE=$(python3 -c "r=float('$REWARD'); print('1' if $TARGET_MIN <= r <= $TARGET_MAX else '0')" 2>/dev/null || echo "0")
+              if [ "$IN_RANGE" = "1" ]; then
+                IN_RANGE_BOOL="true"
+              fi
+            fi
+
+            # Append to iteration history
+            if [ "$ITER_FIRST" = true ]; then ITER_FIRST=false; else ITER_HISTORY+=","; fi
+            ITER_HISTORY+="{\"iter\":$ITER,\"reward\":\"$REWARD_DISPLAY\",\"in_range\":$IN_RANGE_BOOL,\"exceptions\":$EXCEPTIONS,\"harbor_exit\":$HARBOR_EXIT}"
+
+            if [ "$IN_RANGE_BOOL" = "true" ]; then
+              echo "Reward $REWARD is in target band [$TARGET_MIN, $TARGET_MAX] — converged"
+              STOPPED_REASON="converged"
+              break
+            fi
+
+            if [ -z "$REWARD" ]; then
+              echo "Reward unparsable — iterating (this iteration's edit will be re-evaluated next round)"
+              continue
+            fi
+            echo "Reward $REWARD outside target band [$TARGET_MIN, $TARGET_MAX]"
+          done
+
+          ITER_HISTORY+="]"
+          if [ -z "$STOPPED_REASON" ]; then STOPPED_REASON="max_iter_reached"; fi
+
+          {
+            echo "task_name=$TASK_NAME"
+            echo "task_dir=$TASK_DIR"
+            echo "final_reward=$FINAL_REWARD"
+            echo "iterations=$ITERATIONS_RUN"
+            echo "stopped_reason=$STOPPED_REASON"
+            echo "iter_history<<EOF_HIST"
+            echo "$ITER_HISTORY"
+            echo "EOF_HIST"
+          } >> "$GITHUB_OUTPUT"
+
+          # Stage values for Python via files (avoids shell-quoting headaches).
+          printf '%s' "$ITER_HISTORY"   > "$WORK_DIR/iter_history.json"
+          printf '%s' "$TASK_NAME"      > "$WORK_DIR/task_name.txt"
+          printf '%s' "$TASK_DIR"       > "$WORK_DIR/task_dir.txt"
+          printf '%s' "$FINAL_REWARD"   > "$WORK_DIR/final_reward.txt"
+          printf '%s' "$ITERATIONS_RUN" > "$WORK_DIR/iterations.txt"
+          printf '%s' "$STOPPED_REASON" > "$WORK_DIR/stopped_reason.txt"
+          printf '%s' "$TARGET_MIN"     > "$WORK_DIR/target_min.txt"
+          printf '%s' "$TARGET_MAX"     > "$WORK_DIR/target_max.txt"
+
+          python3 - <<'PY'
+          import json, pathlib
+          W = pathlib.Path("/tmp/rubric-refinement")
+          summary = {
+              "task": (W / "task_name.txt").read_text(),
+              "task_dir": (W / "task_dir.txt").read_text(),
+              "final_reward": (W / "final_reward.txt").read_text(),
+              "iterations": int((W / "iterations.txt").read_text() or "0"),
+              "stopped_reason": (W / "stopped_reason.txt").read_text(),
+              "target_min": float((W / "target_min.txt").read_text()),
+              "target_max": float((W / "target_max.txt").read_text()),
+              "iter_history": json.loads((W / "iter_history.json").read_text() or "[]"),
+          }
+          (W / "summary.json").write_text(json.dumps(summary, indent=2))
+          PY
+
+      - name: Compute rubric diff
+        if: always()
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          diff -u /tmp/rubric-refinement/rubric_original.json "$TASK_DIR/tests/rubric.json" \
+            > /tmp/rubric-refinement/final_diff.patch || true
+          echo "Diff size: $(wc -l < /tmp/rubric-refinement/final_diff.patch) lines"
+
+      - name: Determine commit eligibility
+        id: commit_check
+        if: always() && github.event_name == 'pull_request_target'
+        run: |
+          # Base-repo GITHUB_TOKEN can only push to PRs from the same repository.
+          HEAD_REPO="${{ github.event.pull_request.head.repo.full_name }}"
+          BASE_REPO="${{ github.repository }}"
+          if [ "$HEAD_REPO" = "$BASE_REPO" ]; then
+            echo "can_commit=true" >> "$GITHUB_OUTPUT"
+            echo "Same-repo PR — auto-commit enabled"
+          else
+            echo "can_commit=false" >> "$GITHUB_OUTPUT"
+            echo "Fork PR ($HEAD_REPO → $BASE_REPO) — auto-commit disabled; comment-only mode"
+          fi
+
+      - name: Auto-commit refined rubric (same-repo PR)
+        if: always() && github.event_name == 'pull_request_target' && steps.commit_check.outputs.can_commit == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          TASK_NAME="${{ steps.loop.outputs.task_name }}"
+          HEAD_REF="${{ github.event.pull_request.head.ref }}"
+
+          if git diff --quiet "$TASK_DIR/tests/rubric.json"; then
+            echo "No changes to $TASK_DIR/tests/rubric.json — nothing to commit"
+            exit 0
+          fi
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Make sure we have the latest head ref before pushing.
+          git fetch origin "$HEAD_REF" || true
+
+          git add "$TASK_DIR/tests/rubric.json"
+          git commit -m "chore(rubric-refinement): tune ${TASK_NAME}/tests/rubric.json
+
+          Auto-generated by rubric refinement CI.
+          Final reward: ${{ steps.loop.outputs.final_reward }}
+          Iterations: ${{ steps.loop.outputs.iterations }}
+          Stopped: ${{ steps.loop.outputs.stopped_reason }}
+          Target band: [${TARGET_MIN}, ${TARGET_MAX}]"
+
+          git push origin "HEAD:refs/heads/${HEAD_REF}"
+
+      - name: Format PR comment
+        if: always() && github.event_name == 'pull_request_target'
+        env:
+          TASK_PATH: ${{ matrix.task }}
+          TASK_NAME: ${{ steps.loop.outputs.task_name }}
+          CAN_COMMIT: ${{ steps.commit_check.outputs.can_commit }}
+          WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          task_path = os.environ["TASK_PATH"]
+          task_name = os.environ["TASK_NAME"]
+          can_commit = os.environ["CAN_COMMIT"] == "true"
+          wf_url = os.environ["WORKFLOW_URL"]
+
+          summary_path = pathlib.Path("/tmp/rubric-refinement/summary.json")
+          if not summary_path.is_file():
+              body = (
+                  f"<!-- rubric-refinement:{task_name} -->\n"
+                  f"## Rubric Refinement: `{task_path}`\n\n"
+                  f"⚠️ Refinement loop produced no summary. See [workflow logs]({wf_url})."
+              )
+              pathlib.Path("/tmp/rubric-refinement/comment.md").write_text(body)
+              raise SystemExit(0)
+
+          s = json.loads(summary_path.read_text())
+          history = s["iter_history"]
+
+          status_emoji = {
+              "converged": "✅",
+              "max_iter_reached": "⚠️",
+              "refine_failure": "❌",
+          }
+          stopped = s["stopped_reason"]
+          emoji = status_emoji.get(stopped.split("_iter_")[0] if "refine_failure" in stopped else stopped, "❓")
+
+          band = f"[{s['target_min']:.2f}, {s['target_max']:.2f}]"
+          final = s["final_reward"] or "N/A"
+
+          rows = []
+          for h in history:
+              in_range = "✅" if h["in_range"] else "❌"
+              rows.append(f"| {h['iter']} | {h['reward']} | {in_range} | {h['exceptions']} |")
+
+          history_md = "\n".join([
+              "| Iter | Reward | In Band | Exceptions |",
+              "|-----:|-------:|:-------:|-----------:|",
+              *rows,
+          ])
+
+          diff_path = pathlib.Path("/tmp/rubric-refinement/final_diff.patch")
+          diff_text = diff_path.read_text() if diff_path.is_file() else ""
+          diff_lines = diff_text.count("\n")
+          diff_md = ""
+          if diff_text.strip():
+              # GitHub comment cap is 65536 chars. Truncate diff if huge.
+              if len(diff_text) > 40000:
+                  diff_text = diff_text[:40000] + "\n... [diff truncated; see artifact] ..."
+              diff_md = (
+                  f"\n<details>\n<summary>Rubric diff ({diff_lines} lines)</summary>\n\n"
+                  f"```diff\n{diff_text}\n```\n\n</details>\n"
+              )
+          else:
+              diff_md = "\n_No changes to `rubric.json` after refinement._\n"
+
+          commit_note = ""
+          if can_commit:
+              commit_note = "🤖 The refined rubric has been auto-committed to this PR branch.\n"
+          else:
+              commit_note = (
+                  "ℹ️ This PR is from a fork; the base-repo bot cannot push to it. "
+                  "The refined rubric is uploaded as a workflow artifact "
+                  "(`rubric-refinement-" + task_name + "`). To apply, download "
+                  "`rubric_final.json` and replace `" + task_path + "/tests/rubric.json`.\n"
+              )
+
+          body = (
+              f"<!-- rubric-refinement:{task_name} -->\n"
+              f"## {emoji} Rubric Refinement: `{task_path}`\n\n"
+              f"**Stopped:** `{stopped}` &nbsp; **Final reward:** `{final}` &nbsp; "
+              f"**Target band:** `{band}` &nbsp; **Iterations:** {s['iterations']}\n\n"
+              f"### Iteration history\n\n{history_md}\n\n"
+              f"{commit_note}"
+              f"{diff_md}\n"
+              f"---\n"
+              f"*Auto-generated by [`rubric_refinement`](../tree/main/.github/scripts/rubric_refinement) · "
+              f"[Workflow run]({wf_url})*\n"
+          )
+          pathlib.Path("/tmp/rubric-refinement/comment.md").write_text(body)
+          print(body[:400] + " ...")
+          PY
+
+      - name: Upsert PR comment
+        if: always() && github.event_name == 'pull_request_target'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MARKER: "<!-- rubric-refinement:${{ steps.loop.outputs.task_name }} -->"
+        run: |
+          if [ ! -f /tmp/rubric-refinement/comment.md ]; then
+            echo "No comment file to post"
+            exit 0
+          fi
+          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq "[.[] | select(.user.type == \"Bot\") | select(.body | contains(\"$MARKER\"))] | last | .id // empty")
+          if [ -n "$EXISTING" ]; then
+            echo "Updating existing comment $EXISTING"
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING" \
+              -F body=@/tmp/rubric-refinement/comment.md > /dev/null
+          else
+            echo "Creating new comment"
+            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -F body=@/tmp/rubric-refinement/comment.md > /dev/null
+          fi
+
+      - name: Stage refined rubric as named artifact
+        if: always()
+        run: |
+          TASK_DIR="${{ matrix.task }}"
+          if [ -f "$TASK_DIR/tests/rubric.json" ]; then
+            cp "$TASK_DIR/tests/rubric.json" /tmp/rubric-refinement/rubric_final.json
+          fi
+
+      - name: Upload refinement artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubric-refinement-${{ steps.loop.outputs.task_name }}
+          path: /tmp/rubric-refinement/
+          retention-days: 30
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Rubric Refinement: \`${{ matrix.task }}\`"
+            echo ""
+            echo "- Final reward: \`${{ steps.loop.outputs.final_reward }}\`"
+            echo "- Iterations:  ${{ steps.loop.outputs.iterations }}"
+            echo "- Stopped:     \`${{ steps.loop.outputs.stopped_reason }}\`"
+            echo "- Target band: [\`${TARGET_MIN}\`, \`${TARGET_MAX}\`]"
+          } >> "$GITHUB_STEP_SUMMARY"
