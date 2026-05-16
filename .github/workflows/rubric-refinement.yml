@@ -1,10 +1,12 @@
 name: Rubric Refinement
 
-# Iterative rubric calibration: when a task's tests/rubric.json changes, run
-# (edit → harbor eval → check band) up to MAX_ITER times. Each iteration the
-# judge LLM edits rubric.json based on the previous run's agent output and the
-# target score band [TARGET_MIN, TARGET_MAX]. The loop always terminates on an
-# eval step — no rubric is committed without being tested.
+# Iterative rubric calibration: when a task's tests/rubric.json changes, score
+# the rubric with a baseline Harbor eval, then loop (edit → eval) up to
+# MAX_ITER times. The judge LLM edits rubric.json based on the previous run's
+# agent output and the target score band [TARGET_MIN, TARGET_MAX]. The loop
+# always BEGINS and ENDS on an eval — if the baseline is already in band, no
+# edits are performed; otherwise every edit is verified by a subsequent eval
+# before the loop can exit.
 #
 # Same-repo PRs: bot auto-commits the refined rubric.json back to the PR head.
 # Fork PRs: bot uploads the refined rubric + diff as an artifact and posts a
@@ -222,48 +224,18 @@ jobs:
           ITERATIONS_RUN=0
           ITER_HISTORY="["
           ITER_FIRST=true
+          IN_RANGE_BOOL="false"
 
-          for ITER in $(seq 1 "$MAX_ITER"); do
-            echo ""
-            echo "================ Iteration $ITER / $MAX_ITER ================"
-            ITERATIONS_RUN=$ITER
+          # ----------------------------------------------------------------
+          # Helper: run one Harbor eval, parse reward, stash artifacts,
+          # append to ITER_HISTORY, set IN_RANGE_BOOL.
+          # Args: $1 = iter label (0 for baseline, 1..N for refinements)
+          # ----------------------------------------------------------------
+          run_eval() {
+            local ITER_LABEL="$1"
+            local LOG="$WORK_DIR/harbor_${ITER_LABEL}.log"
 
-            # ---- Step 1: edit rubric -------------------------------------------
-            echo "--- Edit rubric ---"
-            REFINE_ARGS=(
-              "$TASK_DIR"
-              --iteration "$ITER"
-              --target-min "$TARGET_MIN"
-              --target-max "$TARGET_MAX"
-              --log "$WORK_DIR/refine_log.jsonl"
-            )
-            if [ -n "$PREV_RESULTS" ]; then
-              REFINE_ARGS+=(--prev-agent-output-dir "$PREV_RESULTS")
-            fi
-            if [ -n "$PREV_DETAILS" ]; then
-              REFINE_ARGS+=(--prev-eval-json "$PREV_DETAILS")
-            fi
-
-            set +e
-            python3 .github/scripts/rubric_refinement/refine.py "${REFINE_ARGS[@]}" \
-              > "$WORK_DIR/edit_${ITER}.json" \
-              2> "$WORK_DIR/edit_${ITER}.stderr"
-            EDIT_EXIT=$?
-            set -e
-
-            if [ $EDIT_EXIT -ne 0 ]; then
-              echo "::error::refine.py failed on iteration $ITER (exit $EDIT_EXIT)"
-              echo "--- refine.py stderr ---"
-              cat "$WORK_DIR/edit_${ITER}.stderr"
-              STOPPED_REASON="refine_failure_iter_${ITER}"
-              break
-            fi
-
-            cp "$TASK_DIR/tests/rubric.json" "$WORK_DIR/rubric_after_iter_${ITER}.json"
-            echo "Rubric edit applied; new rubric saved to $WORK_DIR/rubric_after_iter_${ITER}.json"
-
-            # ---- Step 2: run harbor eval (loop ALWAYS terminates here) ---------
-            echo "--- Run eval (Sonnet 4.6) ---"
+            echo "--- Run eval (Sonnet 4.6) [iter=$ITER_LABEL] ---"
             rm -rf jobs/
 
             set +e
@@ -272,67 +244,128 @@ jobs:
               -a claude-code \
               -m claude-sonnet-4-6 \
               --env docker -y --debug \
-              2>&1 | tee "$WORK_DIR/harbor_${ITER}.log"
-            HARBOR_EXIT=${PIPESTATUS[0]}
+              2>&1 | tee "$LOG"
+            local HARBOR_EXIT=${PIPESTATUS[0]}
             set -e
 
-            REWARD=$(grep -oP 'Mean: \K[0-9.]+' "$WORK_DIR/harbor_${ITER}.log" | tail -1 || echo "")
+            local REWARD
+            REWARD=$(grep -oP 'Mean: \K[0-9.]+' "$LOG" | tail -1 || echo "")
 
-            # Detect Harbor exceptions
-            EXCEPTIONS=$(awk '/Exceptions/{found=1; next} found && /│/{split($0,a,"│"); gsub(/[^0-9]/,"",a[3]); print a[3]; exit}' "$WORK_DIR/harbor_${ITER}.log" 2>/dev/null || echo "")
+            local EXCEPTIONS
+            EXCEPTIONS=$(awk '/Exceptions/{found=1; next} found && /│/{split($0,a,"│"); gsub(/[^0-9]/,"",a[3]); print a[3]; exit}' "$LOG" 2>/dev/null || echo "")
             EXCEPTIONS=${EXCEPTIONS:-0}
 
-            # Stash artifacts for next iteration's judge call
+            local DETAILS
             DETAILS=$(find jobs/ -name 'reward_details.json' 2>/dev/null | sort | tail -1)
             if [ -n "$DETAILS" ] && [ -f "$DETAILS" ]; then
-              cp "$DETAILS" "$WORK_DIR/reward_details_${ITER}.json"
-              PREV_DETAILS="$WORK_DIR/reward_details_${ITER}.json"
+              cp "$DETAILS" "$WORK_DIR/reward_details_${ITER_LABEL}.json"
+              PREV_DETAILS="$WORK_DIR/reward_details_${ITER_LABEL}.json"
             fi
 
-            # Harbor's agent-results live inside the job tree; find the one that
-            # contains report.md / code / figures.
-            RESULTS=""
+            local RESULTS=""
+            local D
             for D in $(find jobs/ -type d -name 'results' 2>/dev/null | sort); do
               if [ -f "$D/report.md" ] || [ -d "$D/code" ] || [ -d "$D/figures" ]; then
                 RESULTS="$D"
               fi
             done
             if [ -n "$RESULTS" ] && [ -d "$RESULTS" ]; then
-              rm -rf "$WORK_DIR/results_${ITER}"
-              cp -r "$RESULTS" "$WORK_DIR/results_${ITER}"
-              PREV_RESULTS="$WORK_DIR/results_${ITER}"
+              rm -rf "$WORK_DIR/results_${ITER_LABEL}"
+              cp -r "$RESULTS" "$WORK_DIR/results_${ITER_LABEL}"
+              PREV_RESULTS="$WORK_DIR/results_${ITER_LABEL}"
             fi
 
             FINAL_REWARD="$REWARD"
             IN_RANGE_BOOL="false"
 
+            local REWARD_DISPLAY
             if [ -z "$REWARD" ]; then
-              echo "::warning::No reward parsed from harbor output on iteration $ITER"
+              echo "::warning::No reward parsed from harbor output on iter=$ITER_LABEL"
               REWARD_DISPLAY="N/A"
             else
               REWARD_DISPLAY="$REWARD"
+              local IN_RANGE
               IN_RANGE=$(python3 -c "r=float('$REWARD'); print('1' if $TARGET_MIN <= r <= $TARGET_MAX else '0')" 2>/dev/null || echo "0")
               if [ "$IN_RANGE" = "1" ]; then
                 IN_RANGE_BOOL="true"
               fi
             fi
 
-            # Append to iteration history
             if [ "$ITER_FIRST" = true ]; then ITER_FIRST=false; else ITER_HISTORY+=","; fi
-            ITER_HISTORY+="{\"iter\":$ITER,\"reward\":\"$REWARD_DISPLAY\",\"in_range\":$IN_RANGE_BOOL,\"exceptions\":$EXCEPTIONS,\"harbor_exit\":$HARBOR_EXIT}"
+            ITER_HISTORY+="{\"iter\":$ITER_LABEL,\"reward\":\"$REWARD_DISPLAY\",\"in_range\":$IN_RANGE_BOOL,\"exceptions\":$EXCEPTIONS,\"harbor_exit\":$HARBOR_EXIT}"
 
             if [ "$IN_RANGE_BOOL" = "true" ]; then
-              echo "Reward $REWARD is in target band [$TARGET_MIN, $TARGET_MAX] — converged"
-              STOPPED_REASON="converged"
-              break
+              echo "Reward $REWARD is in target band [$TARGET_MIN, $TARGET_MAX]"
+            elif [ -n "$REWARD" ]; then
+              echo "Reward $REWARD outside target band [$TARGET_MIN, $TARGET_MAX]"
             fi
+          }
 
-            if [ -z "$REWARD" ]; then
-              echo "Reward unparsable — iterating (this iteration's edit will be re-evaluated next round)"
-              continue
-            fi
-            echo "Reward $REWARD outside target band [$TARGET_MIN, $TARGET_MAX]"
-          done
+          # ============================================================
+          # Step 0: BASELINE EVAL — score the rubric as-authored before
+          # any edits. If already in band, we stop here without touching
+          # rubric.json. The loop always begins AND ends on an eval.
+          # ============================================================
+          echo ""
+          echo "================ Baseline eval (iter=0) ================"
+          run_eval 0
+
+          if [ "$IN_RANGE_BOOL" = "true" ]; then
+            STOPPED_REASON="baseline_in_band"
+            echo "Baseline rubric is already in band — no edits performed"
+          else
+            # ============================================================
+            # Refinement loop: edit, then eval. Loop body always ends on
+            # an eval (post-final-edit eval is mandatory).
+            # ============================================================
+            for ITER in $(seq 1 "$MAX_ITER"); do
+              echo ""
+              echo "================ Iteration $ITER / $MAX_ITER ================"
+              ITERATIONS_RUN=$ITER
+
+              # ---- Edit rubric -------------------------------------------
+              echo "--- Edit rubric ---"
+              REFINE_ARGS=(
+                "$TASK_DIR"
+                --iteration "$ITER"
+                --target-min "$TARGET_MIN"
+                --target-max "$TARGET_MAX"
+                --log "$WORK_DIR/refine_log.jsonl"
+              )
+              if [ -n "$PREV_RESULTS" ]; then
+                REFINE_ARGS+=(--prev-agent-output-dir "$PREV_RESULTS")
+              fi
+              if [ -n "$PREV_DETAILS" ]; then
+                REFINE_ARGS+=(--prev-eval-json "$PREV_DETAILS")
+              fi
+
+              set +e
+              python3 .github/scripts/rubric_refinement/refine.py "${REFINE_ARGS[@]}" \
+                > "$WORK_DIR/edit_${ITER}.json" \
+                2> "$WORK_DIR/edit_${ITER}.stderr"
+              EDIT_EXIT=$?
+              set -e
+
+              if [ $EDIT_EXIT -ne 0 ]; then
+                echo "::error::refine.py failed on iteration $ITER (exit $EDIT_EXIT)"
+                echo "--- refine.py stderr ---"
+                cat "$WORK_DIR/edit_${ITER}.stderr"
+                STOPPED_REASON="refine_failure_iter_${ITER}"
+                break
+              fi
+
+              cp "$TASK_DIR/tests/rubric.json" "$WORK_DIR/rubric_after_iter_${ITER}.json"
+              echo "Rubric edit applied; new rubric saved to $WORK_DIR/rubric_after_iter_${ITER}.json"
+
+              # ---- Run harbor eval (loop ALWAYS terminates here) ---------
+              run_eval "$ITER"
+
+              if [ "$IN_RANGE_BOOL" = "true" ]; then
+                STOPPED_REASON="converged"
+                break
+              fi
+            done
+          fi
 
           ITER_HISTORY+="]"
           if [ -z "$STOPPED_REASON" ]; then STOPPED_REASON="max_iter_reached"; fi
@@ -458,6 +491,7 @@ jobs:
 
           status_emoji = {
               "converged": "✅",
+              "baseline_in_band": "✅",
               "max_iter_reached": "⚠️",
               "refine_failure": "❌",
           }
@@ -470,11 +504,12 @@ jobs:
           rows = []
           for h in history:
               in_range = "✅" if h["in_range"] else "❌"
-              rows.append(f"| {h['iter']} | {h['reward']} | {in_range} | {h['exceptions']} |")
+              label = "Baseline" if h["iter"] == 0 else f"Iter {h['iter']}"
+              rows.append(f"| {label} | {h['reward']} | {in_range} | {h['exceptions']} |")
 
           history_md = "\n".join([
-              "| Iter | Reward | In Band | Exceptions |",
-              "|-----:|-------:|:-------:|-----------:|",
+              "| Step | Reward | In Band | Exceptions |",
+              "|------|-------:|:-------:|-----------:|",
               *rows,
           ])
 
@@ -490,11 +525,15 @@ jobs:
                   f"\n<details>\n<summary>Rubric diff ({diff_lines} lines)</summary>\n\n"
                   f"```diff\n{diff_text}\n```\n\n</details>\n"
               )
+          elif stopped == "baseline_in_band":
+              diff_md = "\n_Baseline rubric was already in the target band — no edits performed._\n"
           else:
               diff_md = "\n_No changes to `rubric.json` after refinement._\n"
 
           commit_note = ""
-          if can_commit:
+          if stopped == "baseline_in_band":
+              commit_note = "ℹ️ Rubric was unchanged — no commit needed.\n"
+          elif can_commit:
               commit_note = "🤖 The refined rubric has been auto-committed to this PR branch.\n"
           else:
               commit_note = (

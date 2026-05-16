@@ -14,7 +14,7 @@ You will receive:
 
 1. The current `rubric.json` (a JSON object `{"rubrics": [...]}`).
 2. The task's `instruction.md` (what the agent is asked to deliver).
-3. From iteration 2 onward: the agent's most recent output (`report.md`, code, figures) and `reward_details.json` (per-criterion PASS/FAIL and aggregate scores).
+3. The most recent eval's output: the agent's `report.md`, code, figures, and `reward_details.json` (per-criterion PASS/FAIL and aggregate score). The pipeline always runs a baseline eval before the first edit, so this is present on every refinement call.
 
 ---
 
@@ -24,7 +24,6 @@ Edit the rubric so that a competent agent's score lands in the calibration band 
 
 - **Score above the band** → rubric too lenient. Tighten a description, add a concrete sub-check, or raise a weight on an under-specified criterion.
 - **Score below the band** → rubric too strict. Soften an over-specified requirement, reduce a weight on a borderline criterion, or split an overloaded item.
-- **No previous score (iteration 1)** → audit for under- or over-specified criteria and adjust toward the midpoint.
 
 | Previous score | Likely cause | First moves |
 |---|---|---|
