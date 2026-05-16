@@ -60,8 +60,7 @@ jobs:
             exit 0
           fi
           CHANGED=$(git diff --name-only \
-            "${{ github.event.pull_request.base.sha }}" \
-            "${{ github.event.pull_request.head.sha }}" \
+            "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
             | grep '^tasks/' \
             | grep -v '^tasks/_template/' \
             | grep -vE '^tasks/[^/]+/eval/' \
