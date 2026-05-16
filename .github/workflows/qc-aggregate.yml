@@ -1,0 +1,215 @@
+name: QC Aggregate Report
+
+# Maintains a SINGLE sticky PR comment that summarises every quality
+# workflow for the latest commit. Re-runs each time any QC workflow
+# finishes, so the comment self-heals as stages complete.
+#
+# Content per workflow:
+#   - Pass/fail icon + score from the run's artifact
+#   - Actionable detail in a <details> block (issues, suggested fixes,
+#     diverging fields, top rewrite suggestions, etc.)
+#
+# History: prior commits' aggregate bodies are preserved (up to 5) at the
+# bottom in collapsed sections so reviewers can see how scores evolved.
+
+on:
+  workflow_run:
+    workflows:
+      - "Validate Task Structure"
+      - "Eval Baseline"
+      - "Rubric Synth"
+      - "Verifier QC"
+      - "Golden Self-Test"
+      - "Determinism Check"
+      - "Instruction QC"
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+
+concurrency:
+  # Serialize updates per PR head ref. Don't cancel-in-progress — each event
+  # has fresh info we want to fold in.
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+env:
+  STICKY_MARKER: "<!-- mercor-qc-aggregate -->"
+  # Keep one prior commit's body in the "Previous run" collapsed section.
+  MAX_HISTORY: "1"
+
+jobs:
+  aggregate:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    if: github.event.workflow_run.event == 'pull_request_target'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          # We need render.py from .github/scripts/qc_aggregate/ — checkout the
+          # workflow's commit so the script is available at HEAD.
+          fetch-depth: 0
+
+      - name: Resolve PR + head SHA
+        id: ctx
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
+          HEAD_BRANCH="${{ github.event.workflow_run.head_branch }}"
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' \
+            <<< '${{ toJSON(github.event) }}')
+          if [ -z "$PR_NUM" ]; then
+            PR_NUM=$(gh pr list --repo ${{ github.repository }} \
+              --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          if [ -z "$PR_NUM" ]; then
+            echo "::warning::Could not resolve a PR for head $HEAD_BRANCH ($HEAD_SHA)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "pr_number=$PR_NUM"  >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          echo "head_branch=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Collect latest run per workflow
+        id: collect
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
+          HEAD_BRANCH: ${{ steps.ctx.outputs.head_branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/qc/artifacts
+
+          declare -A NAMES=(
+            ["Validate Task Structure"]="validate-task-structure.yml"
+            ["Instruction QC"]="instruction-qc.yml"
+            ["Verifier QC"]="verifier-qc.yml"
+            ["Eval Baseline"]="eval-baseline.yml"
+            ["Golden Self-Test"]="golden-self-test.yml"
+            ["Determinism Check"]="determinism-check.yml"
+            ["Rubric Synth"]="rubric-synth.yml"
+          )
+
+          : > /tmp/qc/lines.jsonl
+          for NAME in "${!NAMES[@]}"; do
+            FILE="${NAMES[$NAME]}"
+            SLUG="${FILE%.yml}"
+            mkdir -p "/tmp/qc/artifacts/$SLUG"
+
+            # Find the latest run for this workflow whose head_sha matches.
+            RUN_JSON=$(gh api -X GET \
+              "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
+              -f head_sha="$HEAD_SHA" -f per_page=5 \
+              --jq '.workflow_runs[0] // {}' 2>/dev/null || echo '{}')
+            if [ "$(jq -r 'keys|length' <<<"$RUN_JSON")" = "0" ]; then
+              # Fallback: by branch + filter on head_sha
+              RUN_JSON=$(gh api -X GET \
+                "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
+                -f branch="$HEAD_BRANCH" -f per_page=10 \
+                --jq '[.workflow_runs[]? | select(.head_sha=="'"$HEAD_SHA"'")] | first // {}' 2>/dev/null || echo '{}')
+            fi
+
+            CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_JSON")
+            STATUS=$(jq -r '.status // "missing"' <<<"$RUN_JSON")
+            URL=$(jq -r '.html_url // ""' <<<"$RUN_JSON")
+            RUN_ID=$(jq -r '.id // empty' <<<"$RUN_JSON")
+            UPDATED=$(jq -r '.updated_at // ""' <<<"$RUN_JSON")
+
+            # Download artifacts for completed runs (so render.py can extract scores + issues).
+            if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
+              echo "Downloading artifacts for $NAME (run $RUN_ID)…"
+              gh run download "$RUN_ID" \
+                --repo "${{ github.repository }}" \
+                --dir "/tmp/qc/artifacts/$SLUG" 2>/dev/null || \
+                echo "  (no artifacts available for $NAME)"
+            fi
+
+            jq -n \
+              --arg n "$NAME" \
+              --arg c "$CONCLUSION" \
+              --arg s "$STATUS" \
+              --arg u "$URL" \
+              --arg t "$UPDATED" \
+              --arg r "$RUN_ID" \
+              '{name: $n, conclusion: $c, status: $s, url: $u, updated_at: $t, run_id: $r}' \
+              >> /tmp/qc/lines.jsonl
+          done
+
+          jq -s . /tmp/qc/lines.jsonl > /tmp/qc/runs.json
+          echo "Collected runs:"
+          jq -r '.[] | "  \(.name): \(.status)/\(.conclusion)"' /tmp/qc/runs.json
+          echo
+          echo "Artifact tree (depth 3):"
+          find /tmp/qc/artifacts -maxdepth 3 -type d | head -50 || true
+
+      - name: Read existing aggregate comment (for history extraction)
+        id: prev
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.ctx.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          COMMENTS_JSON=$(gh api -X GET \
+            "repos/${{ github.repository }}/issues/$PR/comments" \
+            --paginate)
+          # Find by marker
+          COMMENT_ID=$(jq -r --arg M "$STICKY_MARKER" \
+            '.[] | select(.body | startswith($M)) | .id' \
+            <<< "$COMMENTS_JSON" | head -1)
+          if [ -n "$COMMENT_ID" ]; then
+            echo "comment_id=$COMMENT_ID" >> "$GITHUB_OUTPUT"
+            jq -r --arg I "$COMMENT_ID" \
+              '.[] | select((.id|tostring) == $I) | .body' \
+              <<< "$COMMENTS_JSON" > /tmp/qc/prev_body.md
+            echo "Found existing aggregate comment $COMMENT_ID ($(wc -l < /tmp/qc/prev_body.md) lines)"
+          else
+            : > /tmp/qc/prev_body.md
+            echo "No existing aggregate comment"
+          fi
+
+      - name: Render new comment body
+        if: steps.ctx.outputs.skip != 'true'
+        run: |
+          python3 .github/scripts/qc_aggregate/render.py \
+            --runs /tmp/qc/runs.json \
+            --artifacts /tmp/qc/artifacts \
+            --prev-body /tmp/qc/prev_body.md \
+            --head-sha "${{ steps.ctx.outputs.head_sha }}" \
+            --max-history "${MAX_HISTORY}" \
+            > /tmp/qc/body.md
+          echo "Rendered $(wc -l < /tmp/qc/body.md) lines, $(wc -c < /tmp/qc/body.md) bytes"
+          # GitHub issue comments cap at 65536 bytes; warn (don't fail) if we
+          # exceed half so we have headroom for history accumulation.
+          BYTES=$(wc -c < /tmp/qc/body.md)
+          if [ "$BYTES" -gt 32768 ]; then
+            echo "::warning::aggregate comment body is $BYTES bytes; nearing GitHub's 65536-byte limit"
+          fi
+
+      - name: Create or update sticky comment
+        if: steps.ctx.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ steps.ctx.outputs.pr_number }}
+          COMMENT_ID: ${{ steps.prev.outputs.comment_id }}
+        run: |
+          set -euo pipefail
+          BODY=$(cat /tmp/qc/body.md)
+          if [ -n "$COMMENT_ID" ]; then
+            gh api -X PATCH \
+              "repos/${{ github.repository }}/issues/comments/$COMMENT_ID" \
+              -f body="$BODY"
+            echo "Updated comment $COMMENT_ID on PR #$PR"
+          else
+            gh api -X POST \
+              "repos/${{ github.repository }}/issues/$PR/comments" \
+              -f body="$BODY"
+            echo "Created new aggregate comment on PR #$PR"
+          fi

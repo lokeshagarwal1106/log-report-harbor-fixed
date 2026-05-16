@@ -1,0 +1,46 @@
+# Domains routed to the local 403 server during baseline eval runs.
+# Adapted from the harbor-cookbook dns-blacklisting recipe.
+# Pattern formats:  exact_host  |  *.wildcard  |  regex:^pattern$
+
+# --- general web search ---
+google.com
+*.google.com
+bing.com
+*.bing.com
+duckduckgo.com
+*.duckduckgo.com
+brave.com
+*.brave.com
+kagi.com
+*.kagi.com
+you.com
+*.you.com
+perplexity.ai
+*.perplexity.ai
+search.marginalia.nu
+yandex.com
+*.yandex.com
+baidu.com
+*.baidu.com
+yahoo.com
+*.search.yahoo.com
+mojeek.com
+*.mojeek.com
+
+# --- academic / paper search ---
+scholar.google.com
+www.semanticscholar.org
+api.semanticscholar.org
+www.connectedpapers.com
+www.researchrabbitapp.com
+www.litmaps.com
+www.scinapse.io
+elicit.com
+*.elicit.com
+www.scilit.com
+
+# --- code search portals ---
+sourcegraph.com
+*.sourcegraph.com
+grep.app
+publicwww.com

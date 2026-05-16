@@ -1,0 +1,167 @@
+# Local entry points for the eval/QC workflows.
+#
+# This justfile lives at .github/scripts/justfile (not the repo root) because
+# the repo's push-protection ruleset blocks a root-level `justfile`. Invoke it
+# with --justfile, or alias it:
+#
+#   just --justfile .github/scripts/justfile <target>
+#
+#   # one-time alias setup:
+#   alias j='just --justfile "$(git rev-parse --show-toplevel)/.github/scripts/justfile"'
+#   j baseline qt_sequence_correlation_matching gpt-5
+#
+# All paths are resolved relative to the repo root (computed from the
+# justfile's location), so recipes work no matter what CWD you invoke from.
+# See docs/local-testing.md for setup.
+
+set shell        := ["bash", "-cu"]
+set dotenv-load  := true
+set dotenv-path  := justfile_directory() / ".." / ".." / ".env"
+
+repo    := justfile_directory() / ".." / ".."
+scripts := justfile_directory()
+venv    := repo / ".venv"
+
+# Prepend the venv to PATH so every recipe picks up venv-installed binaries
+# (python3, harbor, etc) when present. Harmless if .venv doesn't exist yet.
+export PATH := venv / "bin" + ":" + env_var('PATH')
+
+default:
+    @just --justfile "{{justfile()}}" --list
+
+# --- setup -------------------------------------------------------------------
+
+# Create a local venv at .venv/ (at the repo root) and install everything the
+# scripts need. Requires `python3` and `python3-venv` on the host.
+setup:
+    @command -v python3 >/dev/null || { echo "python3 not found on PATH"; exit 1; }
+    python3 -m venv {{venv}}
+    {{venv}}/bin/pip install --upgrade pip uv
+    {{venv}}/bin/uv pip install --python {{venv}}/bin/python \
+        harbor pymupdf openai anthropic
+    @echo ""
+    @echo "Setup complete."
+    @echo "  Recipes auto-use {{venv}}/bin via PATH."
+    @echo "  For an interactive shell:  source {{venv}}/bin/activate"
+
+# Refresh dependencies (run after pulling changes that add/upgrade libs).
+deps:
+    {{venv}}/bin/uv pip install --python {{venv}}/bin/python --upgrade \
+        harbor pymupdf openai anthropic
+
+# Wipe the venv. Useful if it gets corrupted; rerun `just setup` after.
+clean-venv:
+    rm -rf {{venv}}
+
+# --- task-qc workflow ---------------------------------------------------------
+
+# Validate one task's directory structure (mirrors task-qc.yml validate-structure job).
+validate task:
+    bash {{scripts}}/task_qc/validate_task_structure.sh {{repo}}/tasks/{{task}}
+
+# Run the full harbor eval against one task locally. Needs Docker + API keys
+# (OPENAI_API_KEY for codex, ANTHROPIC_API_KEY for claude-code).
+eval task agent="codex" model="gpt-5":
+    bash {{scripts}}/task_qc/run_harbor_eval.sh {{repo}}/tasks/{{task}} {{agent}} {{model}}
+
+# Dry-run the score combination logic against two result JSONs.
+verify-scores prog llm:
+    python3 {{scripts}}/task_qc/verifier/combine_reward_scores.py \
+        --programmatic {{prog}} --llm {{llm}}
+
+# --- prompt QC (instruction_qc) ----------------------------------------------
+
+# Run the 3× GPT-5.5 prompt-QC pipeline against one task.
+# Needs OPENAI_API_KEY in .env (auto-loaded). Default log: instruction_qc_runs.jsonl.
+qc-prompt task *args:
+    python3 {{scripts}}/instruction_qc/judge.py {{task}} {{args}}
+
+# Build the user message the judge will send (instruction + task.toml + data
+# inventory + browsing_sources) WITHOUT making any LLM calls. Use this to
+# iterate on the rubric prompt against real task content.
+qc-prompt-dry-run task:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 - <<PY
+    import sys
+    sys.path.insert(0, "{{scripts}}/instruction_qc")
+    import judge
+    td = judge.resolve_task("{{task}}")
+    msg, meta, images = judge.build_user_message(td)
+    print(f"# task_dir: {td}", file=sys.stderr)
+    print(f"# user_message: {meta['user_message_chars']} chars, "
+          f"{len(meta['data_inventory']['files'])} data files, "
+          f"{meta['images_sent']} image(s) attached as vision input "
+          f"(of {len(meta['images'])} found)", file=sys.stderr)
+    print(msg)
+    PY
+
+# --- eval-baseline workflow --------------------------------------------------
+
+# Run the eval_baseline pipeline against one task (web-search blocked at the
+# container level; results stored in `tasks/<task>/eval/<model>/`).
+# Needs Docker + harbor + API keys.
+#
+# Examples:
+#   just baseline spin_mint_algorithm                       # both models
+#   just baseline spin_mint_algorithm gpt-5                 # only gpt-5
+#   just baseline spin_mint_algorithm claude-sonnet-4-6     # only claude-sonnet-4-6
+#   just baseline-debug spin_mint_algorithm gpt-5           # keep the staging dir
+#
+# Web-search-blocked baseline. Models: gpt-5 | claude-sonnet-4-6 | all (default).
+baseline task model="all" keep_staging="0":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export EVAL_BASELINE_KEEP_STAGING="{{keep_staging}}"
+    run() {
+        bash {{scripts}}/eval_baseline/run_baseline.sh "{{repo}}/tasks/{{task}}" "$1" "$2"
+    }
+    case "{{model}}" in
+        gpt-5)              run codex       gpt-5             ;;
+        claude-sonnet-4-6)  run claude-code claude-sonnet-4-6 ;;
+        all)
+            run codex       gpt-5
+            run claude-code claude-sonnet-4-6
+            ;;
+        *)
+            echo "unknown model: {{model}}" >&2
+            echo "valid: gpt-5 | claude-sonnet-4-6 | all (default)" >&2
+            exit 2
+            ;;
+    esac
+
+# Same as `baseline`, but preserves the staging dir for post-mortem debugging.
+baseline-debug task model="all":
+    @just --justfile "{{justfile()}}" baseline {{task}} {{model}} 1
+
+# Preflight only — does the task have a valid structure for an eval run?
+baseline-check task:
+    bash {{scripts}}/eval_baseline/validate_runnable.sh {{repo}}/tasks/{{task}}
+
+# Stage the task with the network-block layer and print the staging path.
+# Does NOT invoke harbor — useful for inspecting the wrapped Dockerfile.
+baseline-wrap task:
+    bash {{scripts}}/eval_baseline/wrap_task.sh {{repo}}/tasks/{{task}}
+
+# --- paper-screening workflow -------------------------------------------------
+
+# Run data screening (paper/dataset/github/expert) on one task. Needs OPENAI_API_KEY.
+# Stages the task into a temp root first (same layout CI uses).
+screen task:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    stage="$(mktemp -d -t scicode-screen-XXXX)"
+    trap 'rm -rf "$stage"' EXIT
+    STAGE_ROOT="$stage" bash {{scripts}}/screening/stage_screening_tasks.sh {{repo}}/tasks/{{task}}
+    python3 {{scripts}}/screening/run_data_screeners.py \
+        --root "$stage" \
+        --output /tmp/screening_report.md \
+        --json-output /tmp/screening_report.json
+    echo ""
+    echo "Report: /tmp/screening_report.md"
+
+# --- lint --------------------------------------------------------------------
+
+lint:
+    shellcheck {{scripts}}/**/*.sh || true
+    ruff check {{scripts}}/ || true

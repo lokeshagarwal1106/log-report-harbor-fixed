@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """instruction_qc — SciCode task-instruction QC.
 
-Two LLM calls per task: a grader (21 rubrics, ±1 defenses) and a feedback
+Two LLM calls per task: a grader (20 rubrics, ±1 defenses) and a feedback
 synthesizer. See README.md for usage / env vars; rubric.md for the rubric
 set; feedback.md for the synthesizer prompt.
 """
@@ -73,7 +73,6 @@ RUBRIC_IDS: tuple[str, ...] = (
     "SC15_scientific_novelty",
     "SC16_deliverable_completeness",
     "SC17_source_accessibility",
-    "SC18_deliverable_tolerances",
     "SC19_science_dominates_compliance",
     "SC20_figure_vs_image_consistency",
     "SC21_scope_vs_requirements",
@@ -85,7 +84,7 @@ CRITICAL_RUBRICS: frozenset[str] = frozenset({
     "SC5_scientific_framing", "SC6_input_visibility", "SC7_execution_feasibility",
     "SC8_deliverable_specifications", "SC10_determinism",
     "SC13_internal_consistency", "SC14_offline_self_containment",
-    "SC17_source_accessibility", "SC18_deliverable_tolerances",
+    "SC17_source_accessibility",
     "SC20_figure_vs_image_consistency", "SC21_scope_vs_requirements",
 })
 
@@ -295,24 +294,112 @@ def collect_vision_inputs(task_dir: Path) -> tuple[list[dict], list[dict]]:
     return images_for_api, meta_records
 
 
-def build_data_inventory(data_dir: Path, total_cap: int) -> tuple[str, dict]:
+def _dockerfile_data_mounts(task_dir: Path) -> list[tuple[Path, str]]:
+    """Parse environment/Dockerfile for `COPY <src> <dst>` directives whose
+    destination lands under /home/agent/data. Returns the list of resolved
+    source paths and their runtime labels (relative to /home/agent/), e.g.
+    [(Path('environment/broken_project'), 'data/broken_project'),
+     (Path('environment/data/mp_curated.json'), 'data/mp_curated.json')].
+
+    Sources already inside the canonical top-level `data/` dir are excluded —
+    those are inventoried by the normal data/ walker. The point of this
+    helper is to surface files that the agent will see at /home/agent/data/
+    *only because* a Dockerfile COPY puts them there (e.g. broken_project/
+    trees, environment-side mirrors).
+    """
+    env_dir = task_dir / "environment"
+    dockerfile = env_dir / "Dockerfile"
+    canonical_data = (task_dir / "data").resolve()
+    if not dockerfile.is_file():
+        return []
+    try:
+        lines = dockerfile.read_text(encoding="utf-8", errors="replace").splitlines()
+    except Exception:
+        return []
+
+    out: list[tuple[Path, str]] = []
+    seen: set[Path] = set()
+    for raw in lines:
+        line = raw.strip()
+        # Skip comments and blanks
+        if not line or line.startswith("#"):
+            continue
+        if not line.upper().startswith("COPY"):
+            continue
+        # Strip the COPY token and any --flags
+        toks = [t for t in line.split()[1:] if not t.startswith("--")]
+        if len(toks) < 2:
+            continue
+        dst_raw = toks[-1]
+        srcs = toks[:-1]
+        # We only care about destinations under /home/agent/data
+        dst = dst_raw.rstrip("/")
+        if not (dst == "/home/agent/data" or dst.startswith("/home/agent/data/")):
+            continue
+        # Compute the runtime label as the path beneath /home/agent/
+        runtime_root = dst[len("/home/agent/"):].rstrip("/") or "data"
+
+        for src in srcs:
+            src_clean = src.rstrip("/")
+            # Resolve source against environment/ (Dockerfile build context)
+            # first, then against task root (for wrap_task.sh mirror layouts).
+            for candidate in (env_dir / src_clean, task_dir / src_clean):
+                if not candidate.exists():
+                    continue
+                resolved = candidate.resolve()
+                # Skip if the source is already inside the canonical data/ dir
+                # — those files are already surfaced by the data/ walk.
+                try:
+                    resolved.relative_to(canonical_data)
+                    break  # inside data/, skip
+                except ValueError:
+                    pass
+                if resolved in seen:
+                    break
+                seen.add(resolved)
+                # Compute the runtime label for this source. If it's a file,
+                # the label is `runtime_root` (when dst names a file) or
+                # `runtime_root/<basename>` (when dst is a directory). For
+                # simplicity, if dst names a file (has a "." in the basename
+                # AND the source is a single file with the same basename),
+                # use runtime_root verbatim; otherwise treat dst as a dir.
+                if candidate.is_file():
+                    # If dst ends with a slash or has no extension, treat as dir.
+                    if dst_raw.endswith("/") or "." not in Path(dst).name:
+                        label = f"{runtime_root}/{candidate.name}"
+                    else:
+                        label = runtime_root
+                else:
+                    label = runtime_root
+                out.append((candidate, label))
+                break
+    return out
+
+
+def build_data_inventory(task_dir: Path, total_cap: int) -> tuple[str, dict]:
+    """Build the grader-facing data inventory. Includes both top-level data/
+    and any files that arrive at /home/agent/data/ via environment/Dockerfile
+    COPY directives (e.g. broken_project/ trees baked into the image)."""
+    data_dir = task_dir / "data"
     rendered: list[str] = []
     summary: list[dict] = []
     used = 0
 
-    if not data_dir.is_dir():
-        return "(no data/ directory found)\n", {"present": False, "files": []}
+    def _file_block(file_path: Path, label: str) -> tuple[str, dict] | None:
+        """Render a single file's inventory block. Label is the runtime-relative
+        display path (e.g. 'data/foo.pdf' or 'data/broken_project/pipeline.py').
+        Returns None if the chunk would exceed the cap; caller handles that.
+        """
+        try:
+            size = file_path.stat().st_size
+        except OSError:
+            size = -1
+        suffix = file_path.suffix.lower()
+        meta = {"path": label, "size": size, "suffix": suffix}
+        block_lines: list[str] = [f"--- {label}  (size={size} bytes) ---"]
 
-    files = sorted(p for p in data_dir.rglob("*") if p.is_file())
-    if not files:
-        return "(data/ exists but is empty)\n", {"present": True, "files": []}
-
-    for f in files:
-        meta = _file_meta(f, data_dir)
-        block_lines: list[str] = [f"--- data/{meta['path']}  (size={meta['size']} bytes) ---"]
-
-        if meta["suffix"] == ".pdf":
-            text, status, stats = _extract_pdf_text(f, PDF_PAGES, PDF_TEXT_CAP_CHARS)
+        if suffix == ".pdf":
+            text, status, stats = _extract_pdf_text(file_path, PDF_PAGES, PDF_TEXT_CAP_CHARS)
             meta["pdf_status"] = status
             meta["pdf_stats"] = stats
             total = stats["total_pages"]
@@ -327,26 +414,72 @@ def build_data_inventory(data_dir: Path, total_cap: int) -> tuple[str, dict]:
             block_lines.append(f"[PDF, {page_desc} extracted; status={status}{errs}{trunc}]")
             if text:
                 block_lines.append(text.rstrip())
-        elif meta["suffix"] in TEXTUAL_SUFFIXES:
-            text = _safe_decode(f, TEXT_FILE_CAP_CHARS)
+        elif suffix in TEXTUAL_SUFFIXES:
+            text = _safe_decode(file_path, TEXT_FILE_CAP_CHARS)
             meta["text_chars"] = len(text)
             block_lines.append(f"[textual file, first {len(text)} chars]")
             if text:
                 block_lines.append(text.rstrip())
-        elif meta["suffix"] in IMAGE_SUFFIXES:
+        elif suffix in IMAGE_SUFFIXES:
             block_lines.append("[image — actual image content is appended below the package text as a vision input (if enabled and supported)]")
         else:
-            block_lines.append(f"[binary or unknown type ({meta['suffix'] or 'no-ext'}) — not extracted]")
+            block_lines.append(f"[binary or unknown type ({suffix or 'no-ext'}) — not extracted]")
 
-        chunk = "\n".join(block_lines) + "\n"
+        return "\n".join(block_lines) + "\n", meta
+
+    # ---- 1. Walk the canonical data/ directory ----
+    if data_dir.is_dir():
+        data_files = sorted(p for p in data_dir.rglob("*") if p.is_file())
+    else:
+        data_files = []
+
+    for f in data_files:
+        rel = f.relative_to(data_dir)
+        chunk, meta = _file_block(f, f"data/{rel}")
         if used + len(chunk) > total_cap:
-            rendered.append(f"--- (inventory truncated at {total_cap} chars; {len(files) - len(summary)} files not shown) ---\n")
-            break
+            rendered.append(f"--- (inventory truncated at {total_cap} chars; {len(data_files) - len(summary)} files not shown) ---\n")
+            return "\n".join(rendered), {"present": True, "files": summary, "truncated": True}
         rendered.append(chunk)
         summary.append(meta)
         used += len(chunk)
 
-    return "\n".join(rendered), {"present": True, "files": summary, "truncated": used >= total_cap}
+    # ---- 2. Walk Dockerfile-COPY mounts that land under /home/agent/data ----
+    extra_mounts = _dockerfile_data_mounts(task_dir)
+    if extra_mounts:
+        header = (
+            "\n--- additional files mounted via environment/Dockerfile COPY ---\n"
+            "(these arrive in /home/agent/data/ when the eval container is built;\n"
+            "they are AGENT-VISIBLE at runtime even though absent from data/)\n"
+        )
+        rendered.append(header)
+        used += len(header)
+
+    for src_path, runtime_label in extra_mounts:
+        if src_path.is_file():
+            iter_files: list[tuple[Path, str]] = [(src_path, runtime_label)]
+        else:
+            iter_files = []
+            for sub in sorted(src_path.rglob("*")):
+                if sub.is_file():
+                    rel = sub.relative_to(src_path)
+                    iter_files.append((sub, f"{runtime_label}/{rel}"))
+        for f, label in iter_files:
+            chunk, meta = _file_block(f, label)
+            meta["_via_dockerfile"] = True
+            if used + len(chunk) > total_cap:
+                rendered.append(f"--- (Dockerfile-mount inventory truncated at {total_cap} chars) ---\n")
+                return "\n".join(rendered), {"present": True, "files": summary, "truncated": True}
+            rendered.append(chunk)
+            summary.append(meta)
+            used += len(chunk)
+
+    # If neither data/ nor any Dockerfile mounts produced anything, still surface
+    # that explicitly for the grader.
+    if not summary:
+        text = "(no data/ directory found and no environment/Dockerfile COPY mounts to /home/agent/data/)\n"
+        return text, {"present": False, "files": []}
+
+    return "\n".join(rendered), {"present": True, "files": summary, "truncated": False}
 
 
 def build_feedback_message(task_dir: Path) -> str:
@@ -372,31 +505,49 @@ def build_feedback_message(task_dir: Path) -> str:
     )
 
     inv_lines: list[str] = []
+
+    def _slim_line(path: Path, label: str) -> str:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = -1
+        suffix = path.suffix.lower()
+        if suffix == ".pdf":
+            try:
+                import pymupdf  # type: ignore
+                doc = pymupdf.open(path)
+                total_pages = len(doc)
+                doc.close()
+                return f"  - {label}  ({size} bytes, PDF, {total_pages} pages)"
+            except Exception as exc:  # noqa: BLE001
+                return f"  - {label}  ({size} bytes, PDF, status=error: {exc!r})"
+        return f"  - {label}  ({size} bytes, {suffix or 'no-ext'})"
+
     if data_dir.is_dir():
         files = sorted(p for p in data_dir.rglob("*") if p.is_file())
         if not files:
             inv_lines.append("(data/ exists but is empty)")
         else:
             for p in files:
-                rel = p.relative_to(data_dir)
-                try:
-                    size = p.stat().st_size
-                except OSError:
-                    size = -1
-                suffix = p.suffix.lower()
-                if suffix == ".pdf":
-                    try:
-                        import pymupdf  # type: ignore
-                        doc = pymupdf.open(p)
-                        total_pages = len(doc)
-                        doc.close()
-                        inv_lines.append(f"  - data/{rel}  ({size} bytes, PDF, {total_pages} pages)")
-                    except Exception as exc:  # noqa: BLE001
-                        inv_lines.append(f"  - data/{rel}  ({size} bytes, PDF, status=error: {exc!r})")
-                else:
-                    inv_lines.append(f"  - data/{rel}  ({size} bytes, {suffix or 'no-ext'})")
+                inv_lines.append(_slim_line(p, f"data/{p.relative_to(data_dir)}"))
     else:
         inv_lines.append("(no data/ directory found)")
+
+    # Surface Dockerfile-mounted files that land under /home/agent/data/
+    extra_mounts = _dockerfile_data_mounts(task_dir)
+    if extra_mounts:
+        inv_lines.append("")
+        inv_lines.append("# Additional files mounted via environment/Dockerfile COPY")
+        inv_lines.append("# (agent-visible at /home/agent/data/ even though absent from data/):")
+        for src_path, runtime_label in extra_mounts:
+            if src_path.is_file():
+                inv_lines.append(_slim_line(src_path, runtime_label))
+            else:
+                for sub in sorted(src_path.rglob("*")):
+                    if sub.is_file():
+                        rel = sub.relative_to(src_path)
+                        inv_lines.append(_slim_line(sub, f"{runtime_label}/{rel}"))
+
     inventory_text = "\n".join(inv_lines)
 
     return (
@@ -423,7 +574,7 @@ def build_user_message(task_dir: Path) -> tuple[str, dict, list[dict]]:
         task_toml.read_text(encoding="utf-8", errors="replace")
         if task_toml.is_file() else "(no task.toml present)"
     )
-    inventory_text, inventory_meta = build_data_inventory(data_dir, TOTAL_INVENTORY_CAP_CHARS)
+    inventory_text, inventory_meta = build_data_inventory(task_dir, TOTAL_INVENTORY_CAP_CHARS)
     browsing_text = (
         browsing.read_text(encoding="utf-8", errors="replace")
         if browsing.is_file() else "(no browsing_sources.md present — no off-mount browsing allowed)"

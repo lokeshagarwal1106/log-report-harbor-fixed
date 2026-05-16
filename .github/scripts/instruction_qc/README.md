@@ -14,7 +14,7 @@ A standalone LLM-as-judge that QC's SciCode task **instruction packages** (the `
 
 Two LLM calls per task:
 
-1. **Grader** — `gpt-5.5` at `reasoning_effort=high` scores 21 rubrics with ±1 calibration defenses. Self-adjudicates (no separate adjudicator model). Sees the full instruction, task.toml, browsing_sources.md, full PDF text from `data/`, and any images from `data/` or `solution/`.
+1. **Grader** — `gpt-5.5` at `reasoning_effort=high` scores 20 rubrics with ±1 calibration defenses. Self-adjudicates (no separate adjudicator model). Sees the full instruction, task.toml, browsing_sources.md, full PDF text from `data/`, and any images from `data/` or `solution/`.
 2. **Feedback synthesizer** — `gpt-5.5` at `reasoning_effort=high` reads the grader output + a slim package (no re-sent PDFs) and produces a 2-4 sentence quality summary + an "Issues:" bullet list, each tagged with rubric ID and pointing at specific files / sections to fix.
 
 ## Install
@@ -70,7 +70,7 @@ Output: JSON to stdout (the full grader + verdict structure), plus the human-rea
 | stdout | Full JSON result (grader output + verdict) |
 | stderr | Progress logs + human-readable feedback summary |
 
-## Rubric catalogue (21 checks, all scored 1–10)
+## Rubric catalogue (20 checks, all scored 1–10)
 
 **Critical** — score ≤ 5 triggers REJECT:
 - SC1 prompt_data_alignment
@@ -84,7 +84,6 @@ Output: JSON to stdout (the full grader + verdict structure), plus the human-rea
 - SC13 internal_consistency
 - SC14 offline_self_containment
 - SC17 source_accessibility
-- SC18 deliverable_tolerances
 - SC20 figure_vs_image_consistency
 - SC21 scope_vs_requirements
 
@@ -122,7 +121,7 @@ Dial down with `QJ_EFFORT=medium` during prompt iteration.
 ```
 instruction_qc/
 ├── judge.py        — orchestrator: input resolution, grader call, feedback call, verdict
-├── rubric.md       — system prompt for the grader (21 rubrics, anchors, decision rule)
+├── rubric.md       — system prompt for the grader (20 rubrics, anchors, decision rule)
 ├── feedback.md     — system prompt for the feedback synthesizer
 ├── README.md       — this file
 └── requirements.txt

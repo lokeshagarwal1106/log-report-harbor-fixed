@@ -1,0 +1,338 @@
+name: Rubric Synth
+
+# Generates the bot rubric set under `tests/synth/` after Eval Baseline lands a
+# fresh trajectory. Triggered by Eval Baseline workflow completion so this runs
+# AFTER the eval/<model>/ files are committed back to the PR branch.
+#
+# Bot-owned outputs (experts must NOT edit by hand):
+#   tasks/<label>/tests/synth/rubric.json
+#   tasks/<label>/tests/synth/rubric_eval.json
+#
+# The expert's own rubric stays at the conventional top-level path
+# (`tasks/<label>/tests/rubric.json`) and is NOT touched by this workflow.
+
+on:
+  workflow_run:
+    workflows: ["Eval Baseline"]
+    types: [completed]
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+      pr_number:
+        description: 'PR number to commit back to (required if task PR head is internal branch)'
+        required: false
+        type: string
+
+concurrency:
+  # Serialize per PR head ref so the commit-back step is race-free with sibling
+  # workflow_run dispatches.
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  detect:
+    name: Detect tasks needing rubric synth
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # Only run if the triggering Eval Baseline succeeded. The chain root is
+    # pull_request_target (on Validate Task Structure), so head_branch + head_sha
+    # always describe a real PR head.
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    outputs:
+      tasks:     ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+      pr_number: ${{ steps.find.outputs.pr_number }}
+      head_ref:  ${{ steps.find.outputs.head_ref }}
+      head_sha:  ${{ steps.find.outputs.head_sha }}
+    steps:
+      - name: Resolve PR + head ref from workflow_run
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "head_branch=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${{ github.sha }}"       >> "$GITHUB_OUTPUT"
+            echo "pr_number=${{ inputs.pr_number }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' \
+            <<< '${{ toJSON(github.event) }}')
+          if [ -z "$PR_NUM" ]; then
+            # Cross-repo PR — pull_requests[] is empty. Look up by head branch.
+            HEAD_BRANCH="${{ github.event.workflow_run.head_branch }}"
+            PR_NUM=$(gh pr list --repo ${{ github.repository }} \
+              --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          echo "head_branch=${{ github.event.workflow_run.head_branch }}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${{ github.event.workflow_run.head_sha }}"       >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout PR head branch (latest tip, after eval-baseline commit)
+        uses: actions/checkout@v4
+        with:
+          # head_branch (not head_sha) is critical: eval-baseline.yml just
+          # pushed eval/<model>/ onto this branch, so we want its commit,
+          # not the SHA from when the eval-baseline workflow_run fired.
+          ref: ${{ steps.resolve.outputs.head_branch }}
+          fetch-depth: 0
+
+      - name: Find tasks with fresh eval trajectories
+        id: find
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TASKS_JSON='["${{ inputs.task_path }}"]'
+          else
+            # Any task dir that has a trajectory.json under eval/<model>/run/
+            # is a candidate. We then filter to those that need a (re)synth —
+            # either tests/synth/rubric_eval.json is missing OR older than trajectory.json.
+            CANDIDATES=$(find tasks -mindepth 4 -maxdepth 4 \
+              -path 'tasks/*/eval/*/run/trajectory.json' -print 2>/dev/null \
+              | sed -E 's|^(tasks/[^/]+)/.*|\1|' | sort -u)
+            KEEP=()
+            for t in $CANDIDATES; do
+              [ "$t" = "tasks/_template" ] && continue
+              TRAJ=$(find "$t/eval" -maxdepth 3 -name trajectory.json | head -1)
+              RE="$t/tests/synth/rubric_eval.json"
+              if [ ! -f "$RE" ] || [ "$TRAJ" -nt "$RE" ]; then
+                KEEP+=("$t")
+              fi
+            done
+            if [ ${#KEEP[@]} -eq 0 ]; then
+              echo "No tasks need rubric synth (all rubric_eval.json are fresh)."
+              echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+              echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            TASKS_JSON=$(printf '%s\n' "${KEEP[@]}" | jq -R . | jq -c -s .)
+          fi
+          echo "tasks=$TASKS_JSON"   >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true"      >> "$GITHUB_OUTPUT"
+          echo "pr_number=${{ steps.resolve.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
+          echo "head_ref=${{ steps.resolve.outputs.head_branch }}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${{ steps.resolve.outputs.head_sha }}"   >> "$GITHUB_OUTPUT"
+          echo "Resolved tasks: $TASKS_JSON"
+
+  synth:
+    name: Synth ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.has_tasks == 'true'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1   # serial commits-back
+      matrix:
+        task: ${{ fromJson(needs.detect.outputs.tasks) }}
+
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.head_ref }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch LLM API keys
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Codex CLI
+        run: |
+          npm install -g @openai/codex
+          codex --version
+
+      - name: Write API key file for synth script
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+        run: |
+          # generate_rubrics.py reads OPENAI_API_KEY from .github/scripts/rubric_synth/.env
+          printf 'OPENAI_API_KEY=%s\n' "$OPENAI_API_KEY" \
+            > .github/scripts/rubric_synth/.env
+          chmod 600 .github/scripts/rubric_synth/.env
+
+      - name: Run rubric synth-gen
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          TASK="${{ matrix.task }}"
+          SYNTH_DIR=".github/scripts/rubric_synth"
+
+          # If the expert has a top-level tests/rubric.json, stash it so the
+          # generator's default-path write doesn't clobber it.
+          EXPERT="$TASK/tests/rubric.json"
+          STASH=""
+          if [ -f "$EXPERT" ]; then
+            STASH=$(mktemp)
+            cp "$EXPERT" "$STASH"
+          fi
+
+          echo "::group::Generate bot rubric — $TASK"
+          (
+            cd "$SYNTH_DIR"
+            python3 generate_rubrics.py "$GITHUB_WORKSPACE/$TASK" --key
+          )
+          echo "::endgroup::"
+
+          # Move the bot's output into the synth subfolder so it never collides
+          # with the expert's rubric. Also restore the expert's rubric if we
+          # stashed one.
+          mkdir -p "$TASK/tests/synth"
+          mv "$TASK/tests/rubric.json" "$TASK/tests/synth/rubric.json"
+          if [ -n "$STASH" ]; then
+            mv "$STASH" "$EXPERT"
+          fi
+
+          echo "::group::Evaluate bot rubric — $TASK"
+          (
+            cd "$SYNTH_DIR"
+            python3 eval_rubrics.py "$GITHUB_WORKSPACE/$TASK" \
+              --rubric "$GITHUB_WORKSPACE/$TASK/tests/synth/rubric.json" \
+              --output "$GITHUB_WORKSPACE/$TASK/tests/synth/rubric_eval.json" \
+              --key
+          )
+          echo "::endgroup::"
+
+          test -s "$TASK/tests/synth/rubric.json"
+          test -s "$TASK/tests/synth/rubric_eval.json"
+
+      - name: Rubric quality check (5-criteria + calibration soft-warn)
+        if: success()
+        env:
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY:    ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+        run: |
+          set -uo pipefail
+          TASK="${{ matrix.task }}"
+          # Install the python deps the merit reviewer needs.
+          pip install --quiet anthropic openai
+          python3 .github/scripts/rubric_synth/rubric_quality_check.py "$TASK" \
+            --output "$TASK/tests/synth/rubric_quality.json" \
+            > /tmp/rubric_quality.stdout 2> /tmp/rubric_quality.stderr || \
+            echo "::warning::rubric_quality_check.py exited non-zero (see logs)"
+          # Echo the stderr (warnings + summary) into the action log.
+          cat /tmp/rubric_quality.stderr || true
+
+      - name: Scrub .env
+        if: always()
+        run: rm -f .github/scripts/rubric_synth/.env
+
+      - name: Commit rubric outputs back to PR head branch
+        # Same internal-only gate as eval-baseline — fork PRs can't be pushed to
+        # from the base repo. Synth artifact upload below preserves them.
+        if: |
+          github.event_name == 'workflow_dispatch' ||
+          (github.event.workflow_run.head_repository.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH:   ${{ needs.detect.outputs.head_ref }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          TASK="${{ matrix.task }}"
+          git add "$TASK/tests/synth/rubric.json" "$TASK/tests/synth/rubric_eval.json"
+          if git diff --cached --quiet; then
+            echo "no rubric changes to commit"
+            exit 0
+          fi
+
+          git commit -m "rubric synth: $TASK" \
+                     -m "Generated by rubric-synth workflow run ${{ github.run_id }}." \
+                     -m "Files in tests/synth/ are bot-owned — do not edit manually."
+
+          # Rebase-and-push pattern survives races with parallel sibling pushes.
+          for ATTEMPT in 1 2 3; do
+            git pull --rebase origin "$BRANCH" || true
+            if git push origin "HEAD:$BRANCH"; then
+              echo "pushed on attempt $ATTEMPT"
+              break
+            fi
+            echo "push failed (attempt $ATTEMPT), retrying after fetch"
+            sleep $((ATTEMPT * 3))
+          done
+
+      - name: Upload rubric artifact (debug copy)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubric-synth-${{ hashFiles(matrix.task) }}
+          path: |
+            ${{ matrix.task }}/tests/synth/rubric.json
+            ${{ matrix.task }}/tests/synth/rubric_eval.json
+            ${{ matrix.task }}/tests/synth/rubric_quality.json
+            .github/scripts/rubric_synth/runs/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Rubric Synth: \`${{ matrix.task }}\`"
+            echo ""
+            if [ -s "${{ matrix.task }}/tests/synth/rubric.json" ] && [ -s "${{ matrix.task }}/tests/synth/rubric_eval.json" ]; then
+              N=$(python3 -c "import json; print(len(json.load(open('${{ matrix.task }}/tests/synth/rubric.json')).get('rubrics', [])))" 2>/dev/null || echo "?")
+              echo "- rubric items: $N"
+              echo "- output:       \`${{ matrix.task }}/tests/synth/{rubric,rubric_eval}.json\` (committed)"
+            else
+              echo "- :warning: synth output missing — pipeline did not complete cleanly"
+            fi
+            QUAL="${{ matrix.task }}/tests/synth/rubric_quality.json"
+            if [ -s "$QUAL" ]; then
+              CAL_SCORE=$(python3 -c "import json; print(json.load(open('$QUAL')).get('calibration', {}).get('baseline_score'))" 2>/dev/null || echo "?")
+              CAL_IN=$(python3 -c "import json; print(json.load(open('$QUAL')).get('calibration', {}).get('in_range'))" 2>/dev/null || echo "?")
+              P=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_passed', '?'))" 2>/dev/null)
+              NR=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_needs_revision', '?'))" 2>/dev/null)
+              RJ=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_rejected', '?'))" 2>/dev/null)
+              ST=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('stacked_items', '?'))" 2>/dev/null)
+              OV=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_with_overlap', '?'))" 2>/dev/null)
+              EF=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_expert_fails', '?'))" 2>/dev/null)
+              VG=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_with_vague_terms', '?'))" 2>/dev/null)
+              DP=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('items_duplicating_programmatic', '?'))" 2>/dev/null)
+              RW=$(python3 -c "import json; print(json.load(open('$QUAL')).get('summary', {}).get('rewrites_suggested', '?'))" 2>/dev/null)
+              echo ""
+              echo "**Rubric merit (12-dimension review)** — artifact only, not committed:"
+              echo "- recommendations: PASS=$P  NEEDS_REVISION=$NR  REJECT=$RJ"
+              echo "- stacked_items: $ST  items_with_overlap: $OV"
+              echo "- items_expert_fails (validity broken): $EF"
+              echo "- items_with_vague_terms: $VG  items_duplicating_programmatic: $DP"
+              echo "- rewrites_suggested: $RW"
+              echo "- calibration (baseline_score): \`$CAL_SCORE\`  in_range=\`$CAL_IN\`  target=[0.4, 0.6]"
+              if [ "$CAL_IN" = "False" ]; then
+                echo "- :warning: calibration outside target band — consider regenerating or hand-tuning the rubric"
+              fi
+              if [ "$EF" != "0" ] && [ "$EF" != "?" ]; then
+                echo "- :warning: $EF rubric item(s) the golden solution would FAIL — rubric penalizes the gold"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

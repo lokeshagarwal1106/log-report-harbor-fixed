@@ -1,0 +1,293 @@
+name: Determinism Check
+
+# Confirms the EXPERT'S `solution/solve.sh` produces reproducible output:
+# runs solve.sh twice in the task's docker image, diffs `answer.json` between
+# runs against `task.toml [eval_config].programmatic_tolerance`. If the
+# golden is non-deterministic (unseeded RNGs, threading variance, etc.), the
+# verifier's tolerances need adjustment OR the solution needs to be seeded.
+#
+# Runs only when the things that affect the solution's output change
+# (solution/, environment/, data/). Skipped on rubric / verifier edits.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**/solution/**'
+      - 'tasks/**/environment/**'
+      - 'tasks/**/data/**'
+      - '!tasks/_template/**'
+      - '!tasks/**/tests/synth/**'
+      - '!tasks/**/eval/**'
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory'
+        required: true
+        type: string
+      n_runs:
+        description: 'Number of solve.sh runs to compare (default 2)'
+        required: false
+        default: '2'
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  detect:
+    name: Detect changed tasks
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      tasks: ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - id: find
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tasks=[\"${{ inputs.task_path }}\"]" >> "$GITHUB_OUTPUT"
+            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}" \
+            | grep '^tasks/' \
+            | grep -v '^tasks/_template/' \
+            | grep -vE '^tasks/[^/]+/tests/synth/' \
+            | grep -vE '^tasks/[^/]+/eval/' \
+            || true)
+          if [ -z "$CHANGED" ]; then
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TASKS_JSON=$(echo "$CHANGED" \
+            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u \
+            | jq -R . | jq -c -s .)
+          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+
+  determinism:
+    name: Determinism ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.has_tasks == 'true'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        task: ${{ fromJson(needs.detect.outputs.tasks) }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Docker
+        uses: docker/setup-buildx-action@v3
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pre-flight
+        run: |
+          TASK="${{ matrix.task }}"
+          for f in environment/Dockerfile solution/solve.sh; do
+            [ -f "$TASK/$f" ] || { echo "::error::Missing required file: $TASK/$f"; exit 2; }
+          done
+
+      - name: Build task image
+        run: |
+          set -euo pipefail
+          docker build -t scicode-det:${{ github.run_id }}-${{ strategy.job-index }} "${{ matrix.task }}/environment"
+
+      - name: Run solve.sh twice
+        id: runs
+        run: |
+          set -uo pipefail
+          TASK="${{ matrix.task }}"
+          N_RUNS="${{ inputs.n_runs || '2' }}"
+          mkdir -p /tmp/det
+          for i in $(seq 1 "$N_RUNS"); do
+            echo "=== run $i ==="
+            mkdir -p /tmp/det/run-$i
+            # Mount solution/ read-write so solve.sh writes answer.json there,
+            # but copy out immediately after so the next run starts from the
+            # original tree. (Atomically — fresh container each iteration.)
+            cp -r "$TASK/solution" /tmp/det/work-$i
+            docker run --rm \
+              -v "/tmp/det/work-$i:/home/agent/solution:rw" \
+              "scicode-det:${{ github.run_id }}-${{ strategy.job-index }}" \
+              bash -lc 'cd /home/agent && bash solution/solve.sh' \
+              > /tmp/det/run-$i/log.txt 2>&1
+            RC=$?
+            echo "  exit: $RC"
+            if [ -f "/tmp/det/work-$i/answer.json" ]; then
+              cp "/tmp/det/work-$i/answer.json" "/tmp/det/run-$i/answer.json"
+            else
+              echo "::error::run $i did not produce answer.json"
+              tail -30 /tmp/det/run-$i/log.txt
+              echo "answer_missing=run-$i" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+          done
+          echo "n_runs=$N_RUNS" >> "$GITHUB_OUTPUT"
+
+      - name: Extract programmatic_tolerance from task.toml
+        id: tol
+        run: |
+          set -uo pipefail
+          TASK="${{ matrix.task }}"
+          TOL=$(python3 -c "
+          import re, sys
+          txt = open('$TASK/task.toml').read()
+          m = re.search(r'^\s*programmatic_tolerance\s*=\s*([0-9.eE+-]+)', txt, re.M)
+          print(m.group(1) if m else '1e-6')
+          ")
+          echo "tolerance=$TOL" >> "$GITHUB_OUTPUT"
+          echo "Tolerance: $TOL"
+
+      - name: Diff answer.json across runs
+        id: diff
+        run: |
+          set -uo pipefail
+          N="${{ steps.runs.outputs.n_runs }}"
+          TOL="${{ steps.tol.outputs.tolerance }}"
+          python3 - <<'PYEOF' > /tmp/det/diff_report.json
+          import json, math, sys
+          import os
+          n = int(os.environ.get("N", "2"))
+          tol = float(os.environ.get("TOL", "1e-6"))
+          docs = [json.load(open(f"/tmp/det/run-{i}/answer.json")) for i in range(1, n+1)]
+          report = {"n_runs": n, "tolerance": tol, "fields_compared": 0,
+                    "fields_within_tolerance": 0, "fields_diverging": [],
+                    "fields_only_in_subset": [],
+                    "identical": True}
+
+          def collect(d, path=""):
+              items = {}
+              if isinstance(d, dict):
+                  for k, v in d.items():
+                      items.update(collect(v, f"{path}.{k}" if path else k))
+              elif isinstance(d, list):
+                  # compare lists element-wise as leaves of stringified form
+                  items[path] = d
+              else:
+                  items[path] = d
+              return items
+
+          flat = [collect(d) for d in docs]
+          all_keys = set()
+          for f in flat: all_keys.update(f.keys())
+
+          for k in sorted(all_keys):
+              vals = [f.get(k) for f in flat]
+              if any(v is None for v in vals) and not all(v is None for v in vals):
+                  report["fields_only_in_subset"].append({"field": k, "values": vals})
+                  report["identical"] = False
+                  continue
+              report["fields_compared"] += 1
+              if all(isinstance(v, (int, float)) for v in vals):
+                  ref = vals[0]
+                  if all(math.isclose(v, ref, rel_tol=tol, abs_tol=tol) for v in vals):
+                      report["fields_within_tolerance"] += 1
+                  else:
+                      report["fields_diverging"].append({
+                          "field": k,
+                          "values": vals,
+                          "max_abs_diff": max(abs(v - ref) for v in vals[1:]) if len(vals) > 1 else 0,
+                      })
+                      report["identical"] = False
+              else:
+                  # non-numeric: require exact equality
+                  if all(v == vals[0] for v in vals):
+                      report["fields_within_tolerance"] += 1
+                  else:
+                      report["fields_diverging"].append({
+                          "field": k,
+                          "values": vals,
+                          "max_abs_diff": None,
+                      })
+                      report["identical"] = False
+
+          print(json.dumps(report, indent=2, default=str))
+          PYEOF
+          cat /tmp/det/diff_report.json
+          IDENTICAL=$(jq -r '.identical' /tmp/det/diff_report.json)
+          DIVERGING=$(jq -r '.fields_diverging | length' /tmp/det/diff_report.json)
+          MISSING=$(jq -r '.fields_only_in_subset | length' /tmp/det/diff_report.json)
+          echo "identical=$IDENTICAL" >> "$GITHUB_OUTPUT"
+          echo "diverging=$DIVERGING" >> "$GITHUB_OUTPUT"
+          echo "missing=$MISSING" >> "$GITHUB_OUTPUT"
+
+          if [ "$IDENTICAL" = "true" ]; then
+            echo "::notice title=Determinism PASS::All fields stable within tolerance $TOL across $N runs"
+          else
+            echo "::error title=Determinism FAIL::$DIVERGING fields diverge across runs (tolerance $TOL); $MISSING fields appear in only a subset of runs"
+            exit 1
+          fi
+        env:
+          N: ${{ steps.runs.outputs.n_runs }}
+          TOL: ${{ steps.tol.outputs.tolerance }}
+
+      - name: Upload diff report + run logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: determinism-${{ hashFiles(matrix.task) }}
+          path: |
+            /tmp/det/diff_report.json
+            /tmp/det/run-*/answer.json
+            /tmp/det/run-*/log.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Determinism Check: \`${{ matrix.task }}\`"
+            echo ""
+            REPORT=/tmp/det/diff_report.json
+            if [ -s "$REPORT" ]; then
+              IDENT=$(jq -r '.identical' "$REPORT")
+              DIV=$(jq -r '.fields_diverging | length' "$REPORT")
+              MISS=$(jq -r '.fields_only_in_subset | length' "$REPORT")
+              N=$(jq -r '.n_runs' "$REPORT")
+              TOL=$(jq -r '.tolerance' "$REPORT")
+              CMP=$(jq -r '.fields_compared' "$REPORT")
+              WIT=$(jq -r '.fields_within_tolerance' "$REPORT")
+              if [ "$IDENT" = "true" ]; then
+                echo "- :white_check_mark: **Deterministic** — $WIT/$CMP fields stable across $N runs (tol \`$TOL\`)"
+              else
+                echo "- :x: **Non-deterministic** — $DIV diverging field(s), $MISS missing-in-some-runs field(s) across $N runs (tol \`$TOL\`)"
+                echo ""
+                echo "**Diverging fields:**"
+                echo ""
+                jq -r '.fields_diverging[] | "- `\(.field)` — values: `\(.values)`, max_abs_diff: `\(.max_abs_diff)`"' "$REPORT"
+                if [ "$MISS" != "0" ]; then
+                  echo ""
+                  echo "**Fields appearing in only a subset of runs:**"
+                  echo ""
+                  jq -r '.fields_only_in_subset[] | "- `\(.field)`"' "$REPORT"
+                fi
+                echo ""
+                echo "Likely causes: unseeded RNG (`np.random.default_rng()` without seed, `random.random()`), threading order variance, dict iteration order in Python < 3.7, or file-listing order."
+              fi
+            else
+              echo "- :warning: diff report missing — runs may not have produced answer.json"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

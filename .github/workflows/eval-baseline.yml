@@ -1,0 +1,307 @@
+name: Eval Baseline
+
+# Produces a STATIC eval-baseline run per (task, model) pair after the
+# Validate Task Structure workflow passes. Triggered by that workflow's
+# successful completion so a broken task structure blocks eval visibly.
+#
+# Web search is blocked at the container level. Results get committed back to
+# the PR head branch under tasks/<task>/eval/<model>/.
+#
+# Chain:
+#   Validate Task Structure → Eval Baseline → Rubric Synth
+
+concurrency:
+  # Only one baseline job per PR head ref at a time so the commit-back step
+  # doesn't race.
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: false
+
+on:
+  workflow_run:
+    workflows: ["Validate Task Structure"]
+    types: [completed]
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+
+permissions:
+  contents: write       # baseline gets committed back to the PR head branch
+  pull-requests: write  # PR comment summarizing the run
+
+jobs:
+  detect-eligible:
+    name: Detect eligible tasks
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # Only run when triggered by a SUCCESSFUL Validate Task Structure run on
+    # a real PR. If validate failed, eval is blocked.
+    if: >
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request_target'
+    outputs:
+      tasks:     ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+      head_ref:  ${{ steps.find.outputs.head_ref }}
+      head_sha:  ${{ steps.find.outputs.head_sha }}
+      base_sha:  ${{ steps.find.outputs.base_sha }}
+      pr_number: ${{ steps.find.outputs.pr_number }}
+    steps:
+      - name: Resolve PR context from workflow_run
+        id: ctx
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
+          HEAD_BRANCH="${{ github.event.workflow_run.head_branch }}"
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' \
+            <<< '${{ toJSON(github.event) }}')
+          if [ -z "$PR_NUM" ]; then
+            PR_NUM=$(gh pr list --repo ${{ github.repository }} \
+              --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          BASE_SHA=""
+          if [ -n "$PR_NUM" ]; then
+            BASE_SHA=$(gh pr view "$PR_NUM" --repo ${{ github.repository }} \
+              --json baseRefOid --jq '.baseRefOid')
+          fi
+          echo "head_sha=$HEAD_SHA"     >> "$GITHUB_OUTPUT"
+          echo "head_ref=$HEAD_BRANCH"  >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA"     >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM"      >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ctx.outputs.head_sha }}
+          fetch-depth: 0
+
+      - name: Find eligible tasks
+        id: find
+        run: |
+          set -uo pipefail
+          BASE="${{ steps.ctx.outputs.base_sha }}"
+          HEAD="${{ steps.ctx.outputs.head_sha }}"
+          CHANGED=$(git diff --name-only "$BASE" "$HEAD" \
+            | grep '^tasks/' \
+            | grep -v '^tasks/_template/' \
+            | grep -v '/eval/' \
+            | grep -vE '^tasks/[^/]+/tests/synth/' \
+            || true)
+          if [ -z "$CHANGED" ]; then
+            echo "No eval-affecting task files changed"
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Validate Task Structure already gated this; re-running the
+          # preflight here is a belt-and-suspenders safety net — if it fails
+          # something has drifted since validate ran (rare).
+          KEEP=()
+          for DIR in $(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u); do
+            TMP=$(mktemp)
+            if bash .github/scripts/eval_baseline/validate_runnable.sh "$DIR" > "$TMP" 2>&1; then
+              REASON=$(tail -1 "$TMP")
+              echo "  eligible: $DIR ($REASON)"
+              KEEP+=("$DIR")
+            else
+              REASON=$(tail -1 "$TMP")
+              echo "::error::Validate Task Structure passed for $DIR but preflight here failed: $REASON"
+              echo "  Refusing to silently skip — failing the run."
+              rm -f "$TMP"
+              exit 1
+            fi
+            rm -f "$TMP"
+          done
+
+          if [ ${#KEEP[@]} -eq 0 ]; then
+            echo "No changed tasks pass the runnable preflight"
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          JSON=$(printf '%s\n' "${KEEP[@]}" | jq -R . | jq -c -s .)
+          echo "tasks=$JSON"    >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+          echo "head_ref=${{ steps.ctx.outputs.head_ref }}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${{ steps.ctx.outputs.head_sha }}" >> "$GITHUB_OUTPUT"
+          echo "base_sha=${{ steps.ctx.outputs.base_sha }}" >> "$GITHUB_OUTPUT"
+          echo "pr_number=${{ steps.ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
+          echo "Eligible tasks: $JSON"
+
+  baseline:
+    name: Baseline ${{ matrix.task }} (${{ matrix.agent.model }})
+    runs-on: ubuntu-latest
+    needs: detect-eligible
+    if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-eligible.outputs.has_tasks == 'true')
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1          # serial commits-back keep the head branch tidy
+      matrix:
+        task: ${{ fromJson(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.task_path) || needs.detect-eligible.outputs.tasks) }}
+        agent:
+          - { name: codex,       model: gpt-5,              label: GPT-5 }
+          - { name: claude-code, model: claude-sonnet-4-6,  label: Sonnet-4.6 }
+    permissions:
+      id-token: write
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Check out the PR HEAD so commits land on the right branch.
+          # In workflow_run context, the PR head ref comes from the upstream
+          # validate run; workflow_dispatch falls back to the manual ref.
+          ref: ${{ needs.detect-eligible.outputs.head_ref || github.ref_name }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch LLM API keys from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv + harbor
+        run: |
+          pip install uv
+          uv pip install harbor --system
+          # Verify harbor landed on PATH before we burn an AWS-secrets fetch
+          # and a Docker pull. `run_baseline.sh` checks this too, but failing
+          # here surfaces the install problem instead of a downstream "harbor
+          # not on PATH" deep inside the orchestrator.
+          if ! command -v harbor >/dev/null 2>&1; then
+            echo "::error::harbor not on PATH after install"
+            exit 1
+          fi
+          harbor --version || true
+
+      - name: Docker DNS sanity check
+        run: |
+          docker run --rm python:3.11-slim sh -lc '
+            cat /etc/os-release
+            getent hosts deb.debian.org || true
+            apt-get update
+          '
+
+      - name: Inject canonical tests/test.sh
+        # Validate Task Structure already failed loud on a custom test.sh, so
+        # at this point either the task has no test.sh or it matches canonical.
+        # Force-overwrite from the template so harbor cannot run a writer's
+        # modified orchestrator even if validate somehow let one through.
+        run: |
+          set -euo pipefail
+          TASK="${{ matrix.task }}"
+          CANONICAL=".github/scripts/test.sh"
+          [ -f "$CANONICAL" ] || { echo "::error::canonical $CANONICAL missing"; exit 2; }
+          mkdir -p "$TASK/tests"
+          cp "$CANONICAL" "$TASK/tests/test.sh"
+          chmod +x "$TASK/tests/test.sh"
+          echo "Injected canonical test.sh into $TASK/tests/ (sha: $(sha256sum "$TASK/tests/test.sh" | cut -d' ' -f1))"
+
+      - name: Run baseline
+        id: baseline
+        env:
+          OPENAI_API_KEY:    ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+        run: |
+          bash .github/scripts/eval_baseline/run_baseline.sh \
+            "${{ matrix.task }}" \
+            "${{ matrix.agent.name }}" \
+            "${{ matrix.agent.model }}"
+
+      - name: Commit baseline back to PR head branch
+        # Fork PRs can't be pushed to from the base repo, so skip the
+        # commit-back for them — the artifact upload below still preserves
+        # the run for reviewers.
+        if: |
+          github.event_name == 'workflow_dispatch' ||
+          (github.event.workflow_run.head_repository.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ needs.detect-eligible.outputs.head_ref }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          MODEL_SAFE=$(echo "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
+          PATH_TO_COMMIT="${{ matrix.task }}/eval/${MODEL_SAFE}/"
+
+          if [ ! -d "$PATH_TO_COMMIT" ]; then
+            echo "::warning::no baseline files produced at $PATH_TO_COMMIT; nothing to commit"
+            exit 0
+          fi
+
+          git add "$PATH_TO_COMMIT"
+          if git diff --cached --quiet; then
+            echo "no changes to commit (baseline output unchanged)"
+            exit 0
+          fi
+
+          git commit -m "baseline eval: ${{ matrix.task }} on ${{ matrix.agent.model }}" \
+                     -m "Generated by eval-baseline workflow run ${{ github.run_id }}"
+
+          # Rebase-and-push pattern survives serial commits from sibling matrix entries
+          # (max-parallel=1 already serializes, but defend against rerun-races anyway).
+          for ATTEMPT in 1 2 3; do
+            git pull --rebase origin "$BRANCH" || true
+            if git push origin "HEAD:$BRANCH"; then
+              echo "pushed on attempt $ATTEMPT"
+              break
+            fi
+            echo "push failed (attempt $ATTEMPT), retrying after fetch"
+            sleep $((ATTEMPT * 3))
+          done
+
+      - name: Upload run artifact (debug copy)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-baseline-${{ matrix.agent.model }}-${{ hashFiles(matrix.task) }}
+          path: |
+            ${{ matrix.task }}/eval/${{ matrix.agent.model }}/
+            /tmp/harbor_baseline_*.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          MODEL_SAFE=$(echo "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
+          META="${{ matrix.task }}/eval/${MODEL_SAFE}/meta.json"
+          IS_FORK="${{ github.event.workflow_run.head_repository.full_name != github.repository }}"
+          {
+            echo "### Eval Baseline: \`${{ matrix.task }}\` @ \`${{ matrix.agent.model }}\`"
+            echo ""
+            if [ -f "$META" ]; then
+              REWARD=$(python3 -c "import json; print(json.load(open('$META')).get('final_reward', 'N/A'))" 2>/dev/null || echo "N/A")
+              EXIT=$(python3 -c "import json; print(json.load(open('$META')).get('exit_code', 'N/A'))" 2>/dev/null || echo "N/A")
+              echo "- final_reward: $REWARD"
+              echo "- exit_code:    $EXIT"
+              if [ "$IS_FORK" = "true" ]; then
+                echo "- artifacts:    \`${{ matrix.task }}/eval/${MODEL_SAFE}/\` (fork PR — not committed; see uploaded artifact)"
+              else
+                echo "- artifacts:    \`${{ matrix.task }}/eval/${MODEL_SAFE}/\` (committed to PR)"
+              fi
+            else
+              echo "- :warning: no meta.json — baseline did not complete cleanly"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

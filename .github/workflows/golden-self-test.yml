@@ -1,0 +1,238 @@
+name: Golden Self-Test
+
+# Confirms the EXPERT'S `solution/` would pass the EXPERT'S own verifier
+# (`tests/check_*.py` + `tests/test.sh`). If the golden fails its own tests,
+# the verifier is broken — it would penalize every compliant agent.
+#
+# Runs in parallel with Validate Task Structure. Triggered by changes to the
+# verifier or solution — explicitly INCLUDING `tests/rubric.json` (expert
+# rubric edits) because the verifier's LLM-judge step reads it, so a rubric
+# update can flip whether the golden passes.
+#
+# This is cheap-ish (one docker build + one verifier run per task) so it can
+# rerun on rubric edits even when eval-baseline does not need to.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**/tests/check_programmatic.py'
+      - 'tasks/**/tests/check_structural.py'
+      - 'tasks/**/tests/test.sh'
+      - 'tasks/**/tests/llm_judge.py'
+      - 'tasks/**/tests/rubric.json'
+      - 'tasks/**/solution/**'
+      - 'tasks/**/golden_answer.json'
+      - 'tasks/**/environment/**'
+      - '!tasks/_template/**'
+      - '!tasks/**/tests/synth/**'
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+      threshold:
+        description: 'Minimum golden reward to pass (default 0.9)'
+        required: false
+        default: '0.9'
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+env:
+  DEFAULT_THRESHOLD: '0.9'
+
+jobs:
+  detect:
+    name: Detect changed tasks
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      tasks: ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - id: find
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tasks=[\"${{ inputs.task_path }}\"]" >> "$GITHUB_OUTPUT"
+            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}" \
+            | grep '^tasks/' \
+            | grep -v '^tasks/_template/' \
+            | grep -vE '^tasks/[^/]+/tests/synth/' \
+            | grep -vE '^tasks/[^/]+/eval/' \
+            || true)
+          if [ -z "$CHANGED" ]; then
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TASKS_JSON=$(echo "$CHANGED" \
+            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u \
+            | jq -R . | jq -c -s .)
+          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+
+  golden:
+    name: Golden self-test ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.has_tasks == 'true'
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        task: ${{ fromJson(needs.detect.outputs.tasks) }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch LLM API keys
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - name: Set up Docker
+        uses: docker/setup-buildx-action@v3
+
+      - name: Pre-flight — required files present
+        run: |
+          set -e
+          TASK="${{ matrix.task }}"
+          for f in environment/Dockerfile solution/answer.json tests/test.sh tests/check_structural.py; do
+            [ -f "$TASK/$f" ] || { echo "::error::Missing required file: $TASK/$f"; exit 2; }
+          done
+
+      - name: Inject canonical tests/test.sh
+        # Same defense as eval-baseline: even though Validate Task Structure
+        # already failed loud on a custom test.sh, force-overwrite the
+        # orchestrator from the template before running the verifier so
+        # golden self-test cannot be gamed via a tampered test.sh.
+        run: |
+          set -euo pipefail
+          TASK="${{ matrix.task }}"
+          CANONICAL=".github/scripts/test.sh"
+          [ -f "$CANONICAL" ] || { echo "::error::canonical $CANONICAL missing"; exit 2; }
+          mkdir -p "$TASK/tests"
+          cp "$CANONICAL" "$TASK/tests/test.sh"
+          chmod +x "$TASK/tests/test.sh"
+
+      - name: Build task image
+        run: |
+          set -euo pipefail
+          TASK="${{ matrix.task }}"
+          docker build -t scicode-golden:${{ github.run_id }}-${{ strategy.job-index }} "$TASK/environment"
+
+      - name: Run verifier against golden solution
+        id: verify
+        env:
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY:    ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          THRESHOLD: ${{ inputs.threshold || env.DEFAULT_THRESHOLD }}
+        run: |
+          set -uo pipefail
+          TASK="${{ matrix.task }}"
+          THRESHOLD="${THRESHOLD:-0.9}"
+          mkdir -p /tmp/verifier-logs
+
+          # Stage solution/ as the agent's results dir, then run the verifier
+          # exactly as it runs in prod (test.sh).
+          docker run --rm \
+            -v "$PWD/$TASK/solution:/home/agent/results:ro" \
+            -v "$PWD/$TASK/tests:/home/agent/tests:ro" \
+            -v "$PWD/$TASK/task.toml:/home/agent/task.toml:ro" \
+            -v "/tmp/verifier-logs:/logs/verifier:rw" \
+            -e ANTHROPIC_API_KEY -e OPENAI_API_KEY \
+            -e SCI_RESULTS_DIR=/home/agent/results \
+            -e LOG_ROOT=/logs/verifier \
+            "scicode-golden:${{ github.run_id }}-${{ strategy.job-index }}" \
+            bash -lc 'cd /home/agent && bash tests/test.sh' \
+            > /tmp/verifier-logs/run.log 2>&1
+          RC=$?
+          echo "exit_code: $RC"
+          tail -50 /tmp/verifier-logs/run.log || true
+
+          # Parse the final reward from the verifier output. test.sh writes a
+          # summary JSON to /logs/verifier/<task>.json or similar — fall back
+          # to scanning the run log for a reward line.
+          REWARD=""
+          for cand in /tmp/verifier-logs/final.json /tmp/verifier-logs/summary.json /tmp/verifier-logs/result.json; do
+            if [ -s "$cand" ]; then
+              REWARD=$(jq -r '.score // .reward // .final_reward // empty' "$cand" 2>/dev/null)
+              [ -n "$REWARD" ] && [ "$REWARD" != "null" ] && break
+            fi
+          done
+          if [ -z "$REWARD" ] || [ "$REWARD" = "null" ]; then
+            REWARD=$(grep -oE '(reward|score|final_reward)[":= ]+[0-9.]+' /tmp/verifier-logs/run.log 2>/dev/null | tail -1 | grep -oE '[0-9.]+$')
+          fi
+          [ -z "$REWARD" ] && REWARD="0"
+          echo "reward=$REWARD" >> "$GITHUB_OUTPUT"
+          echo "threshold=$THRESHOLD" >> "$GITHUB_OUTPUT"
+          echo "exit_code=$RC" >> "$GITHUB_OUTPUT"
+
+          # Decide pass/fail. Golden should easily clear the threshold.
+          # We use bc for float comparison.
+          PASS=$(awk -v r="$REWARD" -v t="$THRESHOLD" 'BEGIN { print (r+0 >= t+0) ? "yes" : "no" }')
+          echo "passed=$PASS" >> "$GITHUB_OUTPUT"
+
+          if [ "$PASS" != "yes" ]; then
+            echo "::error title=Golden self-test FAILED::Golden scored $REWARD (< $THRESHOLD threshold) on $TASK — verifier rejects the gold standard"
+            exit 1
+          fi
+          echo "::notice title=Golden self-test PASSED::Golden scored $REWARD on $TASK (>= $THRESHOLD threshold)"
+
+      - name: Upload verifier logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-self-test-${{ hashFiles(matrix.task) }}
+          path: |
+            /tmp/verifier-logs/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Golden Self-Test: \`${{ matrix.task }}\`"
+            echo ""
+            echo "- **Result**: \`${{ steps.verify.outputs.passed == 'yes' && '✓ PASS' || '✗ FAIL' }}\`"
+            echo "- Reward: \`${{ steps.verify.outputs.reward }}\` (threshold \`${{ steps.verify.outputs.threshold }}\`)"
+            echo "- Verifier exit code: \`${{ steps.verify.outputs.exit_code }}\`"
+            echo ""
+            if [ "${{ steps.verify.outputs.passed }}" != "yes" ]; then
+              echo ":warning: **Golden failed its own verifier.** The verifier rejects the gold standard, which means it would also reject every compliant agent. Common causes:"
+              echo "- Tolerances in \`check_programmatic.py\` too tight for the golden's float-precision output"
+              echo "- A rubric item in \`tests/rubric.json\` the golden answer doesn't satisfy"
+              echo "- A path/schema mismatch between what \`check_*.py\` looks for and what \`solution/\` produces"
+              echo "- \`tests/test.sh\` orchestration bug"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

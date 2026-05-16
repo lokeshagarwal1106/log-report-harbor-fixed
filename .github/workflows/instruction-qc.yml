@@ -127,6 +127,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.ref || github.ref_name }}
           path: base
 
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -245,24 +246,10 @@ jobs:
           print(body[:400] + " ...")
           PY
 
-      - name: Upsert PR comment
-        if: github.event_name == 'pull_request_target'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          MARKER: "<!-- instruction-qc:${{ steps.qc.outputs.task_name }} -->"
-        run: |
-          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
-            --jq "[.[] | select(.user.type == \"Bot\") | select(.body | contains(\"$MARKER\"))] | last | .id // empty")
-          if [ -n "$EXISTING" ]; then
-            echo "Updating existing comment $EXISTING"
-            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING" \
-              -F body=@/tmp/instruction_qc_comment.md > /dev/null
-          else
-            echo "Creating new comment"
-            gh api -X POST "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
-              -F body=@/tmp/instruction_qc_comment.md > /dev/null
-          fi
+      # PR comment intentionally NOT posted here. The QC Aggregate Report
+      # workflow reads the instruction_qc artifact JSON and surfaces this
+      # task's verdict + feedback + per-rubric breakdown inside the single
+      # sticky aggregate comment. Avoids one comment per task per workflow.
 
       - name: Upload result artifact
         if: always()

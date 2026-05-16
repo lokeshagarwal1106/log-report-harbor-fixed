@@ -37,7 +37,7 @@ Each rubric below tells you which artifact(s) to ground its score in. Quote the 
 
 # Scoring model
 
-**All 21 rubrics are scored on a 1–10 anchor scale.** Anchors are defined at 1, 5, 7, 8, and 10 — interpolate (2/3/4/6/9) between them.
+**All 20 rubrics are scored on a 1–10 anchor scale.** Anchors are defined at 1, 5, 7, 8, and 10 — interpolate (2/3/4/6/9) between them.
 
   10 — exemplary
    8 — reviewer-quality (what an expert reviewer would themselves write)
@@ -163,7 +163,7 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 
 **Rubric:** The instruction defines observable, machine-checkable structural outputs: result paths under `/home/agent/results/`, per-artifact schemas (named keys, file structure, required sections), value types (int / float / str / array shape), units of numeric values, figure filenames and required visual content, and report sections (named, ordered or unordered).
 
-This rubric does NOT cover numeric tolerances; those are graded by SC18.
+This rubric does NOT grade numeric tolerances. Numeric tolerance enforcement is handled outside instruction_qc (via `task.toml [eval_config].programmatic_tolerance` and the eval pipeline); the agent does not need to be told the tolerance, only that one applies.
 
 **Rationale:** Structural checks, programmatic checks, and LLM-judge graders need the contract for what to look for. "Produce a summary of the findings" is ungradable; "write `report.md` containing sections Scope/Methods/Findings/Discussion, plus `answer.json` with keys X/Y/Z (all floats)" is.
 
@@ -175,9 +175,16 @@ This rubric does NOT cover numeric tolerances; those are graded by SC18.
 
 ## SC9 prompt_grader_alignment  (ground in: instruction.md + task.toml + browsing_sources.md)
 
-**Rubric:** Every correctness criterion the agent will be graded on is present somewhere in the user-visible prompt package (instruction.md / task.toml / browsing_sources.md). This rubric is about *hidden* criteria — requirements the grader will check that the agent has no way to learn from the visible artifacts. This rubric is NOT about whether two visible artifacts contradict each other on the same criterion (that is SC13).
+**Rubric:** Every correctness criterion the agent will be graded on is present somewhere in the user-visible prompt package. This rubric is about *hidden* criteria — requirements the grader will check that the agent has no way to learn from the visible artifacts. This rubric is NOT about whether two visible artifacts contradict each other on the same criterion (that is SC13).
 
-**Rationale:** If the grader will dock the agent for failing to cite a specific section or source, satisfy a specific schema key, or include a specific report sub-section, the prompt package must contain that requirement somewhere. Hidden criteria invalidate the evaluation because they reward guesses instead of capability.
+**Agent-visible scope.** The agent does NOT see every file in the task package. When checking whether a criterion is "stated somewhere visible to the agent", only count content from:
+
+  - `instruction.md` — fully visible.
+  - `task.toml` — only `[task]`, `[input_data]`, `[expected_output]`, and `[constraints]` are agent-relevant. The agent's `task_type` / `domain` / `[metadata]` blocks are harness/reviewer metadata and don't reach the agent. A criterion stated only in `[metadata]` should be treated as hidden.
+  - `data/` mounted files — visible at runtime.
+  - `browsing_sources.md` — **reviewer-only.** Do not treat content here as agent-visible. A criterion stated only in `browsing_sources.md` is hidden from the agent.
+
+**Rationale:** If the grader will dock the agent for failing to cite a specific section or source, satisfy a specific schema key, or include a specific report sub-section, the prompt package must contain that requirement somewhere the agent will see. Hidden criteria invalidate the evaluation because they reward guesses instead of capability.
 
   10 — Every grader-visible criterion is stated explicitly in the prompt package; nothing implicit.
    8 — All material criteria are stated; one or two are implicit but trivially inferable from context.
@@ -185,17 +192,27 @@ This rubric does NOT cover numeric tolerances; those are graded by SC18.
    5 — One material criterion is hidden — a specific check the grader will perform (a section name, an exact key name, a citation requirement, an output-shape constraint) that doesn't appear anywhere in instruction.md, task.toml, or browsing_sources.md.
    1 — Multiple material criteria are hidden; OR the prompt package as a whole gives the agent no reasonable basis to infer what the grader will check.
 
-## SC10 determinism  [CRITICAL]  (ground in: instruction.md)
+## SC10 determinism  [CRITICAL]  (ground in: instruction.md + task.toml)
 
-**Rubric:** The task is constrained enough that there is one defensible target answer or a clearly bounded family of acceptable answers.
+**Rubric:** Unspecified implementation choices in the prompt do NOT push valid answers outside the grader tolerance. The task is constrained enough — by prompt + data + eval tolerance combined — that any competent implementation lands inside the acceptance band.
 
-**Rationale:** Ambiguous methods, unspecified parameters, or floating tolerances make grading subjective. Two correct-looking agent submissions diverging by >5% on the headline metric should not BOTH be marked correct just because the prompt didn't pin the protocol.
+**Materiality test (REQUIRED before scoring ≤ 6).** An "unspecified-choice" complaint is only valid if **all three** of these hold:
 
-  10 — Protocol fully specified (data slice, random seed where applicable, exact metric definition, comparison tolerance); two competent attempts produce identical or near-identical numeric results.
-   8 — Acceptable answer space is narrow and well-bounded; minor ambiguity only in presentation, not in computation.
-   7 — Method and inputs pinned; some interpretive flexibility on the writeup, but the numeric / structural deliverable is unique.
-   5 — Method named but a key parameter is left to the agent's choice (split ratio, threshold, tolerance) in a way that materially affects the answer.
-   1 — Multiple defensible answers diverge by > 25% on the headline metric depending on agent choices the prompt didn't constrain.
+  (i)   you name a specific concrete alternative an agent might pick (not "any of many possible methods" — one *specific* alternative),
+  (ii)  you point at the **specific check** in `tests/check_programmatic.py`, the `answer.json` schema in `task.toml [expected_output]`, or `tests/rubric.json` that the alternative's output would FAIL (e.g. "the alternative produces `b_map = 1.32` but the golden is `0.87` and `check_programmatic.py` compares with rtol=0.05" — not "the answer might differ"),
+  (iii) the check actually compares exact values rather than a range, threshold, or qualitative criterion. **Range checks, presence checks, sign checks, and within-bounds checks do NOT count as a failing check** — the alternative just has to land inside the band.
+
+If any of (i), (ii), (iii) is missing, the task is deterministic-enough — score ≥ 7. Generic "the method isn't fully pinned" or "the answer could vary" is NOT sufficient.
+
+**Anchor: how to apply the materiality test.** Most SciCode tasks set `programmatic_tolerance = 0.05`. On well-anchored physical / statistical workflows (FRB inference, BAO fit, neutron transport, MHD, gradient-descent training where the data is constraining), differences from integrator choice, seed, library version, RNG order, normalization convention, etc. typically land well below 5%. Do not flag those.
+
+**Rationale:** Ambiguous methods are only a grading problem when they actually move the graded number outside the tolerance. If two competent solutions converge to the same answer within tolerance regardless of unspecified protocol details, the prompt is doing its job. The previous formulation over-flagged tasks where the data + tolerance jointly cover normal implementation variance.
+
+  10 — Protocol fully specified (data slice, seed where applicable, exact metric definition, tolerance); answer would be near-identical across competent attempts.
+   8 — Some implementation choices unspecified, BUT data + tolerance jointly constrain the answer; competent implementations land inside the eval tolerance.
+   7 — Some unspecified details that *could* move the answer near the tolerance boundary; materially correct submissions still pass.
+   5 — A specific named unspecified choice has a defensible alternative that, by reasoned estimate, would push the answer outside `programmatic_tolerance`. The feedback MUST state the choice and the alternative concretely; otherwise revise upward.
+   1 — Multiple unspecified choices each independently push the answer outside tolerance; correct-looking submissions can disagree by orders of magnitude.
 
 ## SC11 has_scientific_work  (ground in: instruction.md)
 
@@ -229,6 +246,10 @@ This rubric does NOT cover numeric tolerances; those are graded by SC18.
   - **Instruction-vs-inventory**: paths the instruction names must resolve to entries in the data/ inventory.
 
 This rubric does NOT cover figure-vs-image content (that is SC20), scope-vs-requirement-breadth (that is SC21), or hidden criteria the agent has no way to learn (that is SC9).
+
+**Known-safe divergences (do NOT flag as contradictions):**
+  - `task.toml [constraints].allow_internet` vs `task.toml [environment].allow_internet`. These fields are scoped to different layers: `[constraints]` gates the *agent model*'s network access at runtime; `[environment]` gates the *build / test harness*'s network access for image build, `pip install`, dataset prefetch, etc. They legitimately diverge — e.g. `[constraints].allow_internet = false` (model is offline) while `[environment].allow_internet = true` (Docker build can install dependencies). This is correct configuration, NOT a contradiction. Same goes for any prose in `instruction.md` describing the *agent* as offline while `[environment]` allows internet — those describe different layers.
+  - `browsing_sources.md` vs `instruction.md`. `browsing_sources.md` is a **reviewer-only provenance file** — a writer's notebook for the QC reviewer. The agent **never reads it**. Many of these files explicitly self-declare ("Reviewer-facing. NOT visible to the agent."). Contradictions between `browsing_sources.md` prose and `instruction.md` are NOT agent-facing — they may be bookkeeping issues for the writer but do NOT trigger SC13. The one exception is `browsing_sources.md`'s **whitelist URLs**: those gate the agent's actual network access at eval time, so a URL discrepancy between `instruction.md` and the whitelist IS a real agent-facing inconsistency worth flagging.
 
 **Rationale:** Mechanical contradictions inside the prompt package make it impossible to distinguish agent failure from authoring error. The agent reads `instruction.md` primarily, but `task.toml` is also part of the eval contract — a mismatch between the two leaves the writer/reviewer unable to tell which value will be enforced and leaves the agent uncertain what to optimize.
 
@@ -286,18 +307,6 @@ This rubric does NOT cover figure-vs-image content (that is SC20), scope-vs-requ
    5 — Some sources required for substantive analysis (equations, methodological comparison, derived calculations) are whitelist-only — the agent can cite the URL but cannot reliably inspect the content during eval.
    1 — Required sources are missing entirely (neither mounted nor whitelisted); OR multiple sources required for deep analysis are URL-only.
 
-## SC18 deliverable_tolerances  [CRITICAL]  (ground in: instruction.md)  (split from old SC8)
-
-**Rubric:** Numeric tolerances for floating-point comparisons are stated quantitatively wherever numerical comparison is required.
-
-**Rationale:** The grader cannot mark a number "approximately correct" without a numeric definition of "approximately". A prompt with exact paths and schemas but qualitative tolerances ("within a reasonable range", "approximately matches") is gradable on structure but ungradable on numerical correctness.
-
-  10 — Every numerical comparison in the deliverable has an explicit quantitative tolerance (e.g. atol=1e-3, rtol=1e-4, ±5%).
-   8 — Every material comparison has a quantitative tolerance; one secondary value uses a standard implicit tolerance.
-   7 — Material tolerances quantitative; one minor tolerance left to obvious convention.
-   5 — One material tolerance is qualitative — described in words rather than as a number (e.g., "within a reasonable margin", "approximately", "close to") — and the grader cannot mechanically decide pass/fail without inventing a number.
-   1 — Multiple tolerances are qualitative; OR a critical numerical comparison has no tolerance at all and the answer space is wide enough that the missing tolerance materially changes correctness.
-
 ## SC19 science_dominates_compliance  (ground in: instruction.md)  (split from old SC11)
 
 **Rubric:** The prompt's mandated work is dominated by scientific work rather than by bookkeeping / structural-compliance rules. This rubric assumes SC11 has already verified that scientific work is *present* — SC19 then asks whether it is the *dominant* thing the agent is asked to do.
@@ -305,6 +314,15 @@ This rubric does NOT cover figure-vs-image content (that is SC20), scope-vs-requ
 **Rationale:** A prompt can require real synthesis or computation but bury it under so much clerical bookkeeping (one-to-one citation mappings, exact-count quotas, mandated section ordering, table-vs-bullet rules) that an agent's grade is dominated by mechanical compliance rather than scientific judgement. The grading signal is then about compliance, not capability.
 
 Heuristic: count the prompt's mandatory rules. If most of them are exact-count / exact-order / exact-format / one-to-one bookkeeping, and the substantive scientific work is in the minority of stated requirements, the task is compliance-dominated.
+
+**Task-type carve-out (raise the threshold by 2 anchors).** Some task types are intrinsically structure-dominated by design — the deliverable shape IS the assessment, not a wrapper around it. For these, what looks like "compliance burden" is the actual scientific task. Check `task.toml [metadata].task_type` (or `[task]` keywords) — if it matches any of the following, score the compliance load against a higher bar:
+
+  - `literature_synthesis` — structured citation tables, evidence records, and exact section orderings are how synthesis quality is assessed.
+  - `result_interpretation` — structured `answer.json` schemas with many fields are *the* mechanism for grading reproducibility of result reading.
+  - `error_diagnosis` — bug-localization tasks require specific schema fields naming the diagnosis category, which look like leakage but are the assessment.
+  - `tool_orchestration` — exact ordering of tool calls and exact output formats are the orchestration test.
+
+For tasks matching one of those types, "compliance-dominated" should score 7 instead of 5, and "nearly all compliance" should score 5 instead of 1. The structural rules are the work.
 
   10 — Scientific work is the dominant requirement; structural rules are minimal and proportionate (they exist only to make the science checkable).
    8 — Scientific work clearly dominates; some structural rules but they support the science directly.
@@ -338,7 +356,7 @@ Heuristic: count the prompt's mandatory rules. If most of them are exact-count /
 
 # Decision rule
 
-After scoring all 21 rubrics, apply this ladder top-down. The first match wins.
+After scoring all 20 rubrics, apply this ladder top-down. The first match wins.
 
   1. Any CRITICAL rubric score == 1                               → REJECT,         trigger="critical_factual_failure"
   2. Any rubric score == 1                                        → REJECT,         trigger="severe_quality_failure"
@@ -348,12 +366,12 @@ After scoring all 21 rubrics, apply this ladder top-down. The first match wins.
   6. Else (every rubric >= 8)                                     → PASS_REVIEWER,  trigger="reviewer_quality"
 
 Critical rubrics (failure on these triggers REJECT at the lower thresholds):
-SC1, SC2, SC3, SC5, SC6, SC7, SC8, SC10, SC13, SC14, SC17, SC18, SC20, SC21 — 14 of 21.
+SC1, SC2, SC3, SC5, SC6, SC7, SC8, SC10, SC13, SC14, SC17, SC20, SC21 — 13 of 20.
 
 Non-critical rubrics:
-SC4, SC9, SC11, SC12, SC15, SC16, SC19 — 7 of 21.
+SC4, SC9, SC11, SC12, SC15, SC16, SC19 — 7 of 20.
 
-Report `score` as the sum of all 21 rubric scores (range 21–210) and the constant `max_score` of 210.
+Report `score` as the sum of all 20 rubric scores (range 20–200) and the constant `max_score` of 200.
 
 # Output format
 
@@ -361,7 +379,7 @@ Reply with EXACTLY one JSON object on a single line. No prose, no markdown fence
 
 Per rubric: `feedback`, `defense_lower`, `defense_higher`, `score`.
 
-{"rubrics":{"SC1_prompt_data_alignment":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC2_data_integrity":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC3_data_completeness":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC4_task_type_fit":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC5_scientific_framing":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC6_input_visibility":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC7_execution_feasibility":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC8_deliverable_specifications":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC9_prompt_grader_alignment":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC10_determinism":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC11_has_scientific_work":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC12_no_information_leakage":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC13_internal_consistency":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC14_offline_self_containment":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC15_scientific_novelty":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC16_deliverable_completeness":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC17_source_accessibility":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC18_deliverable_tolerances":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC19_science_dominates_compliance":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC20_figure_vs_image_consistency":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC21_scope_vs_requirements":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>}},"summary":"<<=50 words, key strengths and weaknesses>","recommendation":"PASS_REVIEWER"|"PASS_TASKER"|"NEEDS_REVISION"|"REJECT","trigger":"<one trigger label from the decision rule>","score":<int — sum of the 21 rubric scores, range 21-210>,"max_score":210}
+{"rubrics":{"SC1_prompt_data_alignment":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC2_data_integrity":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC3_data_completeness":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC4_task_type_fit":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC5_scientific_framing":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC6_input_visibility":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC7_execution_feasibility":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC8_deliverable_specifications":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC9_prompt_grader_alignment":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC10_determinism":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC11_has_scientific_work":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC12_no_information_leakage":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC13_internal_consistency":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC14_offline_self_containment":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC15_scientific_novelty":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC16_deliverable_completeness":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC17_source_accessibility":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC19_science_dominates_compliance":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC20_figure_vs_image_consistency":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>},"SC21_scope_vs_requirements":{"feedback":"...","defense_lower":"...","defense_higher":"...","score":<int 1-10>}},"summary":"<<=50 words, key strengths and weaknesses>","recommendation":"PASS_REVIEWER"|"PASS_TASKER"|"NEEDS_REVISION"|"REJECT","trigger":"<one trigger label from the decision rule>","score":<int — sum of the 20 rubric scores, range 20-200>,"max_score":200}
 
 # CRITICAL OUTPUT REMINDER — read this last
 

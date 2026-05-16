@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Orchestrate a single baseline eval run for one (task, agent, model) tuple.
+#
+# 1. Validate the task is structurally runnable (validate_runnable.sh).
+# 2. Stage task to a temp dir with the network-block layer (wrap_task.sh).
+# 3. Run harbor against the wrapped task, capturing all output.
+# 4. Organize artifacts into tasks/<task>/eval/<model>/ (store_run.py).
+#
+# Usage:
+#   run_baseline.sh <task_dir> <agent> <model>
+#
+# Env:
+#   OPENAI_API_KEY      required for `codex` agent
+#   ANTHROPIC_API_KEY   required for `claude-code` agent
+#   HARBOR_FLAGS        extra flags appended to `harbor run` (default --env docker -y --debug)
+#
+# Exits non-zero on infra failure (harbor crash, missing deps, validation
+# failure). A normal harbor run that yields a low reward still exits 0 —
+# baseline is descriptive, not pass/fail.
+
+set -uo pipefail
+
+if [ $# -ne 3 ]; then
+  echo "usage: $0 <task_dir> <agent> <model>" >&2
+  exit 2
+fi
+TASK_DIR=$(realpath "$1")
+AGENT="$2"
+MODEL="$3"
+HARBOR_FLAGS="${HARBOR_FLAGS:---env docker -y --debug}"
+
+SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+# 0. Sanity: harbor on PATH + the API keys the verifier actually needs.
+# Fail loudly BEFORE we wrap anything so we don't leave a half-written
+# staging dir behind on misconfigured environments.
+if ! command -v harbor >/dev/null 2>&1; then
+  echo "::error::harbor not on PATH. Install it with:" >&2
+  echo "    uv pip install harbor --system" >&2
+  echo "  or run \`just setup\` to provision the local .venv." >&2
+  exit 127
+fi
+
+# Required env. The agent under test needs ONE of these (per agent). The
+# verifier ALWAYS needs ANTHROPIC_API_KEY because `tests/llm_judge.py` calls
+# Claude Sonnet for the LLM-judge score, regardless of which agent ran.
+MISSING=()
+case "$AGENT" in
+  codex)       [ -z "${OPENAI_API_KEY:-}" ]    && MISSING+=("OPENAI_API_KEY (agent=codex)") ;;
+  claude-code) [ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (agent=claude-code)") ;;
+esac
+[ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (verifier always uses Claude Sonnet for the LLM-judge step)")
+
+if [ ${#MISSING[@]} -gt 0 ]; then
+  echo "::error::missing required env vars before invoking harbor:" >&2
+  for m in "${MISSING[@]}"; do echo "  - $m" >&2; done
+  echo "" >&2
+  echo "  Add them to .env at the repo root (auto-loaded by \`just\`):" >&2
+  echo "    OPENAI_API_KEY=sk-..." >&2
+  echo "    ANTHROPIC_API_KEY=sk-ant-..." >&2
+  exit 78  # EX_CONFIG
+fi
+
+# 1. Preflight. Capture stdout to a temp file so we can read the last line
+# regardless of exit code (piping through `tail` swallows the exit status).
+PREFLIGHT_OUT=$(mktemp)
+if bash "$SELF_DIR/validate_runnable.sh" "$TASK_DIR" > "$PREFLIGHT_OUT" 2>&1; then
+  PREFLIGHT=$(tail -1 "$PREFLIGHT_OUT")
+  echo "preflight: $PREFLIGHT"
+else
+  PREFLIGHT=$(tail -1 "$PREFLIGHT_OUT")
+  echo "::error::baseline preflight failed for $TASK_DIR: $PREFLIGHT"
+  rm -f "$PREFLIGHT_OUT"
+  exit 1
+fi
+rm -f "$PREFLIGHT_OUT"
+
+# 2. Stage with network-block. wrap_task.sh emits diagnostic chatter on stderr
+# and the final staging path on the LAST line of stdout. Capture them separately
+# so we can fail loudly if it didn't produce a valid path.
+WRAP_OUT=$(mktemp)
+if ! bash "$SELF_DIR/wrap_task.sh" "$TASK_DIR" > "$WRAP_OUT"; then
+  echo "::error::wrap_task.sh exited non-zero"
+  cat "$WRAP_OUT" >&2
+  rm -f "$WRAP_OUT"
+  exit 1
+fi
+STAGING=$(tail -1 "$WRAP_OUT")
+rm -f "$WRAP_OUT"
+[ -d "$STAGING" ] || { echo "::error::wrap_task.sh did not produce a valid staging dir: $STAGING"; exit 1; }
+echo "staged at: $STAGING"
+
+# 3. Run harbor.
+TASK_NAME=$(basename "$TASK_DIR")
+RUN_LABEL="${TASK_NAME}__${MODEL//[^a-zA-Z0-9._-]/-}"
+JOBS_DIR=$(mktemp -d -t harbor_jobs_${RUN_LABEL}_XXXXXX)
+HARBOR_STDOUT="/tmp/harbor_baseline_${RUN_LABEL}.log"
+
+echo "running harbor: agent=$AGENT model=$MODEL"
+echo "  staging:    $STAGING"
+echo "  jobs dir:   $JOBS_DIR"
+echo "  stdout log: $HARBOR_STDOUT"
+
+# Harbor writes its `jobs/` dir relative to CWD. Run from a controlled
+# output dir so we know exactly where it lands. Pass an absolute -p so the
+# staging path doesn't depend on CWD. The justfile sets PATH using an
+# absolute venv path so `cd` here doesn't break harbor binary lookup.
+mkdir -p "$JOBS_DIR"
+# shellcheck disable=SC2086
+(
+  cd "$JOBS_DIR" && \
+  harbor run \
+    -p "$STAGING" \
+    -a "$AGENT" \
+    -m "$MODEL" \
+    $HARBOR_FLAGS \
+    2>&1
+) | tee "$HARBOR_STDOUT"
+HARBOR_EXIT=${PIPESTATUS[0]}
+echo "harbor exit: $HARBOR_EXIT"
+
+# Harbor's jobs dir is now exactly $JOBS_DIR/jobs/.
+if [ -d "$JOBS_DIR/jobs" ]; then
+  REAL_JOBS="$JOBS_DIR/jobs"
+else
+  # Defensive fallback — try the staging dir and the script's invocation dir
+  # in case a future harbor version puts jobs/ elsewhere.
+  for cand in "$STAGING/jobs" "$STAGING/.harbor/jobs" "$PWD/jobs"; do
+    [ -d "$cand" ] && { REAL_JOBS="$cand"; break; }
+  done
+  REAL_JOBS="${REAL_JOBS:-$JOBS_DIR}"
+fi
+echo "harbor jobs dir: $REAL_JOBS"
+
+# Best-effort harbor version capture for meta.json.
+HARBOR_VERSION=$(harbor --version 2>/dev/null | head -1 || echo "")
+
+# 4. Organize outputs into the per-task eval/ tree.
+python3 "$SELF_DIR/store_run.py" \
+  --task-dir "$TASK_DIR" \
+  --model "$MODEL" \
+  --agent "$AGENT" \
+  --jobs-dir "$REAL_JOBS" \
+  --harbor-stdout "$HARBOR_STDOUT" \
+  --exit-code "$HARBOR_EXIT" \
+  --harbor-version "$HARBOR_VERSION"
+STORE_EXIT=$?
+
+# 5. Clean up the staging dir to keep the runner image lean.
+# Set EVAL_BASELINE_KEEP_STAGING=1 to preserve it for debugging.
+if [ "${EVAL_BASELINE_KEEP_STAGING:-0}" = "1" ]; then
+  echo "EVAL_BASELINE_KEEP_STAGING=1 — leaving staging dir at $STAGING"
+else
+  rm -rf "$STAGING"
+fi
+
+if [ "$STORE_EXIT" -eq 3 ]; then
+  echo "::error::baseline run produced no harbor outputs — refusing to commit an empty placeholder."
+  echo "  Investigate:"
+  echo "    * did harbor finish building the image?"
+  echo "    * did the run hit a wall-clock or OOM limit?"
+  echo "    * is OPENAI_API_KEY valid (agent codex/gpt-5)?"
+  echo "    * is ANTHROPIC_API_KEY valid (verifier always uses Claude for the LLM-judge step)?"
+  echo "    * is the docker daemon reachable?"
+  echo "  Harbor stdout was captured at: $HARBOR_STDOUT"
+  exit 3
+fi
+if [ "$STORE_EXIT" -ne 0 ]; then
+  echo "::error::store_run.py failed (exit $STORE_EXIT)"
+  exit "$STORE_EXIT"
+fi
+if [ "$HARBOR_EXIT" -ne 0 ]; then
+  echo "::warning::harbor exited non-zero ($HARBOR_EXIT); baseline artifacts still committed"
+fi
+exit 0
