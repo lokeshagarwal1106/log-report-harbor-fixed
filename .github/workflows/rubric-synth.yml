@@ -36,6 +36,11 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
+  # actions:read lets `gh run download` pull the pr-context artifact from
+  # the triggering Eval Baseline run. Without this the cross-run fetch
+  # gets HTTP 403 ("Resource not accessible by integration") and we fall
+  # back to the workflow_run event fields (which lost PR context).
+  actions: read
 
 jobs:
   detect:
@@ -114,16 +119,20 @@ jobs:
           fi
 
           echo "::warning::pr-context artifact missing; falling back to workflow_run event fields (likely lost PR context due to two-hop workflow_run)"
-          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' \
-            <<< '${{ toJSON(github.event) }}')
-          if [ -z "$PR_NUM" ]; then
-            HEAD_BRANCH="${{ github.event.workflow_run.head_branch }}"
-            PR_NUM=$(gh pr list --repo ${{ github.repository }} \
+          # Read the event payload from the file GitHub provides instead of
+          # inline-expanding toJSON(github.event) into a here-string. Inlined
+          # JSON breaks bash quoting whenever the payload contains literal
+          # single quotes (e.g. apostrophes in a commit message body).
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
+          HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          if [ -z "$PR_NUM" ] && [ -n "$HEAD_BRANCH" ]; then
+            PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
               --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
           fi
-          echo "head_branch=${{ github.event.workflow_run.head_branch }}" >> "$GITHUB_OUTPUT"
-          echo "head_sha=${{ github.event.workflow_run.head_sha }}"       >> "$GITHUB_OUTPUT"
-          echo "pr_number=$PR_NUM" >> "$GITHUB_OUTPUT"
+          echo "head_branch=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA"       >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM"        >> "$GITHUB_OUTPUT"
 
       - name: Checkout PR head branch (latest tip, after eval-baseline commit)
         uses: actions/checkout@v4

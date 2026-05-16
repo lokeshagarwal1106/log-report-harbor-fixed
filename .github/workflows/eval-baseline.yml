@@ -56,12 +56,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
-          HEAD_BRANCH="${{ github.event.workflow_run.head_branch }}"
-          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' \
-            <<< '${{ toJSON(github.event) }}')
-          if [ -z "$PR_NUM" ]; then
-            PR_NUM=$(gh pr list --repo ${{ github.repository }} \
+          # Read PR context from $GITHUB_EVENT_PATH rather than inline-expanding
+          # toJSON(github.event) into a here-string — the latter breaks bash
+          # quoting whenever the event payload contains literal single quotes
+          # (e.g. apostrophes in a commit message body).
+          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
+          if [ -z "$PR_NUM" ] && [ -n "$HEAD_BRANCH" ]; then
+            PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
               --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
           fi
           BASE_SHA=""
