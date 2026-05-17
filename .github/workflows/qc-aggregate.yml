@@ -77,6 +77,35 @@ jobs:
             PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
               --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
           fi
+          # Authoritative fallback: when we were triggered by a workflow_run
+          # whose upstream workflow lost PR context (Eval Baseline, Rubric
+          # Synth — both come off a pull_request_target → workflow_run
+          # chain), both `head_branch` and `pull_requests` resolve to the
+          # base ref (main) and [], so the branch-filter lookup above
+          # misses. Each of those workflows uploads a `pr-context`
+          # artifact containing the canonical PR number, head_ref and
+          # head_sha (Eval Baseline writes it for Rubric Synth; Rubric
+          # Synth writes its own copy for us). Download from THIS event's
+          # upstream run and read the PR number from there — precise,
+          # not heuristic.
+          UPSTREAM_RUN_ID=$(jq -r '.workflow_run.id // empty' "$GITHUB_EVENT_PATH")
+          if [ -z "$PR_NUM" ] && [ -n "$UPSTREAM_RUN_ID" ]; then
+            mkdir -p /tmp/pr-context-fallback
+            gh run download "$UPSTREAM_RUN_ID" \
+              --repo "${{ github.repository }}" \
+              --name pr-context \
+              --dir /tmp/pr-context-fallback 2>/dev/null || true
+            if [ -f /tmp/pr-context-fallback/pr-context.json ]; then
+              PR_NUM=$(jq -r '.pr_number // empty' /tmp/pr-context-fallback/pr-context.json)
+              # If the artifact also carries the head_sha / head_ref the
+              # upstream actually ran against, prefer them over the
+              # workflow_run event's misleading base-ref values.
+              ARTIFACT_HEAD_SHA=$(jq -r '.head_sha // empty' /tmp/pr-context-fallback/pr-context.json)
+              ARTIFACT_HEAD_REF=$(jq -r '.head_ref // empty' /tmp/pr-context-fallback/pr-context.json)
+              [ -n "$ARTIFACT_HEAD_SHA" ] && HEAD_SHA="$ARTIFACT_HEAD_SHA"
+              [ -n "$ARTIFACT_HEAD_REF" ] && HEAD_BRANCH="$ARTIFACT_HEAD_REF"
+            fi
+          fi
           if [ -z "$PR_NUM" ]; then
             echo "::warning::Could not resolve a PR for head $HEAD_BRANCH ($HEAD_SHA)"
             echo "skip=true" >> "$GITHUB_OUTPUT"
