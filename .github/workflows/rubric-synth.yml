@@ -359,7 +359,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rubric-synth-${{ hashFiles(matrix.task) }}
+          # `pr-${PR_NUM}-` prefix lets qc-aggregate find this artifact via
+          # the repo-wide artifacts API. workflow_run-triggered runs lose
+          # PR context in their metadata (head_branch=main, pull_requests=[])
+          # so the artifact name is the only PR-scoped handle we have.
+          name: rubric-synth-pr-${{ needs.detect.outputs.pr_number || '0' }}-${{ hashFiles(matrix.task) }}
           path: |
             ${{ matrix.task }}/tests/synth/rubric.json
             ${{ matrix.task }}/tests/synth/rubric_eval.json

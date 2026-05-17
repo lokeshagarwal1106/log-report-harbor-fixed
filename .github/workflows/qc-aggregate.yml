@@ -93,6 +93,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD_BRANCH: ${{ steps.ctx.outputs.head_branch }}
+          PR_NUM: ${{ steps.ctx.outputs.pr_number }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/qc/artifacts
@@ -107,35 +108,89 @@ jobs:
             ["Rubric Synth"]="rubric-synth.yml"
           )
 
+          # Two workflows (Eval Baseline, Rubric Synth) trigger via
+          # workflow_run from a pull_request_target chain and lose PR
+          # context in their run metadata (head_branch → main,
+          # pull_requests → []). A branch filter never matches and a
+          # "latest run on the repo" fallback cross-contaminates between
+          # concurrent PRs on the same fork.
+          #
+          # Resolution: those two workflows now upload artifacts whose
+          # names embed the PR number ("eval-baseline-pr-${N}-…",
+          # "rubric-synth-pr-${N}-…"). We list the repo-wide artifacts
+          # API, filter by that prefix, download the matches, and recover
+          # run metadata from the artifact's workflow_run.id field. Per-PR
+          # precise even with parallel PRs.
+          declare -A ARTIFACT_PREFIX=(
+            ["eval-baseline.yml"]="eval-baseline-pr-${PR_NUM}-"
+            ["rubric-synth.yml"]="rubric-synth-pr-${PR_NUM}-"
+          )
+
           : > /tmp/qc/lines.jsonl
           for NAME in "${!NAMES[@]}"; do
             FILE="${NAMES[$NAME]}"
             SLUG="${FILE%.yml}"
             mkdir -p "/tmp/qc/artifacts/$SLUG"
 
-            # Find the latest run for this workflow on this branch.
-            # Filtering by head_sha is unreliable: Eval Baseline commits its
-            # results back to the PR branch, so the SHA that triggered the
-            # aggregate is older than the SHA the latest Eval/Synth ran on.
-            # Take the most recent run on the branch instead.
-            RUN_JSON=$(gh api -X GET \
-              "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
-              -f branch="$HEAD_BRANCH" -f per_page=5 \
-              --jq '.workflow_runs[0] // {}' 2>/dev/null || echo '{}')
+            PREFIX="${ARTIFACT_PREFIX[$FILE]:-}"
+            if [ -n "$PREFIX" ]; then
+              # PR-context-losing workflow: look up via artifact name.
+              # Repo-wide artifacts API, paginated; client-side filter on
+              # the PR-scoped prefix. Pick the most recent matching artifact
+              # and use its workflow_run for the row's run metadata.
+              ARTS_JSON=$(gh api -X GET \
+                "repos/${{ github.repository }}/actions/artifacts" \
+                -f per_page=100 \
+                --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))]" 2>/dev/null || echo '[]')
+              # Most recent first (artifacts list returns newest-first by
+              # default, but sort defensively in case GitHub changes that).
+              ARTS_JSON=$(jq 'sort_by(.created_at) | reverse' <<<"$ARTS_JSON")
+              LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
+              if [ -n "$LATEST" ]; then
+                RUN_ID=$(jq -r '.workflow_run.id // empty' <<<"$LATEST")
+                UPDATED=$(jq -r '.created_at // ""' <<<"$LATEST")
+                # Pull run details for status / conclusion / html_url —
+                # we only have the artifact's run_id, not the full run.
+                RUN_DETAIL=$(gh api \
+                  "repos/${{ github.repository }}/actions/runs/$RUN_ID" \
+                  2>/dev/null || echo '{}')
+                CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_DETAIL")
+                STATUS=$(jq -r '.status // "missing"' <<<"$RUN_DETAIL")
+                URL=$(jq -r '.html_url // ""' <<<"$RUN_DETAIL")
 
-            CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_JSON")
-            STATUS=$(jq -r '.status // "missing"' <<<"$RUN_JSON")
-            URL=$(jq -r '.html_url // ""' <<<"$RUN_JSON")
-            RUN_ID=$(jq -r '.id // empty' <<<"$RUN_JSON")
-            UPDATED=$(jq -r '.updated_at // ""' <<<"$RUN_JSON")
-
-            # Download artifacts for completed runs (so render.py can extract scores + issues).
-            if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
-              echo "Downloading artifacts for $NAME (run $RUN_ID)…"
-              gh run download "$RUN_ID" \
-                --repo "${{ github.repository }}" \
-                --dir "/tmp/qc/artifacts/$SLUG" 2>/dev/null || \
-                echo "  (no artifacts available for $NAME)"
+                # Download every matching artifact, not just the latest —
+                # eval-baseline emits one artifact per (model, task) so a
+                # complete picture needs all of them.
+                jq -r '.[] | "\(.id) \(.name)"' <<<"$ARTS_JSON" | while read -r AID ANAME; do
+                  echo "Downloading $NAME artifact $ANAME ($AID)…"
+                  gh api \
+                    "repos/${{ github.repository }}/actions/artifacts/$AID/zip" \
+                    > "/tmp/qc/$AID.zip" 2>/dev/null || { echo "  fetch failed"; continue; }
+                  unzip -qq -o "/tmp/qc/$AID.zip" -d "/tmp/qc/artifacts/$SLUG" 2>/dev/null || true
+                  rm -f "/tmp/qc/$AID.zip"
+                done
+              else
+                CONCLUSION="pending"; STATUS="missing"; URL=""; RUN_ID=""; UPDATED=""
+              fi
+            else
+              # Direct pull_request_target workflows carry the PR branch
+              # in their head_branch field, so a branch filter is precise.
+              RUN_JSON=$(gh api -X GET \
+                "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
+                -f branch="$HEAD_BRANCH" -f per_page=5 \
+                --jq '.workflow_runs[0] // {}' 2>/dev/null || echo '{}')
+              CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_JSON")
+              STATUS=$(jq -r '.status // "missing"' <<<"$RUN_JSON")
+              URL=$(jq -r '.html_url // ""' <<<"$RUN_JSON")
+              RUN_ID=$(jq -r '.id // empty' <<<"$RUN_JSON")
+              UPDATED=$(jq -r '.updated_at // ""' <<<"$RUN_JSON")
+              if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
+                echo "Downloading artifacts for $NAME (run $RUN_ID)…"
+                gh run download "$RUN_ID" \
+                  --repo "${{ github.repository }}" \
+                  --dir "/tmp/qc/artifacts/$SLUG" 2>/dev/null || \
+                  echo "  (no artifacts available for $NAME)"
+              fi
             fi
 
             jq -n \
