@@ -39,6 +39,40 @@ def get_github_client() -> Github:
     return Github(auth=Auth.Token(token), timeout=60, retry=3, per_page=100)
 
 
+# Statuses we treat as transient gateway flakes worth retrying.
+# PyGithub's built-in retry doesn't always catch these because GitHub
+# returns an HTML error page (the "Unicorn!" template) instead of JSON,
+# which slips past PyGithub's default retry filter.
+_RETRYABLE_STATUSES = {502, 503, 504}
+
+
+def _retry_gh(label: str, fn, *args, attempts: int = 3, backoff: float = 2.0, **kwargs):
+    """Call a PyGithub method, retrying on transient 5xx responses.
+
+    On a retryable failure, sleeps for `backoff * 2**(i-1)` seconds before
+    the next attempt (so default 3 attempts wait 2s then 4s). Non-retryable
+    GithubException statuses (4xx) re-raise immediately.
+    """
+    last_exc = None
+    for i in range(1, attempts + 1):
+        try:
+            return fn(*args, **kwargs)
+        except GithubException as exc:
+            last_exc = exc
+            if exc.status not in _RETRYABLE_STATUSES or i == attempts:
+                raise
+            wait = backoff * (2 ** (i - 1))
+            print(
+                "\n  retry {} after {} (attempt {}/{}, waiting {:.0f}s)...".format(
+                    label, exc.status, i, attempts, wait,
+                ),
+                flush=True,
+            )
+            time.sleep(wait)
+    # Unreachable, but keeps type-checkers happy.
+    raise last_exc  # type: ignore[misc]
+
+
 EXPERT_REPO_PREFIX = "agentic-scicode-"
 
 # Repos that match the prefix but are NOT expert repos
@@ -139,14 +173,18 @@ def sync_fork(template_repo, fork_repo, branch: str = "main", dry_run: bool = Fa
     try:
         template_sha, template_blobs = get_template_data(template_repo, branch)
         print("branch..", end="", flush=True)
-        fork_sha = fork_repo.get_branch(branch).commit.sha
+        fork_sha = _retry_gh(
+            "get_branch", fork_repo.get_branch, branch
+        ).commit.sha
 
         if template_sha == fork_sha:
             result.update(method="selective_sync", success=True, message="Already up to date.")
             return result
 
         print("tree..", end="", flush=True)
-        fork_tree = fork_repo.get_git_tree(fork_sha, recursive=True)
+        fork_tree = _retry_gh(
+            "get_git_tree(recursive)", fork_repo.get_git_tree, fork_sha, recursive=True
+        )
         fork_blobs = {item.path: item for item in fork_tree.tree if item.type == "blob"}
 
         # Build target blob set:
@@ -191,14 +229,26 @@ def sync_fork(template_repo, fork_repo, branch: str = "main", dry_run: bool = Fa
             return result
 
         print("push..", end="", flush=True)
-        base_tree = fork_repo.get_git_tree(fork_sha)
-        new_tree = fork_repo.create_git_tree(new_items, base_tree=base_tree)
-        new_commit = fork_repo.create_git_commit(
+        base_tree = _retry_gh(
+            "get_git_tree(base)", fork_repo.get_git_tree, fork_sha
+        )
+        new_tree = _retry_gh(
+            "create_git_tree", fork_repo.create_git_tree, new_items, base_tree=base_tree
+        )
+        parent_commit = _retry_gh(
+            "get_git_commit", fork_repo.get_git_commit, fork_sha
+        )
+        new_commit = _retry_gh(
+            "create_git_commit",
+            fork_repo.create_git_commit,
             message="chore: sync infra from {}".format(template_repo.full_name),
             tree=new_tree,
-            parents=[fork_repo.get_git_commit(fork_sha)],
+            parents=[parent_commit],
         )
-        fork_repo.get_git_ref("heads/{}".format(branch)).edit(new_commit.sha, force=True)
+        ref = _retry_gh(
+            "get_git_ref", fork_repo.get_git_ref, "heads/{}".format(branch)
+        )
+        _retry_gh("ref.edit", ref.edit, new_commit.sha, force=True)
 
         msg = "Synced {} file(s)".format(len(new_items))
         if deleted:
