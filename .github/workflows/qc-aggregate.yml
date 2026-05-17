@@ -92,7 +92,6 @@ jobs:
         if: steps.ctx.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
           HEAD_BRANCH: ${{ steps.ctx.outputs.head_branch }}
         run: |
           set -euo pipefail
@@ -114,18 +113,15 @@ jobs:
             SLUG="${FILE%.yml}"
             mkdir -p "/tmp/qc/artifacts/$SLUG"
 
-            # Find the latest run for this workflow whose head_sha matches.
+            # Find the latest run for this workflow on this branch.
+            # Filtering by head_sha is unreliable: Eval Baseline commits its
+            # results back to the PR branch, so the SHA that triggered the
+            # aggregate is older than the SHA the latest Eval/Synth ran on.
+            # Take the most recent run on the branch instead.
             RUN_JSON=$(gh api -X GET \
               "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
-              -f head_sha="$HEAD_SHA" -f per_page=5 \
+              -f branch="$HEAD_BRANCH" -f per_page=5 \
               --jq '.workflow_runs[0] // {}' 2>/dev/null || echo '{}')
-            if [ "$(jq -r 'keys|length' <<<"$RUN_JSON")" = "0" ]; then
-              # Fallback: by branch + filter on head_sha
-              RUN_JSON=$(gh api -X GET \
-                "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
-                -f branch="$HEAD_BRANCH" -f per_page=10 \
-                --jq '[.workflow_runs[]? | select(.head_sha=="'"$HEAD_SHA"'")] | first // {}' 2>/dev/null || echo '{}')
-            fi
 
             CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_JSON")
             STATUS=$(jq -r '.status // "missing"' <<<"$RUN_JSON")
