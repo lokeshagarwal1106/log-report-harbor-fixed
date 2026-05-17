@@ -41,6 +41,12 @@ permissions:
   # gets HTTP 403 ("Resource not accessible by integration") and we fall
   # back to the workflow_run event fields (which lost PR context).
   actions: read
+  # OIDC token issuance for aws-actions/configure-aws-credentials. Without
+  # this the synth job's "Configure AWS credentials" step fails with
+  # "Credentials could not be loaded… Could not load credentials from any
+  # providers" — every other QC workflow already has this set; rubric-synth
+  # was the lone gap, which blocked every fork's Rubric Synth gate.
+  id-token: write
 
 jobs:
   detect:
