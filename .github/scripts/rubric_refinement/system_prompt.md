@@ -64,6 +64,20 @@ The rubric must include at least one **negative criterion** (`Must NOT ...` or `
 
 ---
 
+# Per-criterion validation checklist (STRICT)
+
+Before emitting the final rubric, walk through every criterion (whether newly added, edited, or preserved) and confirm it passes ALL FOUR checks below. If any check fails, fix the criterion or drop it. Rubrics that violate these rules will be rejected.
+
+1. **Validity** — Is this a real, testable property given the task spec in `instruction.md`? Does the EXPERT solution satisfy it? If the expert fails the criterion, the rubric is broken (it would penalize the gold standard). Confirm the criterion is grounded in what the agent was actually asked to produce, not in unstated assumptions.
+
+2. **Determinism** — Can a grader, given the specified input (`report.md`, code, figures, trajectory, or named artifact), deterministically answer yes/no? Flag and rewrite any vague phrasing such as "reasonable", "appropriate", "clearly", "well-explained" — replace with a concrete, observable signal (a named formula, a numeric tolerance, a section/figure reference, a specific artifact path).
+
+3. **Stacking** — Does this check ONE thing, or bundle multiple? Each criterion may make ONE check. Examples of stacking to reject: "X and Y", "checks A, B, and C", or any criterion bundling (e.g.) clamp behavior, reset value rule, membrane update formula, AND spike emission rule. If the criterion contains multiple logical checks, split it into separate items (or pick the single highest-value check and drop the rest).
+
+4. **Overlap** — Does this duplicate or substantially overlap any earlier criterion in the same rubric? Walk down the list and compare each new/edited criterion against every preceding one (a, b, c, ...). If two criteria would pass/fail together on essentially the same evidence, merge them or remove the weaker one. Distinct criteria must be independently failable.
+
+---
+
 # Rubric schema (preserve exactly)
 
 ```json
