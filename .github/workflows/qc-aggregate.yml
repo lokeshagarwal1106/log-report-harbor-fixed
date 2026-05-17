@@ -106,6 +106,32 @@ jobs:
               [ -n "$ARTIFACT_HEAD_REF" ] && HEAD_BRANCH="$ARTIFACT_HEAD_REF"
             fi
           fi
+          # Final fallback: walk up the workflow_run chain to its origin.
+          # The pr-context-artifact path above only works when the
+          # triggering upstream run actually uploaded one — Eval Baseline's
+          # `propagate-context` job skips when its matrix detects no
+          # eligible tasks, and Rubric Synth has no propagate-context job
+          # at all. Both still trigger qc-aggregate via workflow_run, so we
+          # land here with no PR number.
+          #
+          # But every link in the chain (Validate Task Structure → Eval
+          # Baseline → Rubric Synth → qc-aggregate) inherits the SAME
+          # head_sha — the merge SHA from the originating pull_request_target
+          # run. List the repo's pull_request_target runs with that head_sha;
+          # those runs always have pull_requests[0] populated (single-repo
+          # PRs on a fork). Filtering by head_sha is precise: distinct PRs
+          # produce distinct merge SHAs, so we can't cross-contaminate even
+          # if the writer pushed to multiple PRs minutes apart.
+          if [ -z "$PR_NUM" ] && [ -n "$HEAD_SHA" ]; then
+            PR_NUM=$(gh api -X GET \
+              "repos/${{ github.repository }}/actions/runs" \
+              -f event=pull_request_target -f head_sha="$HEAD_SHA" -f per_page=10 \
+              --jq '[.workflow_runs[].pull_requests[0].number // empty | numbers] | .[0] // empty' \
+              2>/dev/null || echo "")
+            if [ -n "$PR_NUM" ]; then
+              echo "Resolved PR=$PR_NUM via head_sha-scoped pull_request_target chain origin"
+            fi
+          fi
           if [ -z "$PR_NUM" ]; then
             echo "::warning::Could not resolve a PR for head $HEAD_BRANCH ($HEAD_SHA)"
             echo "skip=true" >> "$GITHUB_OUTPUT"
