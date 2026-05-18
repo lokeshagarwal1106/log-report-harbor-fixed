@@ -163,8 +163,13 @@ jobs:
           mkdir -p /tmp/verifier-logs
 
           # Stage solution/ as the agent's results dir, then run the verifier
-          # exactly as it runs in prod (test.sh).
+          # exactly as it runs in prod (test.sh). Tasks using the compose
+          # bind-mount pattern (data/ outside the Docker build context) need
+          # an explicit data/ mount here too — `docker run` ignores compose.
+          DATA_MOUNT=()
+          [ -d "$TASK/data" ] && DATA_MOUNT=(-v "$PWD/$TASK/data:/home/agent/data:ro")
           docker run --rm \
+            "${DATA_MOUNT[@]}" \
             -v "$PWD/$TASK/solution:/home/agent/results:ro" \
             -v "$PWD/$TASK/tests:/tests:ro" \
             -v "/tmp/verifier-logs:/logs/verifier:rw" \

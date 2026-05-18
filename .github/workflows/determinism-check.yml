@@ -121,6 +121,10 @@ jobs:
           TASK="${{ matrix.task }}"
           N_RUNS="${{ inputs.n_runs || '2' }}"
           mkdir -p /tmp/det
+          # Tasks using the compose bind-mount pattern need an explicit
+          # data/ mount; `docker run` ignores docker-compose.yaml.
+          DATA_MOUNT=()
+          [ -d "$TASK/data" ] && DATA_MOUNT=(-v "$PWD/$TASK/data:/home/agent/data:ro")
           for i in $(seq 1 "$N_RUNS"); do
             echo "=== run $i ==="
             mkdir -p /tmp/det/run-$i
@@ -129,6 +133,7 @@ jobs:
             # original tree. (Atomically — fresh container each iteration.)
             cp -r "$TASK/solution" /tmp/det/work-$i
             docker run --rm \
+              "${DATA_MOUNT[@]}" \
               -v "/tmp/det/work-$i:/home/agent/solution:rw" \
               "scicode-det:${{ github.run_id }}-${{ strategy.job-index }}" \
               bash -lc 'cd /home/agent && bash solution/solve.sh' \
