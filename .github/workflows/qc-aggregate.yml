@@ -189,16 +189,21 @@ jobs:
 
             PREFIX="${ARTIFACT_PREFIX[$FILE]:-}"
             if [ -n "$PREFIX" ]; then
-              # PR-context-losing workflow: look up via artifact name.
-              # Repo-wide artifacts API, paginated; client-side filter on
-              # the PR-scoped prefix. Pick the most recent matching artifact
-              # and use its workflow_run for the row's run metadata.
-              ARTS_JSON=$(gh api -X GET \
-                "repos/${{ github.repository }}/actions/artifacts" \
-                -f per_page=100 \
-                --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))]" 2>/dev/null || echo '[]')
-              # Most recent first (artifacts list returns newest-first by
-              # default, but sort defensively in case GitHub changes that).
+              # Repo-wide artifacts API; paginate until we find a match.
+              # Cap at 20 pages so worst case is bounded.
+              ARTS_JSON='[]'
+              PAGE=1
+              while [ $PAGE -le 20 ]; do
+                PAGE_JSON=$(gh api -X GET \
+                  "repos/${{ github.repository }}/actions/artifacts" \
+                  -f per_page=100 -f page=$PAGE \
+                  --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))]" 2>/dev/null || echo '[]')
+                if [ "$(jq 'length' <<<"$PAGE_JSON")" -gt 0 ]; then
+                  ARTS_JSON="$PAGE_JSON"
+                  break
+                fi
+                PAGE=$((PAGE+1))
+              done
               ARTS_JSON=$(jq 'sort_by(.created_at) | reverse' <<<"$ARTS_JSON")
               LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
               if [ -n "$LATEST" ]; then
