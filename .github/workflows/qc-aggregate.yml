@@ -204,13 +204,23 @@ jobs:
                 fi
                 PAGE=$((PAGE+1))
               done
-              ARTS_JSON=$(jq 'sort_by(.created_at) | reverse' <<<"$ARTS_JSON")
+              # Dedupe to the newest artifact per matrix-key (everything
+              # between the workflow+pr prefix and the trailing
+              # hashFiles() hex). For eval-baseline that's the model; for
+              # rubric-synth it collapses to a single bucket per task.
+              # Stale artifacts from prior runs (which share a matrix-key
+              # but have older created_at) would otherwise unzip on top
+              # of the newer ones and clobber them.
+              ARTS_JSON=$(jq --arg p "$PREFIX" '
+                map(. + {matrix_key: (.name | sub($p; "") | sub("-?[a-f0-9]{64}$"; ""))}) |
+                group_by(.matrix_key) |
+                map(sort_by(.created_at) | .[-1]) |
+                sort_by(.created_at) | reverse
+              ' <<<"$ARTS_JSON")
               LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
               if [ -n "$LATEST" ]; then
                 RUN_ID=$(jq -r '.workflow_run.id // empty' <<<"$LATEST")
                 UPDATED=$(jq -r '.created_at // ""' <<<"$LATEST")
-                # Pull run details for status / conclusion / html_url —
-                # we only have the artifact's run_id, not the full run.
                 RUN_DETAIL=$(gh api \
                   "repos/${{ github.repository }}/actions/runs/$RUN_ID" \
                   2>/dev/null || echo '{}')
@@ -218,9 +228,6 @@ jobs:
                 STATUS=$(jq -r '.status // "missing"' <<<"$RUN_DETAIL")
                 URL=$(jq -r '.html_url // ""' <<<"$RUN_DETAIL")
 
-                # Download every matching artifact, not just the latest —
-                # eval-baseline emits one artifact per (model, task) so a
-                # complete picture needs all of them.
                 jq -r '.[] | "\(.id) \(.name)"' <<<"$ARTS_JSON" | while read -r AID ANAME; do
                   echo "Downloading $NAME artifact $ANAME ($AID)…"
                   gh api \
