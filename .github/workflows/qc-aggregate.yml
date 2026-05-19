@@ -66,44 +66,89 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # MERGE_SHA = workflow_run.head_sha = the synthetic merge commit
-          # shared by every hop in the chain. Use it to find runs.
-          MERGE_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          # Read PR context from $GITHUB_EVENT_PATH rather than inline-expanding
+          # toJSON(github.event) into a here-string — the latter breaks bash
+          # quoting whenever the event payload contains literal single quotes
+          # (e.g. apostrophes in a commit message body).
+          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
           PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
-          # workflow_run-from-pull_request_target chains lose pull_requests[].
-          # MERGE_SHA is preserved; the originating pull_request_target run
-          # with that head_sha has pull_requests[0] populated.
-          if [ -z "$PR_NUM" ] && [ -n "$MERGE_SHA" ]; then
+          if [ -z "$PR_NUM" ] && [ -n "$HEAD_BRANCH" ]; then
+            PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
+              --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          # Authoritative fallback: when we were triggered by a workflow_run
+          # whose upstream workflow lost PR context (Eval Baseline, Rubric
+          # Synth — both come off a pull_request_target → workflow_run
+          # chain), both `head_branch` and `pull_requests` resolve to the
+          # base ref (main) and [], so the branch-filter lookup above
+          # misses. Each of those workflows uploads a `pr-context`
+          # artifact containing the canonical PR number, head_ref and
+          # head_sha (Eval Baseline writes it for Rubric Synth; Rubric
+          # Synth writes its own copy for us). Download from THIS event's
+          # upstream run and read the PR number from there — precise,
+          # not heuristic.
+          UPSTREAM_RUN_ID=$(jq -r '.workflow_run.id // empty' "$GITHUB_EVENT_PATH")
+          if [ -z "$PR_NUM" ] && [ -n "$UPSTREAM_RUN_ID" ]; then
+            mkdir -p /tmp/pr-context-fallback
+            gh run download "$UPSTREAM_RUN_ID" \
+              --repo "${{ github.repository }}" \
+              --name pr-context \
+              --dir /tmp/pr-context-fallback 2>/dev/null || true
+            if [ -f /tmp/pr-context-fallback/pr-context.json ]; then
+              PR_NUM=$(jq -r '.pr_number // empty' /tmp/pr-context-fallback/pr-context.json)
+              # If the artifact also carries the head_sha / head_ref the
+              # upstream actually ran against, prefer them over the
+              # workflow_run event's misleading base-ref values.
+              ARTIFACT_HEAD_SHA=$(jq -r '.head_sha // empty' /tmp/pr-context-fallback/pr-context.json)
+              ARTIFACT_HEAD_REF=$(jq -r '.head_ref // empty' /tmp/pr-context-fallback/pr-context.json)
+              [ -n "$ARTIFACT_HEAD_SHA" ] && HEAD_SHA="$ARTIFACT_HEAD_SHA"
+              [ -n "$ARTIFACT_HEAD_REF" ] && HEAD_BRANCH="$ARTIFACT_HEAD_REF"
+            fi
+          fi
+          # Final fallback: walk up the workflow_run chain to its origin.
+          # The pr-context-artifact path above only works when the
+          # triggering upstream run actually uploaded one — Eval Baseline's
+          # `propagate-context` job skips when its matrix detects no
+          # eligible tasks, and Rubric Synth has no propagate-context job
+          # at all. Both still trigger qc-aggregate via workflow_run, so we
+          # land here with no PR number.
+          #
+          # But every link in the chain (Validate Task Structure → Eval
+          # Baseline → Rubric Synth → qc-aggregate) inherits the SAME
+          # head_sha — the merge SHA from the originating pull_request_target
+          # run. List the repo's pull_request_target runs with that head_sha;
+          # those runs always have pull_requests[0] populated (single-repo
+          # PRs on a fork). Filtering by head_sha is precise: distinct PRs
+          # produce distinct merge SHAs, so we can't cross-contaminate even
+          # if the writer pushed to multiple PRs minutes apart.
+          if [ -z "$PR_NUM" ] && [ -n "$HEAD_SHA" ]; then
             PR_NUM=$(gh api -X GET \
               "repos/${{ github.repository }}/actions/runs" \
-              -f event=pull_request_target -f head_sha="$MERGE_SHA" -f per_page=10 \
+              -f event=pull_request_target -f head_sha="$HEAD_SHA" -f per_page=10 \
               --jq '[.workflow_runs[].pull_requests[0].number // empty | numbers] | .[0] // empty' \
               2>/dev/null || echo "")
+            if [ -n "$PR_NUM" ]; then
+              echo "Resolved PR=$PR_NUM via head_sha-scoped pull_request_target chain origin"
+            fi
           fi
           if [ -z "$PR_NUM" ]; then
-            echo "::warning::No PR for merge_sha=$MERGE_SHA — skipping"
+            echo "::warning::Could not resolve a PR for head $HEAD_BRANCH ($HEAD_SHA)"
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # head_sha + head_branch are for the writer-facing comment; the
-          # PR's actual head commit, not the synthetic merge.
-          PR_INFO=$(gh pr view "$PR_NUM" --repo "${{ github.repository }}" \
-            --json headRefOid,headRefName 2>/dev/null || echo '{}')
-          HEAD_SHA=$(jq -r '.headRefOid // empty' <<<"$PR_INFO")
-          HEAD_BRANCH=$(jq -r '.headRefName // empty' <<<"$PR_INFO")
-          [ -z "$HEAD_SHA" ] && HEAD_SHA="$MERGE_SHA"
-          echo "pr_number=$PR_NUM"        >> "$GITHUB_OUTPUT"
-          echo "merge_sha=$MERGE_SHA"     >> "$GITHUB_OUTPUT"
-          echo "head_sha=$HEAD_SHA"       >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM"  >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
           echo "head_branch=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
-          echo "skip=false"               >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
 
       - name: Collect latest run per workflow
         id: collect
         if: steps.ctx.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MERGE_SHA: ${{ steps.ctx.outputs.merge_sha }}
+          HEAD_BRANCH: ${{ steps.ctx.outputs.head_branch }}
+          PR_NUM: ${{ steps.ctx.outputs.pr_number }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/qc/artifacts
@@ -118,35 +163,110 @@ jobs:
             ["Rubric Synth"]="rubric-synth.yml"
           )
 
+          # Two workflows (Eval Baseline, Rubric Synth) trigger via
+          # workflow_run from a pull_request_target chain and lose PR
+          # context in their run metadata (head_branch → main,
+          # pull_requests → []). A branch filter never matches and a
+          # "latest run on the repo" fallback cross-contaminates between
+          # concurrent PRs on the same fork.
+          #
+          # Resolution: those two workflows now upload artifacts whose
+          # names embed the PR number ("eval-baseline-pr-${N}-…",
+          # "rubric-synth-pr-${N}-…"). We list the repo-wide artifacts
+          # API, filter by that prefix, download the matches, and recover
+          # run metadata from the artifact's workflow_run.id field. Per-PR
+          # precise even with parallel PRs.
+          declare -A ARTIFACT_PREFIX=(
+            ["eval-baseline.yml"]="eval-baseline-pr-${PR_NUM}-"
+            ["rubric-synth.yml"]="rubric-synth-pr-${PR_NUM}-"
+          )
+
           : > /tmp/qc/lines.jsonl
           for NAME in "${!NAMES[@]}"; do
             FILE="${NAMES[$NAME]}"
             SLUG="${FILE%.yml}"
             mkdir -p "/tmp/qc/artifacts/$SLUG"
 
-            # head_sha is shared by every run in the chain (pull_request_target
-            # roots + workflow_run hops inherit it). One query per workflow.
-            RUN_JSON=$(gh api -X GET \
-              "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
-              -f head_sha="$MERGE_SHA" -f per_page=5 \
-              --jq '.workflow_runs | sort_by(.created_at) | reverse | .[0] // {}' \
-              2>/dev/null || echo '{}')
-            CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_JSON")
-            STATUS=$(jq -r '.status // "missing"' <<<"$RUN_JSON")
-            URL=$(jq -r '.html_url // ""' <<<"$RUN_JSON")
-            RUN_ID=$(jq -r '.id // empty' <<<"$RUN_JSON")
-            UPDATED=$(jq -r '.updated_at // ""' <<<"$RUN_JSON")
-            if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
-              echo "Downloading artifacts for $NAME (run $RUN_ID)…"
-              gh run download "$RUN_ID" \
-                --repo "${{ github.repository }}" \
-                --dir "/tmp/qc/artifacts/$SLUG" 2>/dev/null \
-                || echo "  (no artifacts for $NAME)"
+            PREFIX="${ARTIFACT_PREFIX[$FILE]:-}"
+            if [ -n "$PREFIX" ]; then
+              # Repo-wide artifacts API; paginate until we find a match.
+              # Cap at 20 pages so worst case is bounded.
+              ARTS_JSON='[]'
+              PAGE=1
+              while [ $PAGE -le 20 ]; do
+                PAGE_JSON=$(gh api -X GET \
+                  "repos/${{ github.repository }}/actions/artifacts" \
+                  -f per_page=100 -f page=$PAGE \
+                  --jq "[.artifacts[] | select(.name | startswith(\"$PREFIX\"))]" 2>/dev/null || echo '[]')
+                if [ "$(jq 'length' <<<"$PAGE_JSON")" -gt 0 ]; then
+                  ARTS_JSON="$PAGE_JSON"
+                  break
+                fi
+                PAGE=$((PAGE+1))
+              done
+              # Dedupe to the newest artifact per matrix-key (everything
+              # between the workflow+pr prefix and the trailing
+              # hashFiles() hex). For eval-baseline that's the model; for
+              # rubric-synth it collapses to a single bucket per task.
+              # Stale artifacts from prior runs (which share a matrix-key
+              # but have older created_at) would otherwise unzip on top
+              # of the newer ones and clobber them.
+              ARTS_JSON=$(jq --arg p "$PREFIX" '
+                map(. + {matrix_key: (.name | sub($p; "") | sub("-?[a-f0-9]{64}$"; ""))}) |
+                group_by(.matrix_key) |
+                map(sort_by(.created_at) | .[-1]) |
+                sort_by(.created_at) | reverse
+              ' <<<"$ARTS_JSON")
+              LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
+              if [ -n "$LATEST" ]; then
+                RUN_ID=$(jq -r '.workflow_run.id // empty' <<<"$LATEST")
+                UPDATED=$(jq -r '.created_at // ""' <<<"$LATEST")
+                RUN_DETAIL=$(gh api \
+                  "repos/${{ github.repository }}/actions/runs/$RUN_ID" \
+                  2>/dev/null || echo '{}')
+                CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_DETAIL")
+                STATUS=$(jq -r '.status // "missing"' <<<"$RUN_DETAIL")
+                URL=$(jq -r '.html_url // ""' <<<"$RUN_DETAIL")
+
+                jq -r '.[] | "\(.id) \(.name)"' <<<"$ARTS_JSON" | while read -r AID ANAME; do
+                  echo "Downloading $NAME artifact $ANAME ($AID)…"
+                  gh api \
+                    "repos/${{ github.repository }}/actions/artifacts/$AID/zip" \
+                    > "/tmp/qc/$AID.zip" 2>/dev/null || { echo "  fetch failed"; continue; }
+                  unzip -qq -o "/tmp/qc/$AID.zip" -d "/tmp/qc/artifacts/$SLUG" 2>/dev/null || true
+                  rm -f "/tmp/qc/$AID.zip"
+                done
+              else
+                CONCLUSION="pending"; STATUS="missing"; URL=""; RUN_ID=""; UPDATED=""
+              fi
+            else
+              # Direct pull_request_target workflows carry the PR branch
+              # in their head_branch field, so a branch filter is precise.
+              RUN_JSON=$(gh api -X GET \
+                "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
+                -f branch="$HEAD_BRANCH" -f per_page=5 \
+                --jq '.workflow_runs[0] // {}' 2>/dev/null || echo '{}')
+              CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$RUN_JSON")
+              STATUS=$(jq -r '.status // "missing"' <<<"$RUN_JSON")
+              URL=$(jq -r '.html_url // ""' <<<"$RUN_JSON")
+              RUN_ID=$(jq -r '.id // empty' <<<"$RUN_JSON")
+              UPDATED=$(jq -r '.updated_at // ""' <<<"$RUN_JSON")
+              if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
+                echo "Downloading artifacts for $NAME (run $RUN_ID)…"
+                gh run download "$RUN_ID" \
+                  --repo "${{ github.repository }}" \
+                  --dir "/tmp/qc/artifacts/$SLUG" 2>/dev/null || \
+                  echo "  (no artifacts available for $NAME)"
+              fi
             fi
 
             jq -n \
-              --arg n "$NAME" --arg c "$CONCLUSION" --arg s "$STATUS" \
-              --arg u "$URL"  --arg t "$UPDATED"   --arg r "$RUN_ID" \
+              --arg n "$NAME" \
+              --arg c "$CONCLUSION" \
+              --arg s "$STATUS" \
+              --arg u "$URL" \
+              --arg t "$UPDATED" \
+              --arg r "$RUN_ID" \
               '{name: $n, conclusion: $c, status: $s, url: $u, updated_at: $t, run_id: $r}' \
               >> /tmp/qc/lines.jsonl
           done
