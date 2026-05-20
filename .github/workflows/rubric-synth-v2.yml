@@ -1,0 +1,287 @@
+name: Rubric Synth v2
+
+# Refines the expert-authored `tests/rubric.json` through the 6-stage v2
+# pipeline (destack → validity → graderability → dedup → golden_prune →
+# calibrate). Runs alongside v1's Rubric Synth for comparison; outputs
+# land at `tasks/<task>/tests/synth_v2/` to avoid clobbering v1's
+# `tests/synth/`.
+
+on:
+  workflow_run:
+    workflows: ["Eval Baseline"]
+    types: [completed]
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  # For `gh run download --name pr-context` from the upstream Eval Baseline run.
+  actions: read
+  # OIDC for aws-actions/configure-aws-credentials.
+  id-token: write
+
+jobs:
+  detect:
+    name: Detect tasks needing rubric synth v2
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    outputs:
+      tasks:     ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+      pr_number: ${{ steps.find.outputs.pr_number }}
+      head_ref:  ${{ steps.find.outputs.head_ref }}
+      head_sha:  ${{ steps.find.outputs.head_sha }}
+    steps:
+      # Two-hop workflow_run loses PR context. Eval Baseline writes pr-context
+      # specifically so we can recover it here.
+      - name: Download pr-context artifact from upstream Eval Baseline run
+        id: pr_ctx
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          UPSTREAM_RUN="${{ github.event.workflow_run.id }}"
+          mkdir -p /tmp/pr-context
+          if ! gh run download "$UPSTREAM_RUN" \
+                 --repo "${{ github.repository }}" \
+                 --name pr-context \
+                 --dir /tmp/pr-context 2>/tmp/dl.err; then
+            echo "::warning::pr-context artifact not found on upstream run $UPSTREAM_RUN"
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          F=/tmp/pr-context/pr-context.json
+          [ -s "$F" ] || { echo "found=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          echo "pr_number=$(jq -r '.pr_number // empty' "$F")" >> "$GITHUB_OUTPUT"
+          echo "head_ref=$(jq -r '.head_ref // empty' "$F")"   >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(jq -r '.head_sha // empty' "$F")"   >> "$GITHUB_OUTPUT"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve PR + head ref
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "head_branch=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${{ github.sha }}"          >> "$GITHUB_OUTPUT"
+            echo "pr_number="                          >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ steps.pr_ctx.outputs.found }}" = "true" ] \
+             && [ -n "${{ steps.pr_ctx.outputs.head_ref }}" ]; then
+            echo "head_branch=${{ steps.pr_ctx.outputs.head_ref }}" >> "$GITHUB_OUTPUT"
+            echo "head_sha=${{ steps.pr_ctx.outputs.head_sha }}"   >> "$GITHUB_OUTPUT"
+            echo "pr_number=${{ steps.pr_ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Last-resort: event payload (likely lost PR context due to two-hop workflow_run).
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
+          HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+          if [ -z "$PR_NUM" ] && [ -n "$HEAD_BRANCH" ]; then
+            PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
+              --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          echo "head_branch=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$HEAD_SHA"       >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM"        >> "$GITHUB_OUTPUT"
+
+      - name: Checkout PR head branch (latest tip, after eval-baseline commit)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve.outputs.head_branch }}
+          fetch-depth: 0
+
+      - name: Find tasks with fresh eval trajectories
+        id: find
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TASKS_JSON='["${{ inputs.task_path }}"]'
+          else
+            # Same candidate set as v1: tasks with any eval/<model>/run/trajectory.json.
+            CANDIDATES=$(find tasks -path 'tasks/*/eval/*/run/trajectory.json' -print 2>/dev/null \
+              | sed -E 's|^(tasks/[^/]+)/.*|\1|' | sort -u)
+            KEEP=()
+            for t in $CANDIDATES; do
+              [ "$t" = "tasks/_template" ] && continue
+              # v2 stage 5 needs the task's own llm_judge.py to drive golden_prune.
+              [ -f "$t/tests/llm_judge.py" ] || { echo "  skip $t — no tests/llm_judge.py"; continue; }
+              TRAJ=$(find "$t/eval" -name trajectory.json -printf '%T@ %p\n' 2>/dev/null \
+                     | sort -nr | head -1 | cut -d' ' -f2-)
+              [ -z "$TRAJ" ] && continue
+              RE="$t/tests/synth_v2/rubric.json"
+              if [ ! -f "$RE" ] || [ "$TRAJ" -nt "$RE" ]; then
+                echo "  NEEDS SYNTH: $t"
+                KEEP+=("$t")
+              else
+                echo "  fresh: $t"
+              fi
+            done
+            if [ ${#KEEP[@]} -eq 0 ]; then
+              echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+              echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            TASKS_JSON=$(printf '%s\n' "${KEEP[@]}" | jq -R . | jq -c -s .)
+          fi
+          echo "tasks=$TASKS_JSON"   >> "$GITHUB_OUTPUT"
+          echo "has_tasks=true"      >> "$GITHUB_OUTPUT"
+          echo "pr_number=${{ steps.resolve.outputs.pr_number }}"  >> "$GITHUB_OUTPUT"
+          echo "head_ref=${{ steps.resolve.outputs.head_branch }}" >> "$GITHUB_OUTPUT"
+          echo "head_sha=${{ steps.resolve.outputs.head_sha }}"    >> "$GITHUB_OUTPUT"
+
+  synth:
+    name: Synth v2 ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.has_tasks == 'true'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        task: ${{ fromJson(needs.detect.outputs.tasks) }}
+    permissions:
+      id-token: write
+      contents: write
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.head_ref || github.ref_name }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Fetch LLM API keys from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install anthropic SDK
+        run: pip install --quiet anthropic
+
+      - name: Run rubric synth v2
+        env:
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          OUT=/tmp/rs2/${{ matrix.task }}
+          mkdir -p "$OUT"
+          python .github/scripts/rubric_synth_v2/run.py \
+            "${{ matrix.task }}" --out "$OUT" \
+            2>&1 | tee "$OUT/console.log"
+          echo "=== output tree ==="
+          find "$OUT" -maxdepth 2 -type f | sort
+
+      - name: Stage v2 outputs into tests/synth_v2/
+        run: |
+          set -euo pipefail
+          SRC=/tmp/rs2/${{ matrix.task }}
+          DST=${{ matrix.task }}/tests/synth_v2
+          if [ ! -f "$SRC/rubric.final.json" ]; then
+            echo "::error::rubric.final.json missing — v2 did not complete cleanly"
+            ls -la "$SRC" || true
+            exit 1
+          fi
+          mkdir -p "$DST"
+          cp "$SRC/rubric.final.json"       "$DST/rubric.json"
+          cp "$SRC/calibrate_analysis.json" "$DST/rubric_quality.json" 2>/dev/null || true
+          [ -f "$SRC/golden_prune_verdicts.json" ] && cp "$SRC/golden_prune_verdicts.json" "$DST/golden_prune_verdicts.json"
+          [ -f "$SRC/run.log" ] && cp "$SRC/run.log" "$DST/run.log"
+          ls -la "$DST"
+
+      - name: Commit rubric outputs back to PR head branch
+        if: needs.detect.outputs.head_ref != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH:   ${{ needs.detect.outputs.head_ref }}
+        run: |
+          set -euo pipefail
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${{ matrix.task }}/tests/synth_v2/"
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+            exit 0
+          fi
+          git commit -m "chore(rubric-synth-v2): refresh ${{ matrix.task }}/tests/synth_v2/" \
+                     -m "Generated by rubric-synth-v2 workflow run ${{ github.run_id }}." \
+                     -m "Files in tests/synth_v2/ are bot-owned — do not edit manually."
+          for ATTEMPT in 1 2 3; do
+            git pull --rebase origin "$BRANCH" || true
+            if git push origin "HEAD:$BRANCH"; then
+              echo "pushed on attempt $ATTEMPT"
+              break
+            fi
+            echo "push failed (attempt $ATTEMPT), retrying"
+            sleep $((ATTEMPT * 3))
+          done
+
+      - name: Upload rubric-synth-v2 artifact (debug copy)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          # `pr-${PR_NUM}-` prefix lets qc-aggregate find this artifact via
+          # the repo-wide artifacts API (same convention v1 uses).
+          name: rubric-synth-v2-pr-${{ needs.detect.outputs.pr_number || '0' }}-${{ hashFiles(matrix.task) }}
+          path: |
+            ${{ matrix.task }}/tests/synth_v2/
+            /tmp/rs2/${{ matrix.task }}/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Rubric Synth v2: \`${{ matrix.task }}\`"
+            echo ""
+            SUMMARY=/tmp/rs2/${{ matrix.task }}/calibrate_analysis.json
+            FINAL=/tmp/rs2/${{ matrix.task }}/rubric.final.json
+            if [ -s "$FINAL" ]; then
+              N=$(python3 -c "import json; print(len(json.load(open('$FINAL')).get('rubrics', [])))" 2>/dev/null || echo "?")
+              echo "- final item count: $N (target band [10, 25])"
+            fi
+            if [ -s "$SUMMARY" ]; then
+              MEAN=$(python3 -c "import json; print(json.load(open('$SUMMARY')).get('mean_submission_score', '?'))" 2>/dev/null || echo "?")
+              IN_BAND=$(python3 -c "import json; print(json.load(open('$SUMMARY')).get('in_band', '?'))" 2>/dev/null || echo "?")
+              SCORED=$(python3 -c "import json; print(json.load(open('$SUMMARY')).get('submissions_scored', '?'))" 2>/dev/null || echo "?")
+              echo "- submissions scored: $SCORED"
+              echo "- mean submission score: \`$MEAN\` (target band [0.35, 0.55])  in_band=\`$IN_BAND\`"
+              if [ "$IN_BAND" = "False" ]; then
+                echo "- :warning: calibration outside target band"
+              fi
+            else
+              echo "- :warning: calibrate_analysis.json missing — pipeline did not complete cleanly"
+            fi
+            echo "- output: \`${{ matrix.task }}/tests/synth_v2/\` (committed to PR)"
+          } >> "$GITHUB_STEP_SUMMARY"
