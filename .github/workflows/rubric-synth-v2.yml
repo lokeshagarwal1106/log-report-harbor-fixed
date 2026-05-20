@@ -210,6 +210,33 @@ jobs:
           echo "head_ref=${{ steps.resolve.outputs.head_branch }}" >> "$GITHUB_OUTPUT"
           echo "head_sha=${{ steps.resolve.outputs.head_sha }}"    >> "$GITHUB_OUTPUT"
 
+      - name: Propagate pr-context for downstream consumers
+        # QC Aggregate is triggered by THIS workflow's workflow_run event.
+        # Two-hop workflow_run drops PR context, so downstream consumers
+        # walk back to the upstream run's artifacts. Upload a pr-context
+        # artifact (same shape as Eval Baseline's) so QC Aggregate can
+        # resolve the PR number even after the chain context is lost.
+        if: steps.resolve.outputs.pr_number != ''
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pr-context-out
+          jq -n \
+            --arg pr_number "${{ steps.resolve.outputs.pr_number }}" \
+            --arg head_ref  "${{ steps.resolve.outputs.head_branch }}" \
+            --arg head_sha  "${{ steps.resolve.outputs.head_sha }}" \
+            '{pr_number: $pr_number, head_ref: $head_ref, head_sha: $head_sha}' \
+            > /tmp/pr-context-out/pr-context.json
+          cat /tmp/pr-context-out/pr-context.json
+
+      - name: Upload pr-context artifact
+        if: steps.resolve.outputs.pr_number != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-context
+          path: /tmp/pr-context-out/pr-context.json
+          retention-days: 7
+          if-no-files-found: error
+
   synth:
     name: Refine ${{ matrix.task }}
     runs-on: ubuntu-latest
