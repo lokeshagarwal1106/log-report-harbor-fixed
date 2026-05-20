@@ -12,8 +12,8 @@ golden-prune pass, and a discriminative calibration stage.
 | 2 | `validity`      | Drop MAJOR-invalid items, few-word-fix FIXABLE ones. Reads task spec + `golden_solution.md`. |
 | 3 | `graderability` | Each item declares minimum grader inputs, drop or rewrite vague items. |
 | 4 | `dedup`         | Prune strict duplicates. Tiebreaker: specificity, then weight, then earlier id. 30% per-pass cap. |
-| 5 | `golden_prune`  | Shell out to the task's `tests/llm_judge.py` against the expert's `solution/`. **Non-destructive**: tags each item with `golden_pass_rate` instead of dropping. If the judge schema can't be parsed, dumps it to `golden_prune_unrecognized_schema.json`. |
-| 6 | `calibrate`     | Score the rubric against each `eval/<model>/results/` submission. Rescale weights to 1-5 (importance × discrimination × golden-fail penalty if applicable). Iteratively drop to land in count [10, 25] and mean-score band [0.35, 0.55]. |
+| 5 | `golden_prune`  | Shell out to the task's `tests/llm_judge.py` against the expert's `solution/`. Tags surviving items with `golden_pass_rate` and **drops items the expert fails** (`golden_pass_rate < 0.5`) as broken criteria. If the judge schema can't be parsed, falls back to keeping everything and dumps the raw verdict to `golden_prune_unrecognized_schema.json`. |
+| 6 | `calibrate`     | Score the rubric against each `eval/<model>/results/` submission. Rescale weights to 1-5 anchored at a **stable global expert-weight max** (`EXPERT_WEIGHT_ANCHOR_MAX`), with a **soft discrimination nudge** (≤15%) from agent pass-rate. Iteratively drop low-importance items to land in count [10, 25] and mean-score band [0.35, 0.55]. With `< 5` scored submissions, falls back to importance-only mode (no pass_rate nudge, no score-band drop — only the count cap applies). Telemetry: `calibrate_analysis.json` with per-item factor breakdown, per-category aggregates, and a drop log. |
 
 ## Setup
 

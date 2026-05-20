@@ -1,13 +1,11 @@
-"""Step 5: tag each rubric item with the EXPERT solution's pass-rate under
-the task's own verifier.
+"""Step 5: score the expert solution against the rubric and drop items it fails.
 
-This stage is NON-DESTRUCTIVE. It writes `golden_pass_rate` onto each item.
-Stage 6 (calibrate) consumes that signal to down-weight items the expert
-fails (rather than dropping them outright, which can cascade-prune the rubric).
+An item the golden solution can't satisfy is broken (mis-stated, unverifiable,
+or contradicts the expert writeup), not low-importance — we drop rather than
+down-weight so the failure surfaces instead of shipping in a low-weight item.
 
-The full per-item verdict JSON is saved as `golden_prune_verdicts.json`. If
-the judge schema can't be parsed, the raw output also goes to
-`golden_prune_unrecognized_schema.json` so it's easy to inspect.
+Full per-item verdicts saved to `golden_prune_verdicts.json`. Unrecognized
+judge schemas fall back to keep-all (no per-item signal to drop on).
 """
 from __future__ import annotations
 
@@ -19,6 +17,9 @@ import tempfile
 from pathlib import Path
 
 from rubric import RubricItem
+
+
+GOLDEN_PASS_THRESHOLD = 0.5
 
 
 def _write_temp_rubric(items: list[RubricItem], path: Path) -> None:
@@ -134,6 +135,7 @@ def run(
         "judge_unavailable": 0,
         "tagged": 0,
         "golden_fail_count": 0,
+        "golden_fail_dropped": 0,
         "mean_golden_rate": None,
     }
 
@@ -199,14 +201,23 @@ def run(
 
     tagged: list[RubricItem] = []
     rates_seen: list[float] = []
+    dropped_ids: list[int] = []
     for it in items:
         rate = per_item_rates.get(it.id)
         if rate is None:
             tagged.append(it)
             continue
         rates_seen.append(rate)
-        if rate < 0.5:
+        if rate < GOLDEN_PASS_THRESHOLD:
             stats["golden_fail_count"] += 1
+            stats["golden_fail_dropped"] += 1
+            dropped_ids.append(it.id)
+            print(
+                f"INFO [golden_prune]: dropping item {it.id} ({it.category}) "
+                f"golden_pass_rate={rate:.2f}",
+                file=sys.stderr,
+            )
+            continue
         new_item = RubricItem(**{
             **it.__dict__,
             "golden_pass_rate": rate,
@@ -217,6 +228,8 @@ def run(
 
     if rates_seen:
         stats["mean_golden_rate"] = round(sum(rates_seen) / len(rates_seen), 3)
+    if dropped_ids:
+        stats["golden_fail_dropped_ids"] = dropped_ids
 
     stats["output"] = len(tagged)
     return tagged, stats

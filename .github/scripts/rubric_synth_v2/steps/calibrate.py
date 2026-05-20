@@ -16,6 +16,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 
 from rubric import RubricItem
@@ -28,16 +29,20 @@ TARGET_COUNT_HIGH = 25
 WEIGHT_MIN = 1
 WEIGHT_MAX = 5
 
-# How much the expert's importance weighting is preserved for non-discriminative
-# items. 0.4 means even an item with discrimination=0 keeps 40% of its expert
-# weight (down-weight, don't delete).
-DISCRIMINATION_FLOOR = 0.4
+# Floor on the pass_rate -> weight multiplier. 0.85 caps the empirical
+# nudge at ~15% so expert weight stays the dominant signal. Set to 1.0
+# to disable pass_rate influence on weight entirely.
+DISCRIMINATION_FLOOR = 0.85
 
-# Additional multiplier applied when the EXPERT solution fails this item
-# (golden_pass_rate < 0.5). Stage 5 is non-destructive, so items the golden
-# fails are heavily down-weighted here instead of dropped at stage 5. The
-# drop-to-band loop then tends to drop them first (lowest weight wins).
-GOLDEN_FAIL_PENALTY = 0.4
+# Below this, score-band drops and pass_rate weighting are both skipped —
+# binary pass_rate on N=1-2 runs is noise.
+MIN_DISCRIMINATION_SUBMISSIONS = 5
+
+# Stable anchor: adjusted weight == EXPERT_WEIGHT_ANCHOR_MAX rounds to
+# WEIGHT_MAX. Global (not per-rubric) so the same expert weight maps to
+# the same final weight across rubrics. 10 matches the typical upper
+# bound of expert weights in tests/rubric.json.
+EXPERT_WEIGHT_ANCHOR_MAX = 10
 
 # Target mean-submission-score band. Items get dropped iteratively to land
 # inside this band.
@@ -98,60 +103,45 @@ def _per_item_pass_from_verdicts(verdicts: dict) -> dict[int, bool] | None:
     return {iid: (rate >= 0.5) for iid, rate in rates.items()}
 
 
-def _prenormalize_weights_to_1_5(items: list[RubricItem]) -> None:
-    """Linear rescale current weights to 1-5 before applying discrimination."""
-    if not items:
-        return
-    w_min = min(it.weight for it in items)
-    w_max = max(it.weight for it in items)
-    span = max(1, w_max - w_min)
-    for it in items:
-        normalized = (it.weight - w_min) / span
-        it.weight = max(WEIGHT_MIN, min(WEIGHT_MAX, round(WEIGHT_MIN + normalized * (WEIGHT_MAX - WEIGHT_MIN))))
+def _discrimination_factor(item: RubricItem, pass_rate: dict[int, float]) -> float:
+    """Returns 1.0 at pass_rate=0.5, DISCRIMINATION_FLOOR at pass_rate=0 or 1."""
+    pr = pass_rate.get(item.id)
+    if pr is None:
+        return 1.0
+    discrimination = 1.0 - 2.0 * abs(pr - 0.5)
+    return DISCRIMINATION_FLOOR + (1.0 - DISCRIMINATION_FLOOR) * discrimination
 
 
 def _calibrated_weight(item: RubricItem, pass_rate: dict[int, float]) -> float:
-    """Importance times discrimination factor (and golden-fail penalty), as a float."""
-    pr = pass_rate.get(item.id)
-    if pr is None:
-        factor = 1.0
-    else:
-        discrimination = 1.0 - 2.0 * abs(pr - 0.5)
-        factor = DISCRIMINATION_FLOOR + (1.0 - DISCRIMINATION_FLOOR) * discrimination
-
-    if item.golden_pass_rate is not None and item.golden_pass_rate < 0.5:
-        factor *= GOLDEN_FAIL_PENALTY
-
-    return float(item.weight) * factor
+    return float(item.weight) * _discrimination_factor(item, pass_rate)
 
 
-def _apply_adjusted_and_normalize(items: list[RubricItem], pass_rate: dict[int, float]) -> None:
-    """
-    Apply discrimination factor, then normalize the spread to 1-5.
+def _apply_adjusted_and_normalize(
+    items: list[RubricItem],
+    pass_rate: dict[int, float],
+    weights_pre: dict[int, int] | None = None,
+    expert_weights: dict[int, int] | None = None,
+) -> dict[int, dict]:
+    """Mutate item.weight to its calibrated 1-5 value, return per-item telemetry.
 
-    Order matters. Applying the factor before normalization preserves the
-    spread. Normalizing first would crush tightly-clustered weights into a
-    narrow band that the factor can't recover.
+    Rescale anchor is EXPERT_WEIGHT_ANCHOR_MAX (global), not the per-rubric max,
+    so identical expert weights map to identical final weights across rubrics.
     """
     if not items:
-        return
+        return {}
 
-    adjusted = [_calibrated_weight(it, pass_rate) for it in items]
-    w_min = min(adjusted)
-    w_max = max(adjusted)
-    span = w_max - w_min
-
-    for it, adj in zip(items, adjusted):
-        if span < 1e-9:
-            new_w = (WEIGHT_MIN + WEIGHT_MAX) // 2
-        else:
-            normalized = (adj - w_min) / span
-            new_w = max(WEIGHT_MIN, min(WEIGHT_MAX, round(WEIGHT_MIN + normalized * (WEIGHT_MAX - WEIGHT_MIN))))
+    item_detail: dict[int, dict] = {}
+    for it in items:
+        factor = _discrimination_factor(it, pass_rate)
+        adj = float(it.weight) * factor
+        new_w = max(WEIGHT_MIN, min(WEIGHT_MAX, round(adj * WEIGHT_MAX / EXPERT_WEIGHT_ANCHOR_MAX)))
 
         pr = pass_rate.get(it.id)
+        # Stage 5 should have dropped golden_fail items; flag any that slipped
+        # through (e.g. unrecognized judge schema) without penalizing weight.
         golden_tag = ""
         if it.golden_pass_rate is not None and it.golden_pass_rate < 0.5:
-            golden_tag = f"_golden_fail({it.golden_pass_rate:.2f})"
+            golden_tag = f"_golden_flag({it.golden_pass_rate:.2f})"
         if pr is None:
             it.transformations.append(
                 f"calibrate:no_pass_rate_data{golden_tag}_weight_{it.weight}->{new_w}"
@@ -160,7 +150,30 @@ def _apply_adjusted_and_normalize(items: list[RubricItem], pass_rate: dict[int, 
             it.transformations.append(
                 f"calibrate:pass_rate={pr:.2f}{golden_tag}_weight_{it.weight}->{new_w}"
             )
+
+        w_pre = weights_pre.get(it.id, it.weight) if weights_pre else it.weight
+        expert_w = None
+        if expert_weights is not None:
+            # Match by origin_id so split/dedup'd items trace back to the source.
+            origin = it.origin_id if it.origin_id is not None else it.id
+            expert_w = expert_weights.get(origin)
+
+        item_detail[it.id] = {
+            "id": it.id,
+            "category": it.category,
+            "expert_weight": expert_w,
+            "weight_at_calibrate_entry": w_pre,
+            "pass_rate": pr,
+            "golden_pass_rate": it.golden_pass_rate,
+            "discrimination_factor": round(factor, 4),
+            "adjusted": round(adj, 4),
+            "weight_final": new_w,
+            "dropped": False,
+            "drop_reason": None,
+        }
         it.weight = new_w
+
+    return item_detail
 
 
 def _trim_to_target(items: list[RubricItem]) -> tuple[list[RubricItem], int]:
@@ -198,18 +211,17 @@ def _drop_to_band(
     per_sub_per_item: dict[int, list[bool]],
     n_subs: int,
     stats: dict,
-) -> list[RubricItem]:
+) -> tuple[list[RubricItem], list[dict]]:
     """
-    Iteratively drop items until BOTH:
-      count in [TARGET_COUNT_LOW, TARGET_COUNT_HIGH]
-      mean submission score in [SCORE_BAND_LOW, SCORE_BAND_HIGH]
+    Drop items until count is in [TARGET_COUNT_LOW, TARGET_COUNT_HIGH] AND
+    mean submission score is in [SCORE_BAND_LOW, SCORE_BAND_HIGH].
 
-    Drop rules per iteration (priority order):
-      a) count > HIGH, drop lowest-weight item.
-      b) mean > BAND_HIGH, drop item with highest pass-rate.
-      c) mean < BAND_LOW, drop item with lowest pass-rate.
-      d) never drop below TARGET_COUNT_LOW, stop with whatever state we have.
+    Priority each iteration: count > HIGH drops lowest-weight; mean > HIGH
+    drops the least-important easy item (pass_rate > 0.5, weight then
+    -pass_rate as tiebreaker); mean < LOW symmetrically on hard items.
+    Never drops below TARGET_COUNT_LOW.
     """
+    drop_log: list[dict] = []
     max_iter = max(50, 4 * len(items))
     for _ in range(max_iter):
         n = len(items)
@@ -220,39 +232,115 @@ def _drop_to_band(
         in_count = TARGET_COUNT_LOW <= n <= TARGET_COUNT_HIGH
         in_band  = mean is not None and SCORE_BAND_LOW <= mean <= SCORE_BAND_HIGH
         if in_count and in_band:
-            return items
+            return items, drop_log
 
         if n <= TARGET_COUNT_LOW:
             stats["count_floor_hit"] = True
-            return items
+            return items, drop_log
 
         if n > TARGET_COUNT_HIGH:
             target = min(items, key=lambda it: (it.weight, it.id))
+            reason = "over_count"
             stats["dropped_over_count"] = stats.get("dropped_over_count", 0) + 1
 
         elif mean is not None and mean > SCORE_BAND_HIGH:
             candidates = [it for it in items if pass_rate.get(it.id, 0.5) > 0.5]
             if not candidates:
                 stats["band_unreachable"] = True
-                return items
-            target = max(candidates, key=lambda it: (pass_rate.get(it.id, 0.5), -it.weight))
+                return items, drop_log
+            target = min(candidates, key=lambda it: (it.weight, -pass_rate.get(it.id, 0.5)))
+            reason = "score_above_band"
             stats["dropped_score_above_band"] = stats.get("dropped_score_above_band", 0) + 1
 
         elif mean is not None and mean < SCORE_BAND_LOW:
             candidates = [it for it in items if pass_rate.get(it.id, 0.5) < 0.5]
             if not candidates:
                 stats["band_unreachable"] = True
-                return items
-            target = min(candidates, key=lambda it: (pass_rate.get(it.id, 0.5), -it.weight))
+                return items, drop_log
+            target = min(candidates, key=lambda it: (it.weight, pass_rate.get(it.id, 0.5)))
+            reason = "score_below_band"
             stats["dropped_score_below_band"] = stats.get("dropped_score_below_band", 0) + 1
 
         else:
-            return items
+            return items, drop_log
 
+        drop_log.append({"id": target.id, "reason": reason})
         items = [it for it in items if it.id != target.id]
 
     stats["max_iter_hit"] = True
-    return items
+    return items, drop_log
+
+
+def _build_analysis(
+    submissions: list[Path],
+    task_dir: Path,
+    scored_count: int,
+    pass_rate: dict[int, float],
+    item_detail: dict[int, dict],
+    drop_log: list[dict],
+    mean_score: float | None,
+    in_band: bool | None,
+) -> dict:
+    """Build calibrate_analysis.json. `per_item` includes dropped items
+    (filter on `dropped: false` for the surviving rubric). `per_item_pass_rate`
+    is a v1-schema shim for older consumers.
+    """
+    for entry in drop_log:
+        if entry["id"] in item_detail:
+            item_detail[entry["id"]]["dropped"] = True
+            item_detail[entry["id"]]["drop_reason"] = entry["reason"]
+
+    cat: dict[str, dict] = defaultdict(lambda: {
+        "count_total": 0, "count_kept": 0,
+        "weight_pre_sum": 0, "weight_final_sum": 0,
+    })
+    for d in item_detail.values():
+        c = d["category"]
+        cat[c]["count_total"] += 1
+        cat[c]["weight_pre_sum"] += d["weight_at_calibrate_entry"]
+        if not d["dropped"]:
+            cat[c]["count_kept"] += 1
+            cat[c]["weight_final_sum"] += d["weight_final"]
+
+    total_pre = sum(c["weight_pre_sum"] for c in cat.values()) or 1
+    total_final = sum(c["weight_final_sum"] for c in cat.values()) or 1
+    per_category: dict[str, dict] = {}
+    for name, c in cat.items():
+        per_category[name] = {
+            **c,
+            "weight_pre_mean": round(c["weight_pre_sum"] / c["count_total"], 3) if c["count_total"] else None,
+            "weight_final_mean": round(c["weight_final_sum"] / c["count_kept"], 3) if c["count_kept"] else None,
+            "weight_pre_share": round(c["weight_pre_sum"] / total_pre, 3),
+            "weight_final_share": round(c["weight_final_sum"] / total_final, 3),
+        }
+
+    # Golden-fail items: stage 5 should have dropped these. If any are listed
+    # here it means stage 5 hit an unrecognized judge schema and skipped its
+    # filter — surface them so the task author can fix the judge schema.
+    golden_fail = [
+        {"id": d["id"], "category": d["category"], "golden_pass_rate": d["golden_pass_rate"]}
+        for d in item_detail.values()
+        if d["golden_pass_rate"] is not None and d["golden_pass_rate"] < 0.5
+    ]
+
+    sub_paths: list[str] = []
+    for s in submissions:
+        try:
+            sub_paths.append(str(s.relative_to(task_dir.parent)))
+        except ValueError:
+            sub_paths.append(str(s))
+
+    return {
+        "submissions": sub_paths,
+        "submissions_scored": scored_count,
+        "mean_submission_score": mean_score,
+        "in_band": in_band,
+        "per_item": list(item_detail.values()),
+        "per_item_pass_rate": {str(d["id"]): d["pass_rate"] for d in item_detail.values() if d["pass_rate"] is not None},
+        "per_category": per_category,
+        "golden_fail_items": golden_fail,
+        "drop_log": drop_log,
+    }
 
 
 def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) -> tuple[list[RubricItem], dict]:
@@ -264,7 +352,22 @@ def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) ->
         "mean_score": None, "in_band": None,
     }
 
-    _prenormalize_weights_to_1_5(items)
+    weights_pre = {it.id: it.weight for it in items}
+
+    # Original expert weights for telemetry, keyed by id which items track via origin_id.
+    expert_weights: dict[int, int] = {}
+    expert_rubric_path = task_dir / "tests" / "rubric.json"
+    if expert_rubric_path.exists():
+        try:
+            expert_data = json.loads(expert_rubric_path.read_text())
+            for row in expert_data.get("rubrics", []):
+                rid = row.get("id")
+                w = row.get("weight")
+                if rid is not None and w is not None:
+                    expert_weights[int(rid)] = int(w)
+        except (json.JSONDecodeError, ValueError, TypeError) as e:
+            print(f"WARN [calibrate]: could not load expert weights from "
+                  f"{expert_rubric_path}: {e}", flush=True)
 
     submissions = _find_submissions(task_dir)
     stats["submissions_found"] = len(submissions)
@@ -273,14 +376,17 @@ def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) ->
     if not submissions or not judge.exists():
         print(
             f"WARN [calibrate]: no submissions or judge missing, "
-            f"normalizing importance-only weights to 1-5 (no discrimination signal).",
+            f"using importance-only weights (no discrimination signal).",
             flush=True,
         )
-        _apply_adjusted_and_normalize(items, pass_rate={})
+        item_detail = _apply_adjusted_and_normalize(items, pass_rate={}, weights_pre=weights_pre, expert_weights=expert_weights)
         stats["rescale_mode"] = "proportional"
         items, trimmed = _trim_to_target(items)
         stats["trimmed_to_target_count"] = trimmed
         stats["output"] = len(items)
+        if out_dir is not None:
+            analysis = _build_analysis(submissions, task_dir, 0, {}, item_detail, [], None, None)
+            (out_dir / "calibrate_analysis.json").write_text(json.dumps(analysis, indent=2))
         return items, stats
 
     per_sub_per_item: dict[int, list[bool]] = {it.id: [] for it in items}
@@ -302,14 +408,21 @@ def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) ->
             if per_item is None:
                 print(
                     f"WARN [calibrate]: judge for {sub.name} has aggregate-only schema, "
-                    f"normalizing importance-only weights.",
+                    f"using importance-only weights.",
                     flush=True,
                 )
-                _apply_adjusted_and_normalize(items, pass_rate={})
+                item_detail = _apply_adjusted_and_normalize(
+                    items, pass_rate={}, weights_pre=weights_pre
+                )
                 stats["rescale_mode"] = "proportional"
                 items, trimmed = _trim_to_target(items)
                 stats["trimmed_to_target_count"] = trimmed
                 stats["output"] = len(items)
+                if out_dir is not None:
+                    analysis = _build_analysis(
+                        submissions, task_dir, scored_count, {}, item_detail, [], None, None
+                    )
+                    (out_dir / "calibrate_analysis.json").write_text(json.dumps(analysis, indent=2))
                 return items, stats
 
             scored_count += 1
@@ -320,12 +433,15 @@ def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) ->
     stats["submissions_scored"] = scored_count
 
     if scored_count == 0:
-        print("WARN [calibrate]: all judges failed, normalizing importance-only weights.", flush=True)
-        _apply_adjusted_and_normalize(items, pass_rate={})
+        print("WARN [calibrate]: all judges failed, using importance-only weights.", flush=True)
+        item_detail = _apply_adjusted_and_normalize(items, pass_rate={}, weights_pre=weights_pre, expert_weights=expert_weights)
         stats["rescale_mode"] = "proportional"
         items, trimmed = _trim_to_target(items)
         stats["trimmed_to_target_count"] = trimmed
         stats["output"] = len(items)
+        if out_dir is not None:
+            analysis = _build_analysis(submissions, task_dir, 0, {}, item_detail, [], None, None)
+            (out_dir / "calibrate_analysis.json").write_text(json.dumps(analysis, indent=2))
         return items, stats
 
     pass_rate: dict[int, float] = {}
@@ -334,10 +450,29 @@ def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) ->
         if results:
             pass_rate[it.id] = sum(results) / len(results)
 
-    _apply_adjusted_and_normalize(items, pass_rate)
+    if scored_count < MIN_DISCRIMINATION_SUBMISSIONS:
+        print(
+            f"WARN [calibrate]: only {scored_count} submission(s) scored "
+            f"(threshold {MIN_DISCRIMINATION_SUBMISSIONS}); "
+            f"using importance-only weights (pass_rate on small N is noise).",
+            flush=True,
+        )
+        item_detail = _apply_adjusted_and_normalize(items, pass_rate={}, weights_pre=weights_pre, expert_weights=expert_weights)
+        stats["rescale_mode"] = "proportional_low_sample"
+        items, trimmed = _trim_to_target(items)
+        stats["trimmed_to_target_count"] = trimmed
+        stats["output"] = len(items)
+        if out_dir is not None:
+            analysis = _build_analysis(
+                submissions, task_dir, scored_count, pass_rate, item_detail, [], None, None
+            )
+            (out_dir / "calibrate_analysis.json").write_text(json.dumps(analysis, indent=2))
+        return items, stats
+
+    item_detail = _apply_adjusted_and_normalize(items, pass_rate, weights_pre=weights_pre, expert_weights=expert_weights)
     stats["rescale_mode"] = "discriminative"
 
-    items = _drop_to_band(items, pass_rate, per_sub_per_item, scored_count, stats)
+    items, drop_log = _drop_to_band(items, pass_rate, per_sub_per_item, scored_count, stats)
 
     mean = _mean_submission_score(items, per_sub_per_item, scored_count)
     if mean is not None:
@@ -353,13 +488,11 @@ def run(items: list[RubricItem], task_dir: Path, out_dir: Path | None = None) ->
             )
 
     if out_dir is not None:
-        (out_dir / "calibrate_analysis.json").write_text(json.dumps({
-            "submissions": [str(s.relative_to(task_dir.parent)) for s in submissions],
-            "submissions_scored": scored_count,
-            "per_item_pass_rate": {str(k): v for k, v in pass_rate.items()},
-            "mean_submission_score": stats["mean_score"],
-            "in_band": stats["in_band"],
-        }, indent=2))
+        analysis = _build_analysis(
+            submissions, task_dir, scored_count, pass_rate,
+            item_detail, drop_log, stats["mean_score"], stats["in_band"],
+        )
+        (out_dir / "calibrate_analysis.json").write_text(json.dumps(analysis, indent=2))
 
     if len(items) < TARGET_COUNT_LOW:
         print(

@@ -15,26 +15,36 @@ PROMPT = (Path(__file__).resolve().parent.parent / "prompts" / "destack.md").rea
 
 
 def _split_into(item: RubricItem, atomics: list[dict], iter_idx: int) -> list[RubricItem]:
-    sub_weight = max(1, item.weight // len(atomics))
+    valid = [a for a in atomics if (a.get("criterion") or "").strip()]
+    n = len(valid)
+    if n == 0:
+        return []
+
+    # Distribute item.weight exactly. When weight < n the tail sub-items get
+    # weight 0 and are filtered out — preserving the sum is preferred over
+    # keeping every atomic (the alternative inflated the total).
+    base = item.weight // n
+    remainder = item.weight % n
+    weights = [base + (1 if i < remainder else 0) for i in range(n)]
     origin = item.origin_id if item.origin_id is not None else item.id
 
+    kept = [(w, a) for w, a in zip(weights, valid) if w > 0]
     return [
         RubricItem(
             id=item.id,
             category=item.category,
-            weight=sub_weight,
+            weight=w,
             criterion=(a.get("criterion") or "").strip(),
             description=(a.get("description") or item.description or "").strip(),
             source=item.source,
             origin_id=origin,
             transformations=(
                 item.transformations
-                + [f"destack:split_{i+1}_of_{len(atomics)}@iter{iter_idx}"]
+                + [f"destack:split_{i+1}_of_{len(kept)}@iter{iter_idx}"]
             ),
             grader_inputs=list(item.grader_inputs),
         )
-        for i, a in enumerate(atomics)
-        if (a.get("criterion") or "").strip()
+        for i, (w, a) in enumerate(kept)
     ]
 
 
