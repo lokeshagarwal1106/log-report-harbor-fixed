@@ -15,6 +15,11 @@ on:
     paths:
       - 'tasks/**'
       - '!tasks/_template/**'
+      # Bot-owned outputs don't change task structure or instructions; ignore
+      # them so the trigger doesn't fire on e.g. a v1 rubric-synth commit.
+      - '!tasks/**/eval/**'
+      - '!tasks/**/tests/synth/**'
+      - '!tasks/**/tests/synth_v2/**'
 
   workflow_dispatch:
     inputs:
@@ -51,7 +56,11 @@ jobs:
           # every task that's been added to main since the PR was opened.
           CHANGED=$(git diff --name-only \
             "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" \
-            | grep '^tasks/' | grep -v '^tasks/_template/' || true)
+            | grep '^tasks/' \
+            | grep -v '^tasks/_template/' \
+            | grep -vE '^tasks/[^/]+/eval/' \
+            | grep -vE '^tasks/[^/]+/tests/synth(_v2)?/' \
+            || true)
 
           if [ -z "$CHANGED" ]; then
             echo "No task files changed"
