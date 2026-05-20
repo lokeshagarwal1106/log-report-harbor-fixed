@@ -106,38 +106,43 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "head_branch=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
-            echo "head_sha=${{ github.sha }}"       >> "$GITHUB_OUTPUT"
-            echo "pr_number=${{ inputs.pr_number }}" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Prefer artifact-supplied context (real PR branch + post-push SHA).
-          # Fall back to workflow_run event fields only if the artifact is
-          # missing (e.g. older Eval Baseline run pre-dating this propagation).
-          if [ "${{ steps.pr_ctx.outputs.found }}" = "true" ] \
-             && [ -n "${{ steps.pr_ctx.outputs.head_ref }}" ]; then
+            PR_NUM="${{ inputs.pr_number }}"
+            HEAD_BRANCH="${{ github.ref_name }}"
+            HEAD_SHA="${{ github.sha }}"
+          elif [ "${{ steps.pr_ctx.outputs.found }}" = "true" ] \
+               && [ -n "${{ steps.pr_ctx.outputs.head_ref }}" ]; then
+            # Prefer artifact-supplied context (real PR branch + post-push SHA).
             echo "Using PR context from upstream pr-context artifact"
-            echo "head_branch=${{ steps.pr_ctx.outputs.head_ref }}" >> "$GITHUB_OUTPUT"
-            echo "head_sha=${{ steps.pr_ctx.outputs.head_sha }}"   >> "$GITHUB_OUTPUT"
-            echo "pr_number=${{ steps.pr_ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
-            exit 0
+            PR_NUM="${{ steps.pr_ctx.outputs.pr_number }}"
+            HEAD_BRANCH="${{ steps.pr_ctx.outputs.head_ref }}"
+            HEAD_SHA="${{ steps.pr_ctx.outputs.head_sha }}"
+          else
+            # Last-resort: workflow_run event payload (likely lost PR context due
+            # to two-hop workflow_run). Read $GITHUB_EVENT_PATH rather than inline-
+            # expanding toJSON(github.event) — inlined JSON breaks bash quoting on
+            # apostrophes in commit messages.
+            echo "::warning::pr-context artifact missing; falling back to workflow_run event fields"
+            PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
+            HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+            HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
+            if [ -z "$PR_NUM" ] && [ -n "$HEAD_BRANCH" ]; then
+              PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
+                --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+            fi
           fi
 
-          echo "::warning::pr-context artifact missing; falling back to workflow_run event fields (likely lost PR context due to two-hop workflow_run)"
-          # Read the event payload from the file GitHub provides instead of
-          # inline-expanding toJSON(github.event) into a here-string. Inlined
-          # JSON breaks bash quoting whenever the payload contains literal
-          # single quotes (e.g. apostrophes in a commit message body).
-          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
-          HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
-          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
-          if [ -z "$PR_NUM" ] && [ -n "$HEAD_BRANCH" ]; then
-            PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
-              --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
+          # Resolve the PR base so the find step can scope to PR-changed task
+          # dirs (and not commit synth outputs for unrelated tasks that happen
+          # to have a stale trajectory on main).
+          BASE_SHA=""
+          if [ -n "$PR_NUM" ]; then
+            BASE_SHA=$(gh pr view "$PR_NUM" --repo "${{ github.repository }}" \
+              --json baseRefOid --jq '.baseRefOid' 2>/dev/null || true)
           fi
+
           echo "head_branch=$HEAD_BRANCH" >> "$GITHUB_OUTPUT"
           echo "head_sha=$HEAD_SHA"       >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA"       >> "$GITHUB_OUTPUT"
           echo "pr_number=$PR_NUM"        >> "$GITHUB_OUTPUT"
 
       - name: Checkout PR head branch (latest tip, after eval-baseline commit)
@@ -156,19 +161,58 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TASKS_JSON='["${{ inputs.task_path }}"]'
           else
-            # Any task dir that has a trajectory.json under eval/<model>/run/
-            # is a candidate. We then filter to those that need a (re)synth —
-            # either tests/synth/rubric_eval.json is missing OR older than trajectory.json.
+            # Scope to the PR's changed task dirs (excluding bot-owned eval/ and
+            # tests/synth/ paths). Without this, any task on main that has a
+            # trajectory but a missing/stale rubric_eval.json gets re-synthed
+            # and auto-committed into the wrong PR — repro on EuQyI#9 where
+            # bao_distance_scale synth landed in a gwtc4 PR.
+            #
+            # SHA NOTE: this is a two-hop workflow_run chain (pull_request_target
+            # → Validate → Eval Baseline → Rubric Synth), so the event payload's
+            # head_sha is main's tip, NOT the PR head — see PR #52 revert. The
+            # pr-context artifact is the workaround that carries the real PR
+            # head_ref + pr_number across hops. We use:
+            #   - HEAD (git ref, post-checkout)  → reliable; checkout ran against
+            #     head_branch from the artifact, so HEAD is the actual PR tip.
+            #   - base_sha from `gh pr view PR_NUM` → reliable iff PR_NUM came
+            #     from the artifact path.
+            # If the artifact is missing AND we fell back to event fields, the
+            # resolved branch is 'main' and PR_NUM ends up empty, so base_sha
+            # is empty too — we then abort rather than run un-scoped.
+            BASE="${{ steps.resolve.outputs.base_sha }}"
+            if [ -z "$BASE" ]; then
+              echo "::warning::Could not resolve PR base sha — cannot scope to PR-changed tasks. Aborting (run via workflow_dispatch with task_path to override)."
+              echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+              echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            CHANGED_DIRS=$(git diff --name-only "$BASE...HEAD" \
+              | grep '^tasks/' \
+              | grep -v '^tasks/_template/' \
+              | grep -v '/eval/' \
+              | grep -vE '^tasks/[^/]+/tests/synth/' \
+              | sed -E 's|^(tasks/[^/]+)/.*|\1|' \
+              | sort -u || true)
+            if [ -z "$CHANGED_DIRS" ]; then
+              echo "No PR-changed task dirs (after excluding eval/ and tests/synth/)."
+              echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+              echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "PR-changed task dirs:"
+            echo "$CHANGED_DIRS" | sed 's/^/  /'
+
+            # Of the PR-changed dirs, find ones with a fresh trajectory and a
+            # missing-or-stale rubric_eval.json.
             #
             # NOTE: trajectory.json is at depth 5 from `tasks/`:
             #   tasks(0) / <name>(1) / eval(2) / <model>(3) / run(4) / trajectory.json(5)
-            # Previously this used -mindepth 4 -maxdepth 4 which stopped at the
-            # `run/` dir and never saw trajectory.json. Drop the depth gate;
-            # the -path pattern is selective enough.
             CANDIDATES=$(find tasks -path 'tasks/*/eval/*/run/trajectory.json' -print 2>/dev/null \
               | sed -E 's|^(tasks/[^/]+)/.*|\1|' | sort -u)
-            echo "Candidates with a trajectory.json:"
+            CANDIDATES=$(comm -12 <(echo "$CANDIDATES") <(echo "$CHANGED_DIRS"))
+            echo "Trajectory candidates within PR scope:"
             echo "$CANDIDATES" | sed 's/^/  /'
+
             KEEP=()
             for t in $CANDIDATES; do
               [ "$t" = "tasks/_template" ] && continue
@@ -189,7 +233,7 @@ jobs:
               fi
             done
             if [ ${#KEEP[@]} -eq 0 ]; then
-              echo "No tasks need rubric synth (all rubric_eval.json are fresh)."
+              echo "No tasks need rubric synth (all rubric_eval.json fresh or none in PR scope)."
               echo "has_tasks=false" >> "$GITHUB_OUTPUT"
               echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
               exit 0
