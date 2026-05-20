@@ -1,10 +1,17 @@
-name: Rubric Synth v2
+name: Rubric Refinement
 
 # Refines the expert-authored `tests/rubric.json` through the 6-stage v2
 # pipeline (destack → validity → graderability → dedup → golden_prune →
-# calibrate). Runs alongside v1's Rubric Synth for comparison; outputs
-# land at `tasks/<task>/tests/synth_v2/` to avoid clobbering v1's
-# `tests/synth/`.
+# calibrate) and commits the refined version back IN PLACE, replacing
+# the writer's draft. Writer's original is preserved in git history.
+#
+# Replaces both legacy workflows:
+#   - rubric-synth.yml (.disabled) — generated parallel rubric in tests/synth/
+#   - rubric-refinement.yml (.disabled) — iterative LLM-edit-eval loop
+#
+# Loop-prevention: skipped when HEAD is a bot-authored commit with the
+# `chore(rubric-refinement)` marker. validate-task-structure.yml carries
+# the same guard so the whole chain dies at hop 1.
 
 on:
   workflow_run:
@@ -32,7 +39,7 @@ permissions:
 
 jobs:
   detect:
-    name: Detect tasks needing rubric synth v2
+    name: Detect tasks needing rubric refinement
     runs-on: blacksmith-2vcpu-ubuntu-2404
     if: >
       github.event_name == 'workflow_dispatch' ||
@@ -116,16 +123,35 @@ jobs:
           ref: ${{ steps.resolve.outputs.head_branch }}
           fetch-depth: 0
 
-      - name: Find tasks with fresh eval trajectories
+      - name: Find tasks needing refinement
         id: find
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TASKS_JSON='["${{ inputs.task_path }}"]'
           else
+            # ---- Loop guard --------------------------------------------------
+            # The refined rubric is committed back to tests/rubric.json. That
+            # commit re-triggers Validate → Eval Baseline → this workflow. Skip
+            # when HEAD is the bot's own refinement commit so we don't loop.
+            # validate-task-structure.yml carries the same guard upstream, so
+            # this is defense-in-depth.
+            HEAD_AUTHOR=$(git log -1 --format='%an' HEAD)
+            HEAD_MSG=$(git log -1 --format='%s' HEAD)
+            if [ "$HEAD_AUTHOR" = "github-actions[bot]" ] \
+               && echo "$HEAD_MSG" | grep -q 'chore(rubric-refinement)'; then
+              echo "HEAD is bot-generated refinement commit — skipping to prevent loop"
+              echo "  author: $HEAD_AUTHOR"
+              echo "  subject: $HEAD_MSG"
+              echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+              echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            # ---- PR-scope filter --------------------------------------------
             # Scope to PR-changed task dirs (excluding bot-owned eval/ and
-            # tests/synth_v2/ paths) so unrelated tasks on main don't get
-            # re-synthed into the wrong PR. Same fix as v1 — see EuQyI#9 repro.
+            # tests/synth*/ paths) so unrelated tasks on main don't get
+            # re-refined into the wrong PR. See EuQyI#9 repro / PR #56.
             #
             # SHA NOTE: two-hop workflow_run chain means event-payload head_sha
             # is main's tip, not the PR head (see PR #52 revert). pr-context
@@ -148,7 +174,7 @@ jobs:
               | sed -E 's|^(tasks/[^/]+)/.*|\1|' \
               | sort -u || true)
             if [ -z "$CHANGED_DIRS" ]; then
-              echo "No PR-changed task dirs (after excluding eval/ and tests/synth_v2/)."
+              echo "No PR-changed task dirs (after excluding eval/ and tests/synth*/)."
               echo "has_tasks=false" >> "$GITHUB_OUTPUT"
               echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
               exit 0
@@ -156,6 +182,8 @@ jobs:
             echo "PR-changed task dirs:"
             echo "$CHANGED_DIRS" | sed 's/^/  /'
 
+            # Only refine tasks that have both (a) a trajectory from eval-baseline
+            # and (b) the task's own llm_judge.py (stage 5 prerequisite).
             CANDIDATES=$(find tasks -path 'tasks/*/eval/*/run/trajectory.json' -print 2>/dev/null \
               | sed -E 's|^(tasks/[^/]+)/.*|\1|' | sort -u)
             CANDIDATES=$(comm -12 <(echo "$CANDIDATES") <(echo "$CHANGED_DIRS"))
@@ -165,18 +193,9 @@ jobs:
             KEEP=()
             for t in $CANDIDATES; do
               [ "$t" = "tasks/_template" ] && continue
-              # v2 stage 5 needs the task's own llm_judge.py to drive golden_prune.
               [ -f "$t/tests/llm_judge.py" ] || { echo "  skip $t — no tests/llm_judge.py"; continue; }
-              TRAJ=$(find "$t/eval" -name trajectory.json -printf '%T@ %p\n' 2>/dev/null \
-                     | sort -nr | head -1 | cut -d' ' -f2-)
-              [ -z "$TRAJ" ] && continue
-              RE="$t/tests/synth_v2/rubric.json"
-              if [ ! -f "$RE" ] || [ "$TRAJ" -nt "$RE" ]; then
-                echo "  NEEDS SYNTH: $t"
-                KEEP+=("$t")
-              else
-                echo "  fresh: $t"
-              fi
+              KEEP+=("$t")
+              echo "  refine: $t"
             done
             if [ ${#KEEP[@]} -eq 0 ]; then
               echo "has_tasks=false" >> "$GITHUB_OUTPUT"
@@ -192,7 +211,7 @@ jobs:
           echo "head_sha=${{ steps.resolve.outputs.head_sha }}"    >> "$GITHUB_OUTPUT"
 
   synth:
-    name: Synth v2 ${{ matrix.task }}
+    name: Refine ${{ matrix.task }}
     runs-on: ubuntu-latest
     needs: detect
     if: needs.detect.outputs.has_tasks == 'true'
@@ -234,7 +253,7 @@ jobs:
       - name: Install anthropic SDK
         run: pip install --quiet anthropic
 
-      - name: Run rubric synth v2
+      - name: Run rubric refinement pipeline
         env:
           ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
         run: |
@@ -247,24 +266,23 @@ jobs:
           echo "=== output tree ==="
           find "$OUT" -maxdepth 2 -type f | sort
 
-      - name: Stage v2 outputs into tests/synth_v2/
+      - name: Stage refined rubric into tests/rubric.json
         run: |
           set -euo pipefail
           SRC=/tmp/rs2/${{ matrix.task }}
-          DST=${{ matrix.task }}/tests/synth_v2
+          DST_FILE=${{ matrix.task }}/tests/rubric.json
           if [ ! -f "$SRC/rubric.final.json" ]; then
-            echo "::error::rubric.final.json missing — v2 did not complete cleanly"
+            echo "::error::rubric.final.json missing — refinement did not complete cleanly"
             ls -la "$SRC" || true
             exit 1
           fi
-          mkdir -p "$DST"
-          cp "$SRC/rubric.final.json"       "$DST/rubric.json"
-          cp "$SRC/calibrate_analysis.json" "$DST/rubric_quality.json" 2>/dev/null || true
-          [ -f "$SRC/golden_prune_verdicts.json" ] && cp "$SRC/golden_prune_verdicts.json" "$DST/golden_prune_verdicts.json"
-          [ -f "$SRC/run.log" ] && cp "$SRC/run.log" "$DST/run.log"
-          ls -la "$DST"
+          # Refined rubric REPLACES the writer's draft. The writer's original
+          # is preserved in git history (one commit back, by the writer).
+          cp "$SRC/rubric.final.json" "$DST_FILE"
+          echo "Wrote refined rubric to $DST_FILE"
+          wc -l "$DST_FILE"
 
-      - name: Commit rubric outputs back to PR head branch
+      - name: Commit refined rubric back to PR head branch
         if: needs.detect.outputs.head_ref != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -273,14 +291,16 @@ jobs:
           set -euo pipefail
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "${{ matrix.task }}/tests/synth_v2/"
+          git add "${{ matrix.task }}/tests/rubric.json"
           if git diff --cached --quiet; then
-            echo "no changes to commit"
+            echo "no rubric changes to commit"
             exit 0
           fi
-          git commit -m "chore(rubric-synth-v2): refresh ${{ matrix.task }}/tests/synth_v2/" \
-                     -m "Generated by rubric-synth-v2 workflow run ${{ github.run_id }}." \
-                     -m "Files in tests/synth_v2/ are bot-owned — do not edit manually."
+          # Commit subject MUST start with "chore(rubric-refinement)" — the loop
+          # guards in this workflow and validate-task-structure.yml match on it.
+          git commit -m "chore(rubric-refinement): tune ${{ matrix.task }}/tests/rubric.json" \
+                     -m "Refined by rubric-synth-v2 pipeline (workflow run ${{ github.run_id }})." \
+                     -m "Writer's original rubric is preserved in git history (one commit back)."
           for ATTEMPT in 1 2 3; do
             git pull --rebase origin "$BRANCH" || true
             if git push origin "HEAD:$BRANCH"; then
@@ -291,15 +311,15 @@ jobs:
             sleep $((ATTEMPT * 3))
           done
 
-      - name: Upload rubric-synth-v2 artifact (debug copy)
+      - name: Upload rubric-refinement artifact (debug copy)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           # `pr-${PR_NUM}-` prefix lets qc-aggregate find this artifact via
-          # the repo-wide artifacts API (same convention v1 uses).
-          name: rubric-synth-v2-pr-${{ needs.detect.outputs.pr_number || '0' }}-${{ hashFiles(matrix.task) }}
+          # the repo-wide artifacts API.
+          name: rubric-refinement-pr-${{ needs.detect.outputs.pr_number || '0' }}-${{ hashFiles(matrix.task) }}
           path: |
-            ${{ matrix.task }}/tests/synth_v2/
+            ${{ matrix.task }}/tests/rubric.json
             /tmp/rs2/${{ matrix.task }}/
           retention-days: 14
           if-no-files-found: ignore
@@ -308,7 +328,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Rubric Synth v2: \`${{ matrix.task }}\`"
+            echo "### Rubric Refinement: \`${{ matrix.task }}\`"
             echo ""
             SUMMARY=/tmp/rs2/${{ matrix.task }}/calibrate_analysis.json
             FINAL=/tmp/rs2/${{ matrix.task }}/rubric.final.json
@@ -328,5 +348,5 @@ jobs:
             else
               echo "- :warning: calibrate_analysis.json missing — pipeline did not complete cleanly"
             fi
-            echo "- output: \`${{ matrix.task }}/tests/synth_v2/\` (committed to PR)"
+            echo "- output: \`${{ matrix.task }}/tests/rubric.json\` (committed to PR — replaces writer's draft)"
           } >> "$GITHUB_STEP_SUMMARY"

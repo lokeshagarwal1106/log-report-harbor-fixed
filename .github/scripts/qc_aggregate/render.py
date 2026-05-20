@@ -350,47 +350,46 @@ def detail_determinism(artifact_dir, run_info):
     return (score_cell, "\n".join(parts), None)
 
 
-# Rubric Synth ───────────────────────────────────────────────────────────────
-def detail_rubric_synth(artifact_dir, run_info):
-    files = _find_json(artifact_dir, "rubric_quality.json")
-    eval_files = _find_json(artifact_dir, "rubric_eval.json")
-    if not files and not eval_files:
-        return ("—", "_(no rubric_quality.json or rubric_eval.json artifact found)_", None)
+# Rubric Refinement ──────────────────────────────────────────────────────────
+def detail_rubric_refinement(artifact_dir, run_info):
+    """v2 pipeline output. Reads calibrate_analysis.json for item counts +
+    calibration stats. The refined rubric itself lives at tests/rubric.json
+    (also in the artifact) but the analysis file is the richer source."""
+    cal_files = _find_json(artifact_dir, "calibrate_analysis.json")
+    if not cal_files:
+        return ("—", "_(no calibrate_analysis.json artifact found)_", None)
     parts = []
     score_cells = []
-    # rubric_eval has the baseline score (= calibration)
-    eval_by_task = {f.parent.name: _safe_load(f) or {} for f in eval_files}
-    for f in files:
-        d = _safe_load(f) or {}
-        task_hint = f.parent.name
-        cal = (d.get("calibration") or {})
-        cal_score = cal.get("baseline_score")
-        cal_in = cal.get("in_range")
-        summary = d.get("summary") or {}
-        n = summary.get("n_items","?")
-        passed = summary.get("items_passed","?")
-        needs = summary.get("items_needs_revision","?")
-        rej = summary.get("items_rejected","?")
-        stacked = summary.get("stacked_items","?")
-        ovlp = summary.get("items_with_overlap","?")
-        expert_fail = summary.get("items_expert_fails","?")
-        rewrites = summary.get("rewrites_suggested","?")
-        score_cells.append(f"{n} items, cal `{cal_score}`")
+    for cf in cal_files:
+        d = _safe_load(cf) or {}
+        task_hint = cf.parent.name
+        mean = d.get("mean_submission_score")
+        in_band = d.get("in_band")
+        scored = d.get("submissions_scored")
+        per_item = d.get("per_item") or []
+        kept = sum(1 for it in per_item if not it.get("dropped"))
+        dropped = len(per_item) - kept
+        drop_log = d.get("drop_log") or []
+        per_cat = d.get("per_category") or {}
+        mean_str = f"{mean:.3f}" if isinstance(mean, (int, float)) else str(mean)
+        score_cells.append(f"{kept} items, mean `{mean_str}`")
         parts.append(f"#### `{task_hint}`")
-        parts.append(f"- **Calibration**: baseline reward `{cal_score}` (target [0.4, 0.6]) — in_range=`{cal_in}`")
-        parts.append(f"- **Item recommendations**: PASS=`{passed}`, NEEDS_REVISION=`{needs}`, REJECT=`{rej}`")
-        parts.append(f"- **Issues**: stacked=`{stacked}`, overlapping=`{ovlp}`, expert_fails=`{expert_fail}`, rewrites suggested=`{rewrites}`")
-        # Surface top 3 rewrites
-        items = d.get("items") or []
-        rewrites_list = [
-            (it.get("id"), (it.get("suggested_rewrite") or {}).get("rewrite") if isinstance(it.get("suggested_rewrite"), dict) else it.get("suggested_rewrite"))
-            for it in items
-        ]
-        nontrivial = [(i, r) for i, r in rewrites_list if r and isinstance(r, str) and r.strip().lower() != "no rewrite needed"]
-        if nontrivial:
-            parts.append("- top suggested rewrites:")
-            for i, r in nontrivial[:3]:
-                parts.append(f"  - **item {i}**: {r[:240]}{'…' if len(r) > 240 else ''}")
+        parts.append(f"- **Calibration**: mean submission score `{mean_str}` (target [0.35, 0.55]) — in_band=`{in_band}`")
+        parts.append(f"- **Items**: kept `{kept}`, dropped `{dropped}`, submissions scored `{scored}`")
+        if per_cat:
+            cat_parts = [
+                f"`{name}`={info.get('count_kept', '?')}/{info.get('count_total', '?')}"
+                for name, info in per_cat.items()
+            ]
+            parts.append(f"- **By category**: {', '.join(cat_parts)}")
+        # Top drop reasons
+        if drop_log:
+            reasons: dict[str, int] = {}
+            for entry in drop_log:
+                r = entry.get("reason", "unknown")
+                reasons[r] = reasons.get(r, 0) + 1
+            top = sorted(reasons.items(), key=lambda x: -x[1])[:3]
+            parts.append("- top drop reasons: " + ", ".join(f"`{r}` ({n})" for r, n in top))
         parts.append("")
     score_cell = "; ".join(score_cells) if score_cells else "—"
     return (score_cell, "\n".join(parts), None)
@@ -404,7 +403,7 @@ EXTRACTORS = {
     "Eval Baseline":           detail_eval_baseline,
     "Golden Self-Test":        detail_golden,
     "Determinism Check":       detail_determinism,
-    "Rubric Synth":            detail_rubric_synth,
+    "Rubric Refinement":       detail_rubric_refinement,
 }
 
 # Map workflow name → artifact-folder slug (matches what qc-aggregate.yml uses)
@@ -415,10 +414,10 @@ ARTIFACT_SLUG = {
     "Eval Baseline":           "eval-baseline",
     "Golden Self-Test":        "golden-self-test",
     "Determinism Check":       "determinism-check",
-    "Rubric Synth":            "rubric-synth",
+    "Rubric Refinement":       "rubric-synth-v2",
 }
 
-GATING = {"Validate Task Structure", "Eval Baseline", "Rubric Synth"}
+GATING = {"Validate Task Structure", "Eval Baseline", "Rubric Refinement"}
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -474,7 +473,7 @@ def render(runs: list[dict], artifacts_root: Path, head_sha: str,
         return out
 
     lines += summary_section("Gating chain (blocks merge if a required check fails)",
-                             ["Validate Task Structure", "Eval Baseline", "Rubric Synth"])
+                             ["Validate Task Structure", "Eval Baseline", "Rubric Refinement"])
     lines.append("")
     lines += summary_section("Advisory checks (run in parallel)",
                              ["Instruction QC", "Verifier QC", "Golden Self-Test", "Determinism Check"])

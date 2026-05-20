@@ -17,7 +17,7 @@ on:
     workflows:
       - "Validate Task Structure"
       - "Eval Baseline"
-      - "Rubric Synth"
+      - "Rubric Refinement"
       - "Verifier QC"
       - "Golden Self-Test"
       - "Determinism Check"
@@ -45,8 +45,8 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     # Accept any upstream trigger event. The chain has TWO trigger styles:
     #   - pull_request_target (Validate / Instruction QC / Verifier QC / Golden / Determinism)
-    #   - workflow_run        (Eval Baseline triggered by Validate; Rubric Synth by Eval)
-    # Restricting to pull_request_target would silently skip Eval + Synth updates,
+    #   - workflow_run        (Eval Baseline triggered by Validate; Rubric Refinement by Eval)
+    # Restricting to pull_request_target would silently skip Eval + Refinement updates,
     # leaving the aggregate comment perpetually missing those rows. PR resolution
     # below short-circuits cleanly if there's no PR to comment on.
     if: >
@@ -84,8 +84,8 @@ jobs:
           # base ref (main) and [], so the branch-filter lookup above
           # misses. Each of those workflows uploads a `pr-context`
           # artifact containing the canonical PR number, head_ref and
-          # head_sha (Eval Baseline writes it for Rubric Synth; Rubric
-          # Synth writes its own copy for us). Download from THIS event's
+          # head_sha (Eval Baseline writes it for Rubric Refinement; Rubric
+          # Refinement writes its own copy for us). Download from THIS event's
           # upstream run and read the PR number from there — precise,
           # not heuristic.
           UPSTREAM_RUN_ID=$(jq -r '.workflow_run.id // empty' "$GITHUB_EVENT_PATH")
@@ -110,12 +110,12 @@ jobs:
           # The pr-context-artifact path above only works when the
           # triggering upstream run actually uploaded one — Eval Baseline's
           # `propagate-context` job skips when its matrix detects no
-          # eligible tasks, and Rubric Synth has no propagate-context job
+          # eligible tasks, and Rubric Refinement has no propagate-context job
           # at all. Both still trigger qc-aggregate via workflow_run, so we
           # land here with no PR number.
           #
           # But every link in the chain (Validate Task Structure → Eval
-          # Baseline → Rubric Synth → qc-aggregate) inherits the SAME
+          # Baseline → Rubric Refinement → qc-aggregate) inherits the SAME
           # head_sha — the merge SHA from the originating pull_request_target
           # run. List the repo's pull_request_target runs with that head_sha;
           # those runs always have pull_requests[0] populated (single-repo
@@ -160,10 +160,10 @@ jobs:
             ["Eval Baseline"]="eval-baseline.yml"
             ["Golden Self-Test"]="golden-self-test.yml"
             ["Determinism Check"]="determinism-check.yml"
-            ["Rubric Synth"]="rubric-synth.yml"
+            ["Rubric Refinement"]="rubric-synth-v2.yml"
           )
 
-          # Two workflows (Eval Baseline, Rubric Synth) trigger via
+          # Two workflows (Eval Baseline, Rubric Refinement) trigger via
           # workflow_run from a pull_request_target chain and lose PR
           # context in their run metadata (head_branch → main,
           # pull_requests → []). A branch filter never matches and a
@@ -172,13 +172,13 @@ jobs:
           #
           # Resolution: those two workflows now upload artifacts whose
           # names embed the PR number ("eval-baseline-pr-${N}-…",
-          # "rubric-synth-pr-${N}-…"). We list the repo-wide artifacts
+          # "rubric-refinement-pr-${N}-…"). We list the repo-wide artifacts
           # API, filter by that prefix, download the matches, and recover
           # run metadata from the artifact's workflow_run.id field. Per-PR
           # precise even with parallel PRs.
           declare -A ARTIFACT_PREFIX=(
             ["eval-baseline.yml"]="eval-baseline-pr-${PR_NUM}-"
-            ["rubric-synth.yml"]="rubric-synth-pr-${PR_NUM}-"
+            ["rubric-synth-v2.yml"]="rubric-refinement-pr-${PR_NUM}-"
           )
 
           : > /tmp/qc/lines.jsonl
@@ -207,7 +207,7 @@ jobs:
               # Dedupe to the newest artifact per matrix-key (everything
               # between the workflow+pr prefix and the trailing
               # hashFiles() hex). For eval-baseline that's the model; for
-              # rubric-synth it collapses to a single bucket per task.
+              # rubric-refinement it collapses to a single bucket per task.
               # Stale artifacts from prior runs (which share a matrix-key
               # but have older created_at) would otherwise unzip on top
               # of the newer ones and clobber them.
