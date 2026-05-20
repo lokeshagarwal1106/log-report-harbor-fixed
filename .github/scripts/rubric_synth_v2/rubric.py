@@ -60,8 +60,21 @@ class RubricItem:
 
 
 def load(path: Path) -> list[RubricItem]:
+    """Accept both formats:
+      - bare JSON list: `[{...}, {...}]`  (typical expert-authored rubric)
+      - wrapped object: `{"rubrics": [{...}, ...]}`  (what save() writes,
+        and what v1's old synth output)
+    Pipeline always re-saves as wrapped via save(), so once a task has
+    been refined once, subsequent reads see the wrapped form.
+    """
     data = json.loads(path.read_text())
-    return [RubricItem.from_dict(r) for r in data["rubrics"]]
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        rows = data.get("rubrics", [])
+    else:
+        raise ValueError(f"unsupported rubric format in {path}: {type(data).__name__}")
+    return [RubricItem.from_dict(r) for r in rows]
 
 
 def save(items: list[RubricItem], path: Path) -> None:
