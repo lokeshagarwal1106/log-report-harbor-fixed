@@ -217,7 +217,15 @@ def main() -> int:
 
     results_src = _find_results_dir(jobs)
     if results_src:
-        shutil.copytree(results_src, out_results)
+        # Agents symlink helper modules into results/ whose targets aren't
+        # reachable on the runner — preserve the link, skip dangling ones
+        # instead of following them and crashing with [Errno 2].
+        shutil.copytree(
+            results_src,
+            out_results,
+            symlinks=True,
+            ignore_dangling_symlinks=True,
+        )
         found["results_src"] = str(results_src.relative_to(jobs))
     else:
         out_results.mkdir(exist_ok=True)

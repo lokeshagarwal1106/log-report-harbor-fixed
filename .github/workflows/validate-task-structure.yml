@@ -91,7 +91,16 @@ jobs:
             echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          TASK_DIRS=$(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u)
+          ALL_DIRS=$(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u)
+          # Drop dirs the PR deleted — they still show up in git diff but
+          # there's nothing on disk to validate.
+          TASK_DIRS=$(echo "$ALL_DIRS" | while read -r dir; do [ -d "$dir" ] && echo "$dir"; done)
+          if [ -z "$TASK_DIRS" ]; then
+            echo "All changed task dirs were deletions — nothing to validate."
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           JSON=$(echo "$TASK_DIRS" | jq -R . | jq -c -s .)
           echo "tasks=$JSON"    >> "$GITHUB_OUTPUT"
           echo "has_tasks=true" >> "$GITHUB_OUTPUT"
