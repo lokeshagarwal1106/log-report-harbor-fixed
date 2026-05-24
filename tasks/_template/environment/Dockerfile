@@ -10,5 +10,5 @@ RUN pip install --no-cache-dir \
 
 WORKDIR /home/agent
 
-# No starter code or data files — agent must fetch everything from the internet
+COPY data/ /home/agent/data/
 RUN mkdir -p /home/agent/results/code /home/agent/results/figures
