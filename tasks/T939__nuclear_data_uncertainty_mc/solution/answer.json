@@ -1,0 +1,124 @@
+{
+  "papers": [
+    {
+      "paper_id": "paper1",
+      "authors_year": "Biot, Ducru, Sobes, Lewis, Forget (2025)",
+      "identifier": "10.1051/epjn/2025052",
+      "error_budget": "physical nuclear-data uncertainty (stochastic sampling)",
+      "mechanism": "Embedded Monte Carlo separates statistical from total variance in one run to infer sigma_ND.",
+      "single_calc_or_efficiency": "One MC run with reduced particles instead of Total Monte Carlo's full solve per random data sample.",
+      "degradation_regime": "Large 1% 239Pu-density perturbation: fission source not reconverged, so EMC underestimates uncertainty.",
+      "headline_pcm": "combined nuclear-data sigma_ND about 352 pcm (analytic), 431 pcm (spherical)"
+    },
+    {
+      "paper_id": "paper2",
+      "authors_year": "Hashemi, Macian-Juan, Ohlerich (2026)",
+      "identifier": "10.1038/s41598-026-35227-9",
+      "error_budget": "numerical data-representation error from ML-compressed cross sections",
+      "mechanism": "Adaptive ML resampling thins pointwise energy grids for 23 nuclides and writes reduced OpenMC HDF5 data.",
+      "single_calc_or_efficiency": "the compressed library speeds full-core depletion by 1.22x (EPR) to 1.74x (VVER-1000) and lowers peak memory, with no separate uncertainty run",
+      "degradation_regime": "Not physical UQ; may degrade for strong absorbers, coolant boron, WMP re-enable, or extrapolated thinning.",
+      "headline_pcm": "VVER-1000 k_eff representation error mean 29.2 pcm, max 96.8 pcm"
+    },
+    {
+      "paper_id": "paper3",
+      "authors_year": "Jo, Lee (2026)",
+      "identifier": "10.1051/epjn/2025068",
+      "error_budget": "physical nuclear-data sensitivity by exact perturbation theory",
+      "mechanism": "PIFP computes perturbed-system adjoint flux in one forward run for exact k-eigenvalue change.",
+      "single_calc_or_efficiency": "a single forward run of the unperturbed system replaces direct perturbation's one run per perturbed case; 15.1x speedup on the 28-case boron sweep",
+      "degradation_regime": "the correlated-sampling estimate develops large or unbounded variance for large density perturbations",
+      "headline_pcm": "PLUS7 boron EP error 6 pcm; first-order methods err by thousands of pcm."
+    }
+  ],
+  "computed_metrics": {
+    "analytic_nubar_nd_uncertainty_pcm": 330.5,
+    "analytic_combined_nd_uncertainty_pcm": 351.9,
+    "spherical_combined_nd_uncertainty_pcm": 431.2,
+    "combined_quadrature_sum_pcm": 355.04210130630986,
+    "combined_quadrature_discrepancy_pcm": 3.1421013063098826,
+    "vver_keff_library_shift_mean_pcm": 29.21,
+    "vver_keff_library_shift_max_pcm": 96.79,
+    "vver_compression_speedup": 1.741,
+    "epr_compression_speedup": 1.217,
+    "plus7_boron_exact_pt_error_pcm": 6.0,
+    "plus7_boron_firstorder_error_pcm": 22015.0,
+    "plus7_boron_sweep_speedup": 15.1,
+    "nd_uncertainty_to_keff_shift_ratio": 12.047244094488187,
+    "exact_to_firstorder_perturbation_error_ratio": 3669.1666666666665
+  },
+  "evidence": {
+    "paper1_governing_relation": {
+      "source": "Biot, Ducru, Sobes, Lewis, Forget (2025), 10.1051/epjn/2025052",
+      "locator": "Section 3.1, Equation (2)",
+      "claim": "EMC rests on splitting the total variance of a Monte Carlo output into a statistical part and a nuclear-data part, then subtracting the statistical part to obtain the nuclear-data uncertainty in a single calculation.",
+      "value": "sigma_total^2 = sigma_stat^2 + sigma_ND^2 (Eq. 2); sigma_stat scales as 1/sqrt(N)"
+    },
+    "paper1_estimator": {
+      "source": "Biot, Ducru, Sobes, Lewis, Forget (2025), 10.1051/epjn/2025052",
+      "locator": "Section 3.2, Equations (3) to (8)",
+      "claim": "EMC runs one Monte Carlo simulation in which each batch carries a different random nuclear-data sample, estimating inner-loop (aleatoric) and outer-loop (epistemic) moments to reconstruct the output distribution.",
+      "value": "<sigma_Z^2> defines the nuclear-data variance (Eq. 6); <Sigma_Y>/N the statistical part (Eq. 7-8)"
+    },
+    "paper1_headline_uncertainty": {
+      "source": "Biot, Ducru, Sobes, Lewis, Forget (2025), 10.1051/epjn/2025052",
+      "locator": "Section 6.1, Table 4",
+      "claim": "On the analytic benchmark EMC reproduces the nuclear-data uncertainty from TMC, dominated by the average neutron multiplicity.",
+      "value": "EMC sigma_ND: nubar 330.5 pcm, chi 90.89 pcm, 239Pu density 92.54 pcm, combined 351.9 pcm"
+    },
+    "paper1_consistency_check": {
+      "source": "Biot, Ducru, Sobes, Lewis, Forget (2025), 10.1051/epjn/2025052",
+      "locator": "Section 6.1.5, Equation (11)",
+      "claim": "Summing the individually propagated nuclear-data uncertainties in quadrature reproduces the combined value to within a small discrepancy, confirming independence of the uncertainty sources.",
+      "value": "3.14 pcm residual from rounded Table 4 inputs; paper rounds the quadrature check to about 3.5 pcm"
+    },
+    "paper1_degradation_regime": {
+      "source": "Biot, Ducru, Sobes, Lewis, Forget (2025), 10.1051/epjn/2025052",
+      "locator": "Section 6.2.5 with Table 7",
+      "claim": "For a 1% density perturbation the fission source is no longer converged, so EMC shows significant discrepancies against TMC even in the total uncertainty.",
+      "value": "EMC combined sigma_ND 363.5 pcm vs TMC 426.7 pcm at sigma=0.01 (source not reconverged)"
+    },
+    "paper1_cost": {
+      "source": "Biot, Ducru, Sobes, Lewis, Forget (2025), 10.1051/epjn/2025052",
+      "locator": "Section 6.2.4 with Table 6",
+      "claim": "Fast TMC can obtain nuclear-data uncertainties about twice as fast as EMC once the inactive cycles of EMC are accounted for, although EMC reduces particle counts by one to two orders of magnitude.",
+      "value": "spherical combined times: TMC 223 min, fast TMC 22 min, EMC 20 inactive + 8 active min"
+    },
+    "paper2_headline_error": {
+      "source": "Hashemi, Macian-Juan, Ohlerich (2026), 10.1038/s41598-026-35227-9",
+      "locator": "Section Results, Table 5",
+      "claim": "Replacing the full library with the 23-nuclide ML-thinned library shifts the VVER-1000 multiplication factor by only tens of pcm over a one-year depletion; this is a numerical data-representation error, not a physical uncertainty.",
+      "value": "VVER-1000 |dk| mean 29.21 pcm, 95th 55.36 pcm, max 96.79 pcm at day 12, EOC 11.12 pcm"
+    },
+    "paper2_efficiency": {
+      "source": "Hashemi, Macian-Juan, Ohlerich (2026), 10.1038/s41598-026-35227-9",
+      "locator": "Section Results, Table 4",
+      "claim": "The compressed pointwise data speed up full-core depletion while reducing or barely changing peak memory.",
+      "value": "speed-up 1.217x (EPR, 17.81% wall-time reduction) and 1.741x (VVER-1000, 42.5%)"
+    },
+    "paper2_method_scope": {
+      "source": "Hashemi, Macian-Juan, Ohlerich (2026), 10.1038/s41598-026-35227-9",
+      "locator": "Section Amount of reduction with Table 1",
+      "claim": "Adaptive resampling retains roughly 10-50 percent of the original pointwise energy-grid points per nuclide for the 23-nuclide set while preserving thresholds and resonance structure.",
+      "value": "23 nuclides, ~6000 retained energies per nuclide; e.g. 237Np 120834 -> 6000 (5.0% retained)"
+    },
+    "paper3_governing_equation": {
+      "source": "Jo, Lee (2026), 10.1051/epjn/2025068",
+      "locator": "Section 2.1 to 2.2, Equation (7) and Equation (18)",
+      "claim": "The exact k-eigenvalue change is the inner product of the perturbed-system adjoint flux with the perturbed operator times the source; PIFP supplies that perturbed adjoint flux from one forward run.",
+      "value": "Delta k / k2 = <phi2*, lambda1 Delta H S1> / <phi2*, lambda1 (H1 + Delta H) S1>"
+    },
+    "paper3_accuracy_result": {
+      "source": "Jo, Lee (2026), 10.1051/epjn/2025068",
+      "locator": "Section 3.3 with Figure 6",
+      "claim": "On the PLUS7 soluble-boron sweep the exact-perturbation method stays accurate to a few pcm even at 5000 ppm, whereas first-order methods are off by thousands to tens of thousands of pcm; differential operator sampling (DOS) is the worst at -22015 pcm and even adjoint-weighted AWP(DOS) is -2246 pcm.",
+      "value": "EP error 6 pcm at 5000 ppm (max 14); DOS -22015 pcm, AWP(DOS) -2246 pcm, AWP(CS) 9481 pcm"
+    },
+    "paper3_cost": {
+      "source": "Jo, Lee (2026), 10.1051/epjn/2025068",
+      "locator": "Section 3.3",
+      "claim": "The exact-perturbation method needs a single forward run where direct perturbation needs one base run plus one per perturbed case, giving a large speed-up.",
+      "value": "15.1x speed-up over direct perturbation on the 28-case boron sweep (0.50 vs 7.54 h); 31.7x on the larger 240-case multi-parameter study"
+    }
+  }
+}

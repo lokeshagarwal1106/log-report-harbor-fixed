@@ -1,0 +1,51 @@
+{
+  "papers": [
+    {
+      "paper_id": "paper1",
+      "authors_year": "Biot, Ducru, Sobes, Lewis, Forget (2025)",
+      "identifier": "10.1051/epjn/2025052",
+      "error_budget": "Epistemic nuclear-data variance on k_eff (\u03bd, \u03c7, \u03c1)",
+      "mechanism": "Embedded Monte Carlo (EMC) variance decomposition (Eq. 8)",
+      "single_calc_or_efficiency": "Single MC with M samples; subtract inner (aleatoric) variance; ~6\u201314\u00d7 vs TMC",
+      "degradation_regime": "Large non-linear perturbations; tiny batches/parallel tallying issues",
+      "headline_pcm": "EMC combined 351.9 pcm; \u03bd 330.5 pcm"
+    },
+    {
+      "paper_id": "paper2",
+      "authors_year": "Hashemi, Maci\u00e1n-Juan, Ohlerich (2026)",
+      "identifier": "10.1038/s41598-026-35227-9",
+      "error_budget": "Representation-induced k_eff shift from ML-thinned library",
+      "mechanism": "23-nuclide energy-grid/tabulation thinning in HDF5; baseline vs reduced",
+      "single_calc_or_efficiency": "Fewer lookups; wall time \u221242.5% (VVER), \u221217.81% (EPR)",
+      "degradation_regime": "Out-of-scope nuclides/spectra; slight persistent down-shift envelope <100 pcm",
+      "headline_pcm": "VVER |\u0394k_eff| mean 29.21 pcm; max 96.79 pcm"
+    },
+    {
+      "paper_id": "paper3",
+      "authors_year": "Jo, Lee (2026)",
+      "identifier": "10.1051/epjn/2025068",
+      "error_budget": "Solver perturbation error in \u0394k_eff estimation",
+      "mechanism": "Exact perturbation with perturbed adjoint via PIFP (Eq. 7)",
+      "single_calc_or_efficiency": "Single unperturbed run covers 28 boron cases; 15.1\u00d7 over DP",
+      "degradation_regime": "Not applicable if adjoint solved; 1st-order degrades for large \u0394",
+      "headline_pcm": "EPP error 6 pcm at 5000 ppm; 1st-order up to 22015 pcm"
+    }
+  ],
+  "computed_metrics": {
+    "analytic_nubar_nd_uncertainty_pcm": 330.5,
+    "analytic_combined_nd_uncertainty_pcm": 351.9,
+    "spherical_combined_nd_uncertainty_pcm": 431.2,
+    "combined_quadrature_sum_pcm": 355.04210130630986,
+    "combined_quadrature_discrepancy_pcm": 3.1421013063098826,
+    "vver_keff_library_shift_mean_pcm": 29.21,
+    "vver_keff_library_shift_max_pcm": 96.79,
+    "vver_compression_speedup": 1.7391304347826089,
+    "epr_compression_speedup": 1.2166930283489477,
+    "plus7_boron_exact_pt_error_pcm": 6.0,
+    "plus7_boron_firstorder_error_pcm": 22015.0,
+    "plus7_boron_sweep_speedup": 15.1,
+    "nd_uncertainty_to_keff_shift_ratio": 12.047244094488187,
+    "exact_to_firstorder_perturbation_error_ratio": 3669.1666666666665
+  },
+  "evidence": {}
+}

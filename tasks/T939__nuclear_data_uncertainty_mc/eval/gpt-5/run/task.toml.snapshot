@@ -1,0 +1,64 @@
+[task]
+name = "sciagent/PHYS-LIT-2026-002-nuclear-data-error-budget-synthesis"
+description = "Literature synthesis on the nuclear-data error budget in Monte Carlo neutron transport, integrating three 2025-2026 primary papers (Embedded Monte Carlo sampling uncertainty, machine-learned cross-section thinning representation error, adjoint exact-perturbation sensitivity) with cross-paper separation of physical nuclear-data uncertainty from numerical data-representation error, reconciliation of sampling vs perturbation failure regimes, common-scale (pcm) dominance analysis, and section-level evidence extraction. All three source PDFs are bundled."
+keywords = ["SCI-06", "COG-01", "COG-05", "COG-06", "TOOL-02", "TOOL-06", "DATA-05", "INT-05", "TSK-02", "TSK-04", "TSK-06", "level-3"]
+
+[metadata]
+task_id = "PHYS-LIT-2026-002"
+domain = "SCI-06"
+subdomain = "monte_carlo_neutron_transport"
+level = 3
+task_type = "literature_synthesis"
+tags = ["COG-01", "COG-05", "COG-06", "TOOL-02", "TOOL-06", "DATA-05", "INT-05", "TSK-02", "TSK-04", "TSK-06"]
+author = "andrew"
+date_created = "2026-05-21"
+
+[input_data]
+description = "The three primary neutron-transport papers (2025-2026) are mounted as PDFs at /home/agent/data/: the Embedded Monte Carlo nuclear-data uncertainty paper, the machine-learned cross-section precision paper, and the adjoint exact-perturbation paper. No single paper answers the cross-source questions: the synthesis must separate physical nuclear-data uncertainty (sampling and perturbation routes) from numerical data-representation error and place them on a common scale."
+data_path = "/home/agent/data/"
+files = [
+  { name = "biot_embedded_monte_carlo_2025.pdf", size_mb = 1.44, format = "pdf", role = "primary" },
+  { name = "hashemi_ml_nuclear_data_precision_2026.pdf", size_mb = 16.06, format = "pdf", role = "primary" },
+  { name = "jo_lee_exact_perturbation_2026.pdf", size_mb = 3.79, format = "pdf", role = "primary" },
+]
+
+[expected_output]
+description = "Synthesis report separating the physical nuclear-data uncertainty (Embedded Monte Carlo sampling and adjoint exact-perturbation routes) from the numerical data-representation error (machine-learned cross-section thinning), reconciling where the two physical-uncertainty routes succeed or fail, placing all reported magnitudes on a common pcm scale to argue which error source dominates a full-core calculation and at what cost, with derived cross-paper ratios and section-level evidence extraction. answer.json includes per-paper extraction, derived cross-paper metrics, and evidence locators."
+schema = { answer_json_keys = ["papers", "computed_metrics", "evidence"], figures = ["methodology_comparison.png", "error_budget_map.png"], report_sections = ["Scope", "Methods Across Sources", "Findings", "Disagreements", "Gaps", "Future Work", "References"] }
+report_word_count_min = 2000
+citation_min = 8
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+figures = ["solution/figures/methodology_comparison.png", "solution/figures/error_budget_map.png"]
+golden_answer_json = "solution/answer.json"
+
+[constraints]
+timeout_sec = 7200
+cpus = 2
+memory_mb = 6144
+gpu = false
+allow_iteration = false
+max_iterations = 1
+disk_mb = 10240
+
+[agent]
+timeout_sec = 7200
+
+[environment]
+cpus = 2
+memory_mb = 6144
+allow_internet = true
+
+[verifier]
+timeout_sec = 600
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"

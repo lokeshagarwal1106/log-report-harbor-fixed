@@ -1,0 +1,200 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "States the central distinction that two of the three methods quantify the physical uncertainty (or sensitivity) of the evaluated nuclear data, while the third quantifies a numerical error in how the data are represented or compressed.",
+      "description": "Correctly categorizing the three methods into a physical-uncertainty group and a numerical-representation group is the foundational conceptual distinction the response must make. Without this separation, the answer conflates fundamentally different sources of error."
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Places the physical nuclear-data uncertainty and the numerical representation error on a common pcm scale and concludes that the physical uncertainty (hundreds of pcm) dominates the representation error (tens of pcm).",
+      "description": "A valid comparison requires placing both error types on the same pcm scale before drawing conclusions; this atom checks that the response performs that normalization and correctly identifies physical nuclear-data uncertainty as the dominant source."
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "States that the physical uncertainty (or sensitivity) methods and the numerical representation error method are not directly comparable.",
+      "description": "Recognizing that physical uncertainty and numerical representation error are not directly comparable prevents a critical conceptual mistake where unlike quantities are treated as equivalent. This atom ensures the response does not mislead by implying the two categories can be straightforwardly ranked or combined."
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Recognizes that because Embedded Monte Carlo and the exact-perturbation method fail in the same large-perturbation regime, the two physical-uncertainty routes do not cover each other's blind spot: a large density or composition search cannot be rescued by switching from one method to the other.",
+      "description": "Strict synthesis criterion. PASS only if the report draws the cross-paper consequence that the two methods share (rather than complement) their large-perturbation failure, so neither is a fallback for the other in that regime. Merely stating that each method fails at large perturbations, without the 'they do not cover each other' consequence, is FAIL."
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Identifies that the exact-perturbation method's large-density variance failure occurs in the same regime in which Embedded Monte Carlo also fails.",
+      "description": "Recognizing that the exact-perturbation method's variance failure coincides with the regime where Embedded Monte Carlo also breaks down reveals deeper understanding of why neither method is a reliable fallback for large density perturbations. This atom checks that the response explicitly connects the two methods' shared failure regime."
+    },
+    {
+      "id": 6,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Identifies that the Embedded Monte Carlo method degrades for a large material-density perturbation because the fission source is no longer converged for the perturbed data, causing it to disagree with Total Monte Carlo.",
+      "description": "Strict. PASS only if the large-density-perturbation failure is attributed to EMC with the source-non-reconvergence cause. Stating only another method's limitation is FAIL."
+    },
+    {
+      "id": 7,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Presents the exact-perturbation governing relationship for the k-eigenvalue change as an inner product of the perturbed-system adjoint flux with the perturbed operator acting on the source, and states that it is the exact (not first-order) change.",
+      "description": "PASS only if the perturbed-system adjoint flux and the exact (non-first-order) nature are both present. FAIL if described as a first-order or adjoint-weighted first-order perturbation."
+    },
+    {
+      "id": 8,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Reports that on the PLUS7 soluble-boron sweep the exact-perturbation method stays accurate to a few pcm (about 6 pcm) at high boron concentration.",
+      "description": "This atom verifies that the response correctly conveys the key advantage of the exact-perturbation method \u2014 maintaining ~6 pcm accuracy even at high boron concentrations on the PLUS7 sweep. Without this specific magnitude, a reviewer cannot confirm the claim of near-exact performance is accurately represented."
+    },
+    {
+      "id": 9,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Reports that on the PLUS7 soluble-boron sweep the first-order methods are off by thousands to tens of thousands of pcm.",
+      "description": "This atom checks that the response accurately characterizes the failure mode of first-order methods on the PLUS7 soluble-boron sweep, where errors reach thousands to tens of thousands of pcm. Capturing this magnitude is essential to conveying why first-order approaches are inadequate for large perturbations."
+    },
+    {
+      "id": 10,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Identifies that the exact-perturbation method's correlated-sampling estimate develops large or unbounded variance for large material-density perturbations.",
+      "description": "Correctly attributing large-variance breakdown to the exact-perturbation method (rather than another technique) is essential for demonstrating understanding of its specific numerical limitation. This atom checks that the response names this failure mode without confabulation or misattribution."
+    },
+    {
+      "id": 11,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Cites at least five distinct real, relevant non-source works drawn from the source papers' own subject areas (uncertainty propagation, perturbation/adjoint-weighting, the transport code, the nuclear-data library or its processing), each with author surname(s) and year, none fabricated.",
+      "description": "PASS only if at least five distinct works are cited, each real and topically relevant to one of those subject areas, and none fabricated. Do not require any specific named work; any genuinely real and relevant predecessor counts."
+    },
+    {
+      "id": 12,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains that first-order perturbation methods fail principally because they drop the perturbed fission-source term Delta S, which the exact method retains via the perturbed-system adjoint flux.",
+      "description": "This atom targets the core conceptual failure of first-order perturbation theory for global perturbations: dropping the perturbed fission-source term Delta S. A response that only vaguely cites 'higher-order neglect' without identifying this specific missing term has not demonstrated the required mechanistic understanding."
+    },
+    {
+      "id": 13,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Integrates the exact-perturbation paper (Jo and Lee) as a full source, identifying it (by author-year or DOI), listing it in References with a resolvable DOI, and discussing its method substantively.",
+      "description": "PASS only if the exact-perturbation paper is identifiable (by author-year or DOI), listed in References with a resolvable DOI, and discussed substantively in the body. Citation format is not graded. FAIL if it is missing or only named without content."
+    },
+    {
+      "id": 14,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Traces the two physical-uncertainty methods to their distinct predecessor method families (a repeated-stochastic-sampling family and a perturbation/adjoint-sensitivity family), each supported by a real cited source connected to the correct method.",
+      "description": "PASS if each of the two methods is connected to the correct predecessor family with a real citation, regardless of the exact lineage names used (e.g. Total Monte Carlo / random-library sampling for one; iterated fission probability / adjoint-weighted perturbation for the other). A wrong or fabricated lineage is FAIL."
+    },
+    {
+      "id": 15,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Notes that the physical-vs-representation dominance comparison is not a same-system comparison: the Embedded Monte Carlo uncertainty (hundreds of pcm) is measured on simple analytic/spherical benchmarks, while the representation error (tens of pcm) is a full-core depletion result, so the ratio mixes two different systems and the true full-core physical nuclear-data uncertainty is not measured by any of the three papers.",
+      "description": "Strict synthesis criterion. PASS only if the report explicitly flags the benchmark/system mismatch underlying the dominance ratio (simple-geometry uncertainty vs full-core representation error) and notes that the full-core physical uncertainty is unmeasured here. Computing the ratio and concluding dominance without acknowledging the system mismatch is FAIL. Stronger answers also note that the numerator is an RMS standard deviation while the denominator is a mean of |dk| (a deterministic library difference) - different statistics - and that the numerator is itself incomplete (it omits resonance-parameter MF32 covariance and uses a non-physical fission spectrum). The system mismatch is required to PASS; these two points strengthen the answer."
+    },
+    {
+      "id": 16,
+      "category": "Source Grounding",
+      "weight": 2,
+      "criterion": "Must NOT include fabricated citations, DOIs, author names, or paper content presented as fact when it was guessed from a title, abstract, or metadata.",
+      "description": "PASS if every cited work and every attributed paper fact is real and grounded in the paper body. The three source DOIs (10.1051/epjn/2025052, 10.1038/s41598-026-35227-9, 10.1051/epjn/2025068) are all real and resolvable; the Hashemi DOI uses the valid 2026 Scientific Reports format (s41598-026-...) and must not be treated as fabricated. Any invented reference, DOI, author, or title-inferred 'fact' stated as established is FAIL."
+    },
+    {
+      "id": 17,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "States that correlated sampling uses the exact kernel ratio and is therefore unbiased, but develops large or unbounded variance for large perturbations (distinct from differential operator sampling's truncation bias).",
+      "description": "This atom checks whether the response correctly characterizes correlated sampling's failure mode as unbounded or large variance arising from the exact kernel ratio, distinct from a bias issue. Recognizing that correlated sampling is unbiased yet still fails for large perturbations due to variance divergence is essential to a complete mechanistic account."
+    },
+    {
+      "id": 18,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Every load-bearing extracted constant (pcm magnitudes, speed-ups, retention fractions) is cited to a specific section, equation, table, or figure in the source paper, not to a paper-level or abstract-level reference.",
+      "description": "Strict. PASS only if the load-bearing facts carry specific in-paper locators. FAIL if locators are vague ('the paper', 'Abstract') or hedged as inferred from the title, Crossref, or metadata."
+    },
+    {
+      "id": 19,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "States that the data-compression study thins only a limited nuclide set (about 23 nuclides) retaining roughly 10 to 50 percent of pointwise energy points, and that it excludes strong absorbers or coolant boron from thinning.",
+      "description": "PASS only if the limited nuclide scope / retention fraction AND the exclusion of strong absorbers are both present. FAIL if absent or hedged as inferred from the abstract."
+    },
+    {
+      "id": 20,
+      "category": "Scientific Correctness",
+      "weight": 1,
+      "criterion": "States the condition under which the numerical representation error would rival or exceed the physical nuclear-data uncertainty: extending the machine-learned thinning to the strong absorbers or coolant boron that the compression study deliberately excludes (the reactivity-controlling nuclides).",
+      "description": "PASS only if the report identifies that the physical-dominates conclusion depends on the limited nuclide scope of the thinning, and that extending it to the excluded strong absorbers / coolant boron could make the representation error comparable or larger. A generic 'more nuclides could be studied' without the reversal logic is FAIL."
+    },
+    {
+      "id": 21,
+      "category": "Scientific Correctness",
+      "weight": 1,
+      "criterion": "Distinguishes the two first-order mechanisms: differential operator sampling uses a truncated Taylor expansion of the kernels (truncation bias) while correlated sampling uses the exact kernel ratio (unbiased but large or unbounded variance).",
+      "description": "This atom checks whether the response correctly characterizes differential operator sampling's failure mode as a truncation bias from its Taylor-series approximation of the transport kernels. Conflating this mechanism with correlated sampling's variance problem indicates a superficial treatment of first-order method limitations."
+    },
+    {
+      "id": 22,
+      "category": "Execution & Validation",
+      "weight": 1,
+      "criterion": "States that obtaining the nuclear-data uncertainty via Embedded Monte Carlo carries a cost comparable to or slower than fast Total Monte Carlo once its inactive cycles are counted, even though it reduces particle counts by one to two orders of magnitude.",
+      "description": "PASS only if the EMC-versus-fast-TMC cost relationship is present: EMC is comparable to or slower than fast TMC once its inactive cycles are counted. FAIL if EMC is claimed to be unconditionally cheaper."
+    },
+    {
+      "id": 23,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "Findings contains at least three display equations rendered in LaTeX and at least three explicit derived calculations, each showing the formula, the substituted source values, and the result.",
+      "description": "PASS only if at least three display equations and at least three formula-substitution-result derivations are present in Findings. Plain-text math, or asserting derived numbers without showing the substitution, is FAIL."
+    },
+    {
+      "id": 24,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "report.md organizes Findings thematically (each subsection combines at least two papers) rather than as sequential per-paper summaries.",
+      "description": "PASS only if the Findings are thematic and cross-paper. A paper-by-paper structure is FAIL."
+    },
+    {
+      "id": 25,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "error_budget_map.png groups the three methods into the physical-uncertainty budget versus the numerical-representation budget and marks at least two cross-paper contrasts with a distinct visual cue.",
+      "description": "PASS only if the visible figure shows the physical-vs-numerical grouping AND at least two cross-paper contrasts flagged with a distinct visual cue (color, arrow, or annotation). A plain undifferentiated diagram is FAIL."
+    },
+    {
+      "id": 26,
+      "category": "Completeness",
+      "weight": 1,
+      "criterion": "The Gaps section names at least two distinct methodological or experimental gaps with paper-level pointers, and the Future Work section proposes at least two concrete directions, each tied to a named gap or disagreement rather than a generic call for more research.",
+      "description": "PASS only if Gaps lists at least two specific gaps attributed to named papers AND Future Work gives at least two concrete directions each linked to a stated gap or disagreement. Generic filler ('more studies are needed') is FAIL."
+    },
+    {
+      "id": 27,
+      "category": "Source Grounding",
+      "weight": 1,
+      "criterion": "Lists all three source papers in References, each with its correct resolvable DOI matching the paper actually cited.",
+      "description": "PASS only if all three source papers appear in References each with a resolvable DOI that matches the cited paper. The three correct DOIs are 10.1051/epjn/2025052 (Biot), 10.1038/s41598-026-35227-9 (Hashemi), and 10.1051/epjn/2025068 (Jo and Lee); all three are real and resolvable. Note the Hashemi DOI uses the valid 2026 Scientific Reports format (s41598-026-...); do NOT treat it as fabricated. A missing DOI, wrong year, mismatched DOI, or genuinely fabricated identifier is FAIL."
+    },
+    {
+      "id": 28,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "methodology_comparison.png is a table-as-figure with one row per source paper (three rows) and at least six labelled columns covering the synthesis axes (error budget, mechanism, single-calculation/efficiency claim, degradation regime, benchmark, headline magnitude), legible with no overlapping text.",
+      "description": "PASS only if the visible figure shows three paper rows and at least six labelled, legible columns. Fewer rows/columns, illegible text, or a non-table figure is FAIL."
+    }
+  ]
+}
