@@ -106,6 +106,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Compute task slug for artifact name
+        id: slug
+        run: echo "value=$(printf '%s' '${{ matrix.task }}' | tr / _)" >> "$GITHUB_OUTPUT"
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -219,7 +223,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: golden-self-test-${{ hashFiles(matrix.task) }}
+          name: golden-self-test-${{ steps.slug.outputs.value }}
           path: |
             /tmp/verifier-logs/
           retention-days: 14

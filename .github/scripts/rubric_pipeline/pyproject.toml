@@ -1,0 +1,35 @@
+[tool.poetry]
+name = "rubric_pipeline"
+version = "0.1.0"
+description = "Rubric refinement + scoring pipeline for scicode-style scientific agent tasks"
+authors = []
+packages = [{include = "rubric_pipeline"}]
+include = ["rubric_pipeline/prompts/*.md"]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+anthropic = "^0.40"
+tomli = {version = "^2.0", python = "<3.11"}
+
+[tool.poetry.extras]
+openrouter = ["openai"]
+pdf = ["pymupdf"]
+
+[tool.poetry.group.openrouter]
+optional = true
+
+[tool.poetry.group.openrouter.dependencies]
+openai = "^1.40"
+
+[tool.poetry.group.pdf]
+optional = true
+
+[tool.poetry.group.pdf.dependencies]
+pymupdf = "^1.24"
+
+[tool.poetry.scripts]
+rubric-pipeline = "rubric_pipeline.orchestrator:main"
+
+[build-system]
+requires = ["poetry-core>=1.5"]
+build-backend = "poetry.core.masonry.api"

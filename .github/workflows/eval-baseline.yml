@@ -18,7 +18,7 @@ concurrency:
 
 on:
   workflow_run:
-    workflows: ["Validate Task Structure"]
+    workflows: ["Auto QC"]
     types: [completed]
 
   workflow_dispatch:
@@ -36,11 +36,11 @@ jobs:
   detect-eligible:
     name: Detect eligible tasks
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    # Only run when triggered by a SUCCESSFUL Validate Task Structure run on
-    # a real PR. If validate failed, eval is blocked.
+    # Trigger only on a PR-driven Auto QC completion. Auto QC's phase jobs
+    # use continue-on-error, so workflow_run.conclusion is always success;
+    # eligibility checks below gate on docker outcome + inputs-changed.
     if: >
       github.event_name == 'workflow_run' &&
-      github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request_target'
     outputs:
       tasks:     ${{ steps.find.outputs.tasks }}
@@ -82,47 +82,113 @@ jobs:
           ref: ${{ steps.ctx.outputs.head_sha }}
           fetch-depth: 0
 
+      - name: Download Auto QC phase-2 artifacts (docker outcome)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/autoqc-phase2
+          UPSTREAM_RUN_ID=$(jq -r '.workflow_run.id // empty' "$GITHUB_EVENT_PATH")
+          if [ -n "$UPSTREAM_RUN_ID" ]; then
+            gh run download "$UPSTREAM_RUN_ID" --repo "${{ github.repository }}" \
+              --dir /tmp/autoqc-phase2 --pattern 'auto-qc-phase-2-*' 2>/dev/null || \
+              echo "::warning::no phase-2 artifacts available; docker gate will skip"
+          fi
+          find /tmp/autoqc-phase2 -name 'phase-2.json' -print | head -20
+
       - name: Find eligible tasks
         id: find
+        env:
+          # Model slugs as they land on disk (model_safe = re.sub '[^a-zA-Z0-9._-]' '-' model);
+          # keep in lock-step with the baseline matrix below.
+          TRACKED_MODELS: "gpt-5 claude-sonnet-4-6"
         run: |
           set -uo pipefail
           BASE="${{ steps.ctx.outputs.base_sha }}"
           HEAD="${{ steps.ctx.outputs.head_sha }}"
-          CHANGED=$(git diff --name-only "$BASE...$HEAD" \
-            | grep '^tasks/' \
-            | grep -v '^tasks/_template/' \
-            | grep -v '/eval/' \
-            | grep -vE '^tasks/[^/]+/tests/synth/' \
-            || true)
-          if [ -z "$CHANGED" ]; then
-            echo "No eval-affecting task files changed"
+
+          if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+            echo "::error::could not resolve base/head SHA — skipping all tasks"
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
-            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
+            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # 3-dot diff needs BASE (and ancestors back to merge-base) locally.
+          git fetch --no-tags origin "$BASE" || true
 
-          # Validate Task Structure already gated this; re-running the
-          # preflight here is a belt-and-suspenders safety net — if it fails
-          # something has drifted since validate ran (rare).
+          # Eval-affecting paths only: agent-visible inputs (instruction.md,
+          # task.toml, environment/, data/). solution/ + tests/ are NOT
+          # agent-visible and don't invalidate eval results.
+          CHANGED_INPUTS=$(git diff --name-only "$BASE...$HEAD" \
+            | grep '^tasks/' \
+            | grep -v '^tasks/_template/' \
+            | grep -E '/(instruction\.md|task\.toml|environment/|data/)' \
+            | grep -vE '^tasks/[^/]+/tests/synth' \
+            | grep -v '/eval/' \
+            || true)
+
+          # Build set of tasks with eval-affecting changes
+          TASKS_WITH_INPUT_CHANGES=$(echo "$CHANGED_INPUTS" \
+            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u)
+
+          # All changed task dirs (any file) — used to find NEW tasks without
+          # prior eval runs.
+          ALL_CHANGED_TASKS=$(git diff --name-only "$BASE...$HEAD" \
+            | grep '^tasks/' \
+            | grep -v '^tasks/_template/' \
+            | sed 's|^\(tasks/[^/]*\)/.*|\1|' \
+            | sort -u || true)
+
           KEEP=()
-          for DIR in $(echo "$CHANGED" | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u); do
+          for DIR in $ALL_CHANGED_TASKS; do
+            # Gate 1: docker built? Skip if phase-2 says dockerfile_builds failed.
+            DOCKER_OK="unknown"
+            for P2 in $(find /tmp/autoqc-phase2 -name 'phase-2.json' 2>/dev/null); do
+              MATCH=$(jq -r --arg D "$DIR" '
+                .results[]?
+                | select(.layer_name == "environment_docker")
+                | select((.task_dir | endswith($D)) or (.task_dir | endswith($D + "/")))
+                | (.checks[]? | select(.name == "dockerfile_builds") | .passed)
+              ' "$P2" 2>/dev/null | head -1)
+              if [ "$MATCH" = "true" ]; then DOCKER_OK="true"; break; fi
+              if [ "$MATCH" = "false" ]; then DOCKER_OK="false"; fi
+            done
+            if [ "$DOCKER_OK" = "false" ]; then
+              echo "  skip $DIR: dockerfile_builds failed in Phase 2"
+              continue
+            fi
+
+            # Gate 2: changed inputs OR no prior eval for at least one model.
+            HAS_INPUT_CHANGE="false"
+            for T in $TASKS_WITH_INPUT_CHANGES; do
+              [ "$T" = "$DIR" ] && HAS_INPUT_CHANGE="true" && break
+            done
+
+            MISSING_ANY_MODEL="false"
+            for MODEL in $TRACKED_MODELS; do
+              if [ ! -f "$DIR/eval/$MODEL/reward.txt" ]; then
+                MISSING_ANY_MODEL="true"; break
+              fi
+            done
+
+            if [ "$HAS_INPUT_CHANGE" = "false" ] && [ "$MISSING_ANY_MODEL" = "false" ]; then
+              echo "  skip $DIR: eval already exists for all models and no eval-affecting inputs changed"
+              continue
+            fi
+
+            # Belt-and-suspenders preflight (sanity check Auto QC didn't drift).
             TMP=$(mktemp)
             if bash .github/scripts/eval_baseline/validate_runnable.sh "$DIR" > "$TMP" 2>&1; then
-              REASON=$(tail -1 "$TMP")
-              echo "  eligible: $DIR ($REASON)"
+              echo "  eligible: $DIR (inputs_changed=$HAS_INPUT_CHANGE, missing_models=$MISSING_ANY_MODEL)"
               KEEP+=("$DIR")
             else
-              REASON=$(tail -1 "$TMP")
-              echo "::error::Validate Task Structure passed for $DIR but preflight here failed: $REASON"
-              echo "  Refusing to silently skip — failing the run."
-              rm -f "$TMP"
-              exit 1
+              echo "::warning::$DIR failed runnable preflight; skipping"
             fi
             rm -f "$TMP"
           done
 
           if [ ${#KEEP[@]} -eq 0 ]; then
-            echo "No changed tasks pass the runnable preflight"
+            echo "No eligible tasks (none changed inputs + missing models, or all docker-failed)"
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
             echo 'tasks=[]' >> "$GITHUB_OUTPUT"
             exit 0
@@ -161,10 +227,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # Check out the PR HEAD so commits land on the right branch.
-          # In workflow_run context, the PR head ref comes from the upstream
-          # validate run; workflow_dispatch falls back to the manual ref.
-          ref: ${{ needs.detect-eligible.outputs.head_ref || github.ref_name }}
+          # Check out by SHA, not branch name — fork-PR branches don't exist
+          # in the base repo. The commit-back step (gated on same-repo PRs)
+          # uses head_ref separately to know which branch to push to.
+          ref: ${{ needs.detect-eligible.outputs.head_sha || github.ref_name }}
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -234,23 +300,26 @@ jobs:
             "${{ matrix.agent.model }}"
 
       - name: Commit baseline back to PR head branch
-        # Fork PRs can't be pushed to from the base repo, so skip the
-        # commit-back for them — the artifact upload below still preserves
-        # the run for reviewers.
-        if: |
-          github.event_name == 'workflow_dispatch' ||
-          (github.event.workflow_run.head_repository.full_name == github.repository)
+        # Only commit-back on workflow_run from same-repo PRs:
+        #   - Fork PRs: can't push from base repo, artifact preserves the run.
+        #   - workflow_dispatch: ambiguous target (could land on main); rely
+        #     on the artifact and let the operator commit explicitly.
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ needs.detect-eligible.outputs.head_ref }}
+          BRANCH:   ${{ needs.detect-eligible.outputs.head_ref }}
         run: |
+          set -uo pipefail
+          if [ -z "$BRANCH" ]; then
+            echo "::error::workflow_run trigger without head_ref — should be impossible"
+            exit 1
+          fi
+
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # `echo "$x" | tr -c ...` was buggy: echo's trailing newline is NOT
-          # in the keep-class so `tr -c` mapped it to `-`, producing e.g.
-          # "gpt-5-" instead of "gpt-5". Use printf (no trailing newline) so
-          # MODEL_SAFE matches what run_baseline.sh wrote.
+          # printf (not echo) — echo's trailing newline isn't in tr's keep-class
+          # so it'd map to "-" and produce e.g. "gpt-5-" instead of "gpt-5".
           MODEL_SAFE=$(printf '%s' "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
           PATH_TO_COMMIT="${{ matrix.task }}/eval/${MODEL_SAFE}/"
 
@@ -268,17 +337,35 @@ jobs:
           git commit -m "baseline eval: ${{ matrix.task }} on ${{ matrix.agent.model }}" \
                      -m "Generated by eval-baseline workflow run ${{ github.run_id }}"
 
-          # Rebase-and-push pattern survives serial commits from sibling matrix entries
-          # (max-parallel=1 already serializes, but defend against rerun-races anyway).
+          # Rebase-and-push survives concurrent sibling matrix pushes.
+          # Abort half-rebases on conflict so we never push a broken tree.
+          # Use FETCH_HEAD (set by git fetch) instead of origin/$BRANCH —
+          # checkout@v4 with ref:<sha> may not configure the branch refspec.
+          PUSHED=false
           for ATTEMPT in 1 2 3; do
-            git pull --rebase origin "$BRANCH" || true
+            if ! git fetch origin "$BRANCH"; then
+              echo "fetch failed (attempt $ATTEMPT)"
+              sleep $((ATTEMPT * 3))
+              continue
+            fi
+            if ! git rebase FETCH_HEAD; then
+              echo "rebase conflict (attempt $ATTEMPT); aborting and retrying"
+              git rebase --abort || true
+              sleep $((ATTEMPT * 3))
+              continue
+            fi
             if git push origin "HEAD:$BRANCH"; then
               echo "pushed on attempt $ATTEMPT"
+              PUSHED=true
               break
             fi
-            echo "push failed (attempt $ATTEMPT), retrying after fetch"
+            echo "push failed (attempt $ATTEMPT)"
             sleep $((ATTEMPT * 3))
           done
+          if [ "$PUSHED" != "true" ]; then
+            echo "::error::failed to push baseline for ${{ matrix.task }} / ${{ matrix.agent.model }} after 3 attempts"
+            exit 1
+          fi
 
       - name: Upload run artifact (debug copy)
         if: always()

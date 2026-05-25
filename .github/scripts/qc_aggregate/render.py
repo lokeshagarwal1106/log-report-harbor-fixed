@@ -1,79 +1,68 @@
 #!/usr/bin/env python3
-"""Render the sticky QC-aggregate PR comment from collected run statuses +
-downloaded artifacts. Reads inputs from disk, prints the comment body to
-stdout. Designed to be invoked from qc-aggregate.yml.
+"""Render the sticky QC-aggregate PR comment.
 
-Inputs (paths via CLI or env):
-    --runs       /tmp/qc/runs.json           # list of {name, conclusion, status, url, run_id, ...}
-    --artifacts  /tmp/qc/artifacts/<wf_file>/...  # downloaded artifacts per workflow
-    --prev-body  /tmp/qc/prev_body.md         # existing comment body (for history extraction)
-    --head-sha   <SHA>
-    --pr-number  <N>
-    --max-history 5                          # number of previous revisions to keep collapsed at bottom
-
-Output: prints markdown to stdout (the comment body).
+Reads auto_qc JSON artifacts + cohabit workflow run statuses, prints
+markdown to stdout. Invoked from qc-aggregate.yml after each upstream
+workflow_run event.
 """
 from __future__ import annotations
-import argparse, datetime as dt, json, re, sys, html
+
+import argparse
+import datetime as dt
+import json
+import re
 from pathlib import Path
+from typing import Any
 
 MARKER = "<!-- mercor-qc-aggregate -->"
 
-# ──────────────────────────────────────────────────────────────────────────────
-# Status icons / strings
-# ──────────────────────────────────────────────────────────────────────────────
-def emoji(status: str, conclusion: str) -> str:
-    """Icon derived from the workflow run's status + conclusion."""
+STAGE_ORDER = ("sourcing", "instruction", "environment", "solution", "tests", "integration")
+STAGE_LABEL = {
+    "sourcing": "Sourcing",
+    "instruction": "Instruction",
+    "environment": "Environment",
+    "solution": "Solution",
+    "tests": "Tests",
+    "integration": "Integration",
+}
+
+VERDICT_ICON = {
+    "APPROVE": "✅",
+    "NEEDS_REVIEW": "🔧",
+    "REJECT": "❌",
+    "SKIPPED": "⏸",
+    "ERROR": "⚠️",
+    "PENDING": "🟡",
+}
+
+
+SEMANTIC_GATE_WORKFLOWS = frozenset({"Golden Self-Test", "Determinism Check"})
+
+
+def workflow_icon(name: str, status: str, conclusion: str) -> str:
+    """Status icon for a cohabit workflow run. SEMANTIC_GATE_WORKFLOWS hard-fail
+    on substantive issues so workflow exit == semantic verdict; everything else
+    only tells you the job ran, not whether the result is good."""
     if status == "missing":
-        return "⬜️ —"
+        return "⬜ —"
     if status != "completed":
         return f"🟡 {status}"
+    if name in SEMANTIC_GATE_WORKFLOWS:
+        return {
+            "success": "✅ PASS",
+            "failure": "❌ FAIL",
+            "cancelled": "⚪ cancelled",
+            "skipped": "⏭ skipped",
+            "timed_out": "⏱ timeout",
+        }.get(conclusion, f"❓ {conclusion}")
     return {
-        "success":   "✅ PASS",
-        "failure":   "❌ FAIL",
+        "success": "✓ ran",
+        "failure": "❌ job failed",
         "cancelled": "⚪ cancelled",
-        "skipped":   "⏭ skipped",
-        "neutral":   "🔵 neutral",
+        "skipped": "⏭ skipped",
         "timed_out": "⏱ timeout",
-        "action_required": "⚠️ action required",
     }.get(conclusion, f"❓ {conclusion}")
 
-
-def emoji_for_verdict(verdict: str | None) -> str | None:
-    """Icon derived from an artifact's semantic verdict (overrides workflow
-    exit code for advisory workflows). Returns None if the verdict string
-    isn't recognised — caller falls back to the workflow-status emoji."""
-    if not verdict:
-        return None
-    v = verdict.strip().upper()
-    return {
-        "PASS":              "✅ PASS",
-        "PASS_TASKER":       "✅ PASS_TASKER",
-        "PASS_REVIEWER":     "✅ PASS_REVIEWER",
-        "NEEDS_REVISION":    "🔧 NEEDS_REVISION",
-        "REJECT":            "❌ REJECT",
-        "FAIL":              "❌ FAIL",
-        "NEUTRAL":           "🔵 neutral",
-    }.get(v)
-
-
-def _task_from_files_reviewed(d: dict) -> str | None:
-    """Extract `tasks/<name>` from artifact JSON's files_reviewed list."""
-    files = d.get("files_reviewed") or []
-    for f in files:
-        m = re.match(r"tasks/([^/]+)/", str(f))
-        if m:
-            return f"tasks/{m.group(1)}"
-    return None
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Per-workflow detail extractors
-# Each takes the path to that workflow's artifact dir (or None) and returns
-# a (score_cell, detail_markdown) tuple.
-#   - score_cell: a short string to put in the summary table's "Score" column
-#   - detail_markdown: a markdown block to put inside a <details> for that wf
-# ──────────────────────────────────────────────────────────────────────────────
 
 def _safe_load(p: Path) -> dict | None:
     try:
@@ -84,486 +73,369 @@ def _safe_load(p: Path) -> dict | None:
     return None
 
 
-def _find_json(artifact_dir: Path | None, glob_pat: str) -> list[Path]:
-    """Find every matching JSON under the artifact dir, deduping by content stem."""
-    if not artifact_dir or not artifact_dir.is_dir():
-        return []
-    return sorted(artifact_dir.rglob(glob_pat))
+def _task_name(task_dir: str) -> str:
+    """tasks/T648__... or absolute path -> T648__..."""
+    return Path(task_dir).name
 
 
-# Validate Task Structure ─────────────────────────────────────────────────────
-def detail_validate(artifact_dir, run_info):
-    # No artifacts uploaded; only the run's check status matters.
-    if run_info.get("conclusion") == "failure":
-        return ("—", f"_See [run]({run_info.get('url','')}) for which task(s) failed the runnable preflight or canonical `test.sh` check._", None)
-    if run_info.get("conclusion") == "success":
-        return ("✓", "_All changed tasks pass structural validation and canonical `test.sh` check._", None)
-    return ("—", "", None)
+_GOLDEN_THRESHOLD = 0.9
 
 
-# Instruction QC ─────────────────────────────────────────────────────────────
-def detail_instruction_qc(artifact_dir, run_info):
-    """Surface FULL feedback content from the Instruction QC artifact JSON
-    so the aggregator owns it. The workflow no longer posts its own
-    per-task PR comment — all feedback lives here."""
-    files = _find_json(artifact_dir, "*.json")
-    files = [f for f in files if f.suffix == ".json" and not f.name.endswith(".stderr.json")]
-    if not files:
-        return ("—", "_(no instruction-qc JSON artifact found)_", None)
-    parts = []
-    score_cells = []
-    BADGE = {
-        "PASS_REVIEWER":  "✅ **PASS_REVIEWER**",
-        "PASS_TASKER":    "✅ **PASS_TASKER**",
-        "NEEDS_REVISION": "🔧 **NEEDS_REVISION**",
-        "REJECT":         "❌ **REJECT**",
-    }
-    # Track worst per-task verdict so the summary table can flag it
-    VERDICT_RANK = {"PASS_REVIEWER": 0, "PASS_TASKER": 1, "NEEDS_REVISION": 2, "REJECT": 3}
-    worst_rec = None
-    for f in files:
-        d = _safe_load(f)
-        if not isinstance(d, dict): continue
-        task_path = d.get("task_path") or d.get("task") or f.stem.replace("instruction_qc_", "")
-        score = d.get("score", "?"); max_score = d.get("max_score", 200)
-        rec = d.get("recommendation", "?")
-        if rec in VERDICT_RANK:
-            if worst_rec is None or VERDICT_RANK[rec] > VERDICT_RANK[worst_rec]:
-                worst_rec = rec
-        trig = d.get("trigger", "")
-        badge = BADGE.get(rec, f"**{rec}**")
-        score_cells.append(f"{score}/{max_score}")
-
-        # Header per task
-        parts.append(f"### `{task_path}`")
-        parts.append("")
-        bits = [f"**Verdict:** {badge}", f"**Score:** `{score}/{max_score}`"]
-        if trig:
-            bits.append(f"**Trigger:** `{trig}`")
-        parts.append(" &nbsp;·&nbsp; ".join(bits))
-        parts.append("")
-
-        # Feedback summary as a blockquote (renders cleanly even nested in <details>)
-        fb_text = (d.get("feedback") or {}).get("text", "")
-        if fb_text:
-            parts.append("**Feedback:**")
-            parts.append("")
-            for line in fb_text.rstrip().split("\n"):
-                parts.append(f"> {line}" if line.strip() else ">")
-            parts.append("")
-
-        # Low-scoring rubrics → table (best for scannability)
-        rubrics = (d.get("grader") or {}).get("rubrics") or {}
-        low_rows = []
-        for rid, block in rubrics.items():
-            if not isinstance(block, dict): continue
-            rs = block.get("score")
-            if isinstance(rs, (int, float)) and int(rs) < 8:
-                fb_short = (block.get("feedback") or "").replace("|", "\\|").replace("\n", " ").strip()[:240]
-                low_rows.append(f"| `{rid}` | {int(rs)} | {fb_short} |")
-        if low_rows:
-            parts.append("**Per-rubric breakdown (scores < 8):**")
-            parts.append("")
-            parts.append("| Rubric | Score | Grader feedback |")
-            parts.append("|---|---:|---|")
-            parts.extend(low_rows)
-            parts.append("")
-        parts.append("---")
-        parts.append("")
-    # Drop the trailing separator
-    while parts and parts[-1] in ("", "---"):
-        parts.pop()
-    score_cell = ", ".join(score_cells) if score_cells else "—"
-    return (score_cell, "\n".join(parts), worst_rec)
+def _collect_auto_qc(artifacts_root: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    """Walk auto-qc-phase-* artifact dirs, return {task_name: {layer_name: result_dict}}."""
+    by_task: dict[str, dict[str, dict[str, Any]]] = {}
+    for phase_json in artifacts_root.rglob("phase-*.json"):
+        payload = _safe_load(phase_json)
+        if not isinstance(payload, dict):
+            continue
+        task_name = _task_name(payload.get("task_dir") or "")
+        task_type = payload.get("task_type")
+        bucket = by_task.setdefault(task_name, {})
+        bucket.setdefault("__meta__", {"task_type": task_type})
+        for r in payload.get("results") or []:
+            layer = r.get("layer_name") or ""
+            if not layer:
+                continue
+            bucket[layer] = r
+    return by_task
 
 
-# Verifier QC ────────────────────────────────────────────────────────────────
-def detail_verifier_qc(artifact_dir, run_info):
-    files = _find_json(artifact_dir, "verifier_quality.json")
-    if not files:
-        return ("—", "_(no `verifier_quality.json` artifact found)_", None)
-    parts = []
-    score_cells = []
-    VERDICT_RANK = {"PASS": 0, "NEEDS_REVISION": 1, "REJECT": 2}
-    worst_rec = None
-    BADGE = {
-        "PASS":              "✅ **PASS**",
-        "NEEDS_REVISION":    "🔧 **NEEDS_REVISION**",
-        "REJECT":            "❌ **REJECT**",
-    }
-    for f in files:
-        d = _safe_load(f) or {}
-        # Prefer task path from files_reviewed; fall back to artifact dir name
-        task_hint = _task_from_files_reviewed(d) or f.parent.name or f.stem
-        total = d.get("total_score", "?"); max_s = d.get("max_score", 100)
-        rec = d.get("recommendation", "?")
-        if rec in VERDICT_RANK:
-            if worst_rec is None or VERDICT_RANK[rec] > VERDICT_RANK[worst_rec]:
-                worst_rec = rec
-        score_cells.append(f"{total}/{max_s}")
-        badge = BADGE.get(rec, f"**{rec}**")
+def _task_from_artifact_dir(artifact_dir_name: str, prefix: str) -> str | None:
+    """Extract task name from artifact-name dir. GH normalizes / to _ in names."""
+    rest = artifact_dir_name[len(prefix):] if artifact_dir_name.startswith(prefix) else artifact_dir_name
+    rest = rest.replace("tasks_", "", 1) if rest.startswith("tasks_") else rest
+    return rest or None
 
-        # Header
-        parts.append(f"### `{task_hint}`")
-        parts.append("")
-        parts.append(f"**Verdict:** {badge} &nbsp;·&nbsp; **Score:** `{total}/{max_s}`")
-        parts.append("")
 
-        # Summary as blockquote
-        summary = d.get("summary","")
-        if summary:
-            parts.append("**Summary:**")
-            parts.append("")
-            for line in summary.split("\n"):
-                parts.append(f"> {line}" if line.strip() else ">")
-            parts.append("")
+def _inject_golden_results(by_task: dict[str, dict[str, dict[str, Any]]], artifacts_root: Path) -> None:
+    golden_root = artifacts_root / "golden-self-test"
+    if not golden_root.is_dir():
+        return
+    for subdir in sorted(golden_root.iterdir()):
+        if not subdir.is_dir():
+            continue
+        task_name = _task_from_artifact_dir(subdir.name, "golden-self-test-")
+        if not task_name:
+            continue
+        reward_file = next(subdir.rglob("reward.txt"), None)
+        verdict = "ERROR"
+        detail = "no reward.txt in artifact"
+        mean_score = 0.0
+        if reward_file and reward_file.is_file():
+            try:
+                reward = float(reward_file.read_text(encoding="utf-8").strip())
+                mean_score = reward * 10
+                if reward >= _GOLDEN_THRESHOLD:
+                    verdict = "APPROVE"
+                    detail = f"reward {reward:.3f} ≥ {_GOLDEN_THRESHOLD}"
+                else:
+                    verdict = "REJECT"
+                    detail = f"reward {reward:.3f} < {_GOLDEN_THRESHOLD} threshold"
+            except (ValueError, OSError) as exc:
+                detail = f"unparseable reward.txt: {exc}"
+        bucket = by_task.setdefault(task_name, {})
+        bucket.setdefault("__meta__", {"task_type": None})
+        bucket["golden_self_test"] = {
+            "layer_name": "golden_self_test",
+            "stage": "integration",
+            "execution_phase": 3,
+            "verdict": verdict,
+            "mean_score": mean_score,
+            "checks": [{"name": "reward_above_threshold", "passed": verdict == "APPROVE", "detail": detail}],
+            "dimensions": [],
+            "notes": detail,
+        }
 
-        # Weakest dimensions
-        dims = d.get("dimensions") or {}
-        low = sorted(
-            [(k, v.get("score", 0)) for k, v in dims.items() if isinstance(v.get("score"), int)],
-            key=lambda x: x[1],
-        )[:3]
+
+def _inject_determinism_results(by_task: dict[str, dict[str, dict[str, Any]]], artifacts_root: Path) -> None:
+    det_root = artifacts_root / "determinism-check"
+    if not det_root.is_dir():
+        return
+    for subdir in sorted(det_root.iterdir()):
+        if not subdir.is_dir():
+            continue
+        task_name = _task_from_artifact_dir(subdir.name, "determinism-")
+        if not task_name:
+            continue
+        diff_file = next(subdir.rglob("diff_report.json"), None)
+        verdict = "ERROR"
+        detail = "no diff_report.json in artifact"
+        if diff_file and diff_file.is_file():
+            try:
+                diff = json.loads(diff_file.read_text(encoding="utf-8"))
+                diverging = diff.get("fields_diverging") or diff.get("diverging_fields") or diff.get("diverged") or []
+                n = len(diverging) if isinstance(diverging, list) else 0
+                if n == 0:
+                    verdict = "APPROVE"
+                    detail = "answer.json identical across runs"
+                else:
+                    verdict = "REJECT"
+                    sample = ", ".join(str(d.get("field") or d) for d in diverging[:3]) if isinstance(diverging, list) else ""
+                    detail = f"{n} field(s) diverged beyond tolerance" + (f": {sample}" if sample else "")
+            except json.JSONDecodeError as exc:
+                detail = f"unparseable diff_report.json: {exc}"
+        bucket = by_task.setdefault(task_name, {})
+        bucket.setdefault("__meta__", {"task_type": None})
+        bucket["determinism"] = {
+            "layer_name": "determinism",
+            "stage": "integration",
+            "execution_phase": 3,
+            "verdict": verdict,
+            "mean_score": 10.0 if verdict == "APPROVE" else 0.0,
+            "checks": [{"name": "answer_json_within_tolerance", "passed": verdict == "APPROVE", "detail": detail}],
+            "dimensions": [],
+            "notes": detail,
+        }
+
+
+def _result_status_cell(r: dict[str, Any]) -> str:
+    verdict = (r.get("verdict") or "").upper()
+    applies = (r.get("applicability") or "").lower()
+    if applies in ("not_yet_authored", "waiting_on"):
+        return f"⏸ {applies.replace('_', ' ')}"
+    icon = VERDICT_ICON.get(verdict, "❓")
+    return f"{icon} {verdict}"
+
+
+def _result_detail_cell(r: dict[str, Any]) -> str:
+    if r.get("error"):
+        return f"`{r['error'][:140]}`"
+    if r.get("applicability_reason") and (r.get("applicability") or "").lower() in (
+        "not_yet_authored", "waiting_on"
+    ):
+        return r["applicability_reason"]
+    checks = r.get("checks") or []
+    if checks:
+        passed = sum(1 for c in checks if c.get("passed"))
+        if passed == len(checks):
+            return f"{passed}/{len(checks)} checks"
+        failed = [c["name"] for c in checks if not c.get("passed")]
+        return f"{passed}/{len(checks)} pass · fail: " + ", ".join(failed[:3]) + (
+            f" +{len(failed)-3}" if len(failed) > 3 else ""
+        )
+    dims = r.get("dimensions") or []
+    if dims:
+        mean = r.get("mean_score") or 0
+        low = [d for d in dims if d.get("score", 10) <= 5]
         if low:
-            parts.append("**Weakest dimensions:** " + ", ".join(
-                f"`{k.split('_',1)[0]}`={s}" for k, s in low
-            ))
-            parts.append("")
-
-        # Issues — each as its own ##### heading with bolded labels and separator
-        issues = d.get("issues") or []
-        if issues:
-            parts.append("**Top issues:**")
-            parts.append("")
-            for i, it in enumerate(issues[:6], 1):
-                sev = (it.get("severity") or "").upper()
-                file_ = it.get("file") or "?"
-                loc = it.get("location") or "?"
-                issue = (it.get("issue") or "").rstrip()
-                fix = (it.get("suggested_fix") or "").rstrip()
-                sev_badge = {"CRITICAL": "🔴 CRITICAL", "WARNING": "🟡 WARNING", "INFO": "ℹ INFO"}.get(sev, sev)
-                parts.append(f"##### {i}. {sev_badge} — `{file_}`")
-                parts.append("")
-                parts.append(f"**Location:** `{loc}`")
-                parts.append("")
-                parts.append(f"**Problem:** {issue}")
-                if fix:
-                    parts.append("")
-                    parts.append(f"**Suggested fix:** {fix}")
-                parts.append("")
-                parts.append("---")
-                parts.append("")
-            # Trim trailing ---
-            while parts and parts[-1] in ("", "---"):
-                parts.pop()
-            parts.append("")
-        parts.append("")
-    while parts and parts[-1] == "":
-        parts.pop()
-    score_cell = ", ".join(score_cells) if score_cells else "—"
-    return (score_cell, "\n".join(parts), worst_rec)
+            return f"mean {mean:.1f}; low: " + ", ".join(d["id"].split("_", 1)[0] for d in low[:5])
+        return f"mean {mean:.1f}"
+    return r.get("notes") or "—"
 
 
-# Eval Baseline ──────────────────────────────────────────────────────────────
-def detail_eval_baseline(artifact_dir, run_info):
-    files = _find_json(artifact_dir, "meta.json")
-    if not files:
-        return ("—", "_(no `eval/<model>/meta.json` artifacts found — see [run]({}))_".format(run_info.get("url","")), None)
-    rows = []
-    score_cells = []
-    for f in files:
-        d = _safe_load(f) or {}
-        reward = d.get("final_reward") or d.get("reward")
-        exit_code = d.get("exit_code", "?")
-        model = d.get("model") or f.parent.parent.name
-        task = d.get("task") or "?"
-        rows.append(f"- `{task}` @ `{model}` — reward `{reward}`, exit `{exit_code}`")
-        if isinstance(reward, (int, float)):
-            score_cells.append(f"{model}:{reward:.2f}")
-    md = "\n".join(rows) if rows else "_no rows_"
-    score_cell = ", ".join(score_cells) if score_cells else "—"
-    return (score_cell, md, None)
-
-
-# Golden Self-Test ───────────────────────────────────────────────────────────
-def detail_golden(artifact_dir, run_info):
-    # Look for any reward-like file in /tmp/verifier-logs/. The workflow already
-    # surfaces reward in its job summary; without the raw, just link to it.
-    files = list((artifact_dir or Path("/nonexistent")).rglob("reward*")) if artifact_dir else []
-    reward = None
-    for f in files:
-        if not f.is_file(): continue
+def _layer_details_block(layer_name: str, r: dict[str, Any]) -> str:
+    """<details> body for one layer with non-APPROVE verdict."""
+    parts: list[str] = []
+    parts.append(f"#### `{layer_name}` — {r.get('verdict','?')}")
+    parts.append("")
+    if r.get("error"):
+        parts.append("```")
+        parts.append(str(r["error"])[:2000])
+        parts.append("```")
+        return "\n".join(parts)
+    for c in r.get("checks") or []:
+        icon = "✅" if c.get("passed") else "❌"
+        line = f"- {icon} `{c['name']}`"
+        if c.get("detail"):
+            line += f" — {c['detail']}"
+        parts.append(line)
+        if c.get("expanded") and not c.get("passed"):
+            parts.append("  ```")
+            for ln in str(c["expanded"]).splitlines()[:15]:
+                parts.append(f"  {ln}")
+            parts.append("  ```")
+    for d in r.get("dimensions") or []:
+        score = d.get("score", "?")
         try:
-            txt = f.read_text(encoding="utf-8", errors="replace").strip()
-            m = re.search(r"[0-9.]+", txt)
-            if m:
-                reward = float(m.group())
-                break
-        except Exception:
-            continue
-    if reward is None:
-        conc = run_info.get("conclusion") or ""
-        if conc == "failure":
-            return ("FAIL", "_Golden failed its own verifier — see [run]({}) for the diff. Common causes: tight programmatic_tolerance, rubric item the golden answer doesn't satisfy, schema mismatch between `check_*.py` and `solution/`._".format(run_info.get('url','')), None)
-        if conc == "success":
-            return ("✓", "_Golden passes its own verifier._", None)
-        return ("—", "", None)
-    return (f"{reward:.2f}", f"_Golden reward: `{reward}` (pass threshold 0.9)._", None)
+            icon = "✅" if int(score) >= 7 else ("🔧" if int(score) >= 6 else "❌")
+        except (TypeError, ValueError):
+            icon = "❓"
+        crit = " **[CRITICAL]**" if d.get("critical") else ""
+        rationale = (d.get("rationale") or "")[:300]
+        parts.append(f"- {icon} `{d['id']}` ({score}){crit} — {rationale}")
+    return "\n".join(parts)
 
 
-# Determinism Check ──────────────────────────────────────────────────────────
-def detail_determinism(artifact_dir, run_info):
-    files = _find_json(artifact_dir, "diff_report.json")
-    if not files:
-        conc = run_info.get("conclusion") or ""
-        if conc == "success":
-            return ("✓", "_All compared fields stable across runs within tolerance._", None)
-        return ("—", "_(no diff_report.json artifact found — see [run]({}))_".format(run_info.get("url","")), None)
-    parts = []
-    score_cells = []
-    for f in files:
-        d = _safe_load(f) or {}
-        ident = d.get("identical")
-        div = d.get("fields_diverging") or []
-        miss = d.get("fields_only_in_subset") or []
-        cmp_ = d.get("fields_compared", "?")
-        wit = d.get("fields_within_tolerance", "?")
-        tol = d.get("tolerance", "?")
-        n = d.get("n_runs", "?")
-        task_hint = f.parent.name
-        score_cells.append("✓" if ident else f"{len(div)} div / {len(miss)} miss")
-        parts.append(f"#### `{task_hint}`")
-        if ident:
-            parts.append(f"- ✅ deterministic — {wit}/{cmp_} fields stable across {n} runs (tol `{tol}`)")
-        else:
-            parts.append(f"- ❌ NON-deterministic — {len(div)} diverging, {len(miss)} missing-in-some-runs across {n} runs (tol `{tol}`)")
-            if div:
-                parts.append("- diverging fields:")
-                for it in div[:8]:
-                    parts.append(f"  - `{it.get('field')}` — values `{it.get('values')}`, max_abs_diff `{it.get('max_abs_diff')}`")
-            if miss:
-                parts.append("- fields appearing in only a subset of runs:")
-                for it in miss[:5]:
-                    parts.append(f"  - `{it.get('field')}` — values `{it.get('values')}`")
-        parts.append("")
-    score_cell = ", ".join(score_cells) if score_cells else "—"
-    return (score_cell, "\n".join(parts), None)
+def render_task_section(task_name: str, layers: dict[str, dict[str, Any]]) -> str:
+    """One <details> block per task with the layer-level table + per-layer drill-downs."""
+    meta = layers.pop("__meta__", {})
+    task_type = meta.get("task_type") or "?"
+    if not layers:
+        return ""
 
+    by_stage: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for name, r in layers.items():
+        stage = r.get("stage") or "instruction"
+        by_stage.setdefault(stage, []).append((name, r))
 
-# Rubric Refinement ──────────────────────────────────────────────────────────
-def detail_rubric_refinement(artifact_dir, run_info):
-    """v2 pipeline output. Reads calibrate_analysis.json for item counts +
-    calibration stats. The refined rubric itself lives at tests/rubric.json
-    (also in the artifact) but the analysis file is the richer source."""
-    cal_files = _find_json(artifact_dir, "calibrate_analysis.json")
-    if not cal_files:
-        return ("—", "_(no calibrate_analysis.json artifact found)_", None)
-    parts = []
-    score_cells = []
-    for cf in cal_files:
-        d = _safe_load(cf) or {}
-        task_hint = cf.parent.name
-        mean = d.get("mean_submission_score")
-        in_band = d.get("in_band")
-        scored = d.get("submissions_scored")
-        per_item = d.get("per_item") or []
-        kept = sum(1 for it in per_item if not it.get("dropped"))
-        dropped = len(per_item) - kept
-        drop_log = d.get("drop_log") or []
-        per_cat = d.get("per_category") or {}
-        mean_str = f"{mean:.3f}" if isinstance(mean, (int, float)) else str(mean)
-        score_cells.append(f"{kept} items, mean `{mean_str}`")
-        parts.append(f"#### `{task_hint}`")
-        parts.append(f"- **Calibration**: mean submission score `{mean_str}` (target [0.35, 0.55]) — in_band=`{in_band}`")
-        parts.append(f"- **Items**: kept `{kept}`, dropped `{dropped}`, submissions scored `{scored}`")
-        if per_cat:
-            cat_parts = [
-                f"`{name}`={info.get('count_kept', '?')}/{info.get('count_total', '?')}"
-                for name, info in per_cat.items()
-            ]
-            parts.append(f"- **By category**: {', '.join(cat_parts)}")
-        # Top drop reasons
-        if drop_log:
-            reasons: dict[str, int] = {}
-            for entry in drop_log:
-                r = entry.get("reason", "unknown")
-                reasons[r] = reasons.get(r, 0) + 1
-            top = sorted(reasons.items(), key=lambda x: -x[1])[:3]
-            parts.append("- top drop reasons: " + ", ".join(f"`{r}` ({n})" for r, n in top))
-        parts.append("")
-    score_cell = "; ".join(score_cells) if score_cells else "—"
-    return (score_cell, "\n".join(parts), None)
+    verdict_counts = {"APPROVE": 0, "NEEDS_REVIEW": 0, "REJECT": 0, "SKIPPED": 0, "ERROR": 0}
+    for r in layers.values():
+        v = (r.get("verdict") or "").upper()
+        if v in verdict_counts:
+            verdict_counts[v] += 1
+    summary_bits = []
+    for v in ("REJECT", "NEEDS_REVIEW", "APPROVE", "SKIPPED", "ERROR"):
+        if verdict_counts[v]:
+            summary_bits.append(f"{VERDICT_ICON[v]} {verdict_counts[v]} {v.lower().replace('_', ' ')}")
 
-
-# Dispatcher ─────────────────────────────────────────────────────────────────
-EXTRACTORS = {
-    "Validate Task Structure": detail_validate,
-    "Instruction QC":          detail_instruction_qc,
-    "Verifier QC":             detail_verifier_qc,
-    "Eval Baseline":           detail_eval_baseline,
-    "Golden Self-Test":        detail_golden,
-    "Determinism Check":       detail_determinism,
-    "Rubric Refinement":       detail_rubric_refinement,
-}
-
-# Map workflow name → artifact-folder slug (matches what qc-aggregate.yml uses)
-ARTIFACT_SLUG = {
-    "Validate Task Structure": "validate-task-structure",
-    "Instruction QC":          "instruction-qc",
-    "Verifier QC":             "verifier-qc",
-    "Eval Baseline":           "eval-baseline",
-    "Golden Self-Test":        "golden-self-test",
-    "Determinism Check":       "determinism-check",
-    "Rubric Refinement":       "rubric-synth-v2",
-}
-
-GATING = {"Validate Task Structure", "Eval Baseline", "Rubric Refinement"}
-
-
-# ──────────────────────────────────────────────────────────────────────────────
-# Main render
-# ──────────────────────────────────────────────────────────────────────────────
-def render(runs: list[dict], artifacts_root: Path, head_sha: str,
-           prev_body: str | None, max_history: int) -> str:
-    lines: list[str] = [MARKER, "", "# QC Aggregate Report", ""]
-    now = dt.datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
-    lines.append(f"Latest commit: `{head_sha[:7]}`  •  Updated: `{now}`")
+    lines: list[str] = []
+    needs_attention = (
+        verdict_counts["REJECT"] or verdict_counts["ERROR"] or verdict_counts["NEEDS_REVIEW"]
+    )
+    open_attr = " open" if needs_attention else ""
+    lines.append(f"<details{open_attr}><summary>")
+    lines.append(f"<strong>{task_name}</strong> · <code>{task_type}</code> · {' · '.join(summary_bits)}")
+    lines.append("</summary>")
     lines.append("")
+    lines.append("| Stage | Layer | Status | Detail |")
+    lines.append("|---|---|---|---|")
+    for stage in STAGE_ORDER:
+        rows = by_stage.get(stage) or []
+        rows.sort(key=lambda kv: (kv[1].get("execution_phase", 9), kv[0]))
+        for name, r in rows:
+            status = _result_status_cell(r)
+            detail = _result_detail_cell(r).replace("|", "\\|")
+            lines.append(f"| {STAGE_LABEL[stage]} | `{name}` | {status} | {detail} |")
 
-    # Build per-workflow details first (so we can put their score in the
-    # summary table). Extractors return (score_cell, body, override_verdict).
-    by_name: dict[str, dict] = {r["name"]: r for r in runs}
-    details: dict[str, tuple[str, str, str | None]] = {}
-    for name, extractor in EXTRACTORS.items():
-        run = by_name.get(name, {"conclusion": "pending", "status": "missing", "url": ""})
-        slug = ARTIFACT_SLUG[name]
-        adir = artifacts_root / slug
-        try:
-            result = extractor(adir if adir.is_dir() else None, run)
-            # Backward-compat: extractor may return 2-tuple
-            if len(result) == 2:
-                result = (result[0], result[1], None)
-            details[name] = result
-        except Exception as e:
-            details[name] = ("err", f"_render error: {e}_", None)
-
-    def icon_for(name: str) -> str:
-        """Workflow conclusion icon — overridden by artifact verdict where present.
-        Critical: advisory workflows exit 0 even on REJECT verdicts, so the
-        raw workflow conclusion would mislead. The override gives the truth."""
-        r = by_name.get(name, {})
-        _, _, override = details.get(name, ("", "", None))
-        if override:
-            verdict_icon = emoji_for_verdict(override)
-            if verdict_icon:
-                return verdict_icon
-        return emoji(r.get("status",""), r.get("conclusion",""))
-
-    def summary_section(title: str, names: list[str]) -> list[str]:
-        out = [f"## {title}", "",
-               "| Workflow | Result | Score | Run |",
-               "|---|---|---|---|"]
-        for n in names:
-            r = by_name.get(n, {})
-            e = icon_for(n)
-            url = r.get("url") or ""
-            link = f"[run]({url})" if url else "—"
-            score_cell, _, _ = details.get(n, ("—", "", None))
-            out.append(f"| {n} | {e} | {score_cell} | {link} |")
-        return out
-
-    lines += summary_section("Gating chain (blocks merge if a required check fails)",
-                             ["Validate Task Structure", "Eval Baseline", "Rubric Refinement"])
-    lines.append("")
-    lines += summary_section("Advisory checks (run in parallel)",
-                             ["Instruction QC", "Verifier QC", "Golden Self-Test", "Determinism Check"])
-    lines.append("")
-
-    # Per-workflow details. Auto-open when the run failed OR when the
-    # artifact verdict is REJECT/NEEDS_REVISION/FAIL.
-    lines.append("## Detail")
-    lines.append("")
-    for name in EXTRACTORS.keys():
-        score_cell, body, override = details.get(name, ("—", "", None))
-        body = (body or "").strip()
-        if not body:
-            continue
-        r = by_name.get(name, {})
-        e = icon_for(name)
-        bad_verdict = (override or "").upper() in {"REJECT", "FAIL", "NEEDS_REVISION"}
-        bad_run = r.get("conclusion") == "failure"
-        open_attr = " open" if (bad_verdict or bad_run) else ""
-        lines.append(f"<details{open_attr}><summary><strong>{name}</strong> — {e}</summary>")
+    failed_drills = [
+        (name, r) for name, r in layers.items()
+        if (r.get("verdict") or "").upper() in ("REJECT", "NEEDS_REVIEW", "ERROR")
+    ]
+    if failed_drills:
         lines.append("")
-        lines.append(body)
+        lines.append("<details><summary>findings</summary>")
         lines.append("")
+        for name, r in sorted(failed_drills, key=lambda kv: kv[0]):
+            lines.append(_layer_details_block(name, r))
+            lines.append("")
         lines.append("</details>")
-        lines.append("")
 
-    # Previous run (singular): keep the immediately-prior commit's body
-    # collapsed at the bottom. Each new commit replaces the previous "previous
-    # run". Markers let the next render find and re-archive the current body.
-    prev_sha = None
-    prev_block = None
-    if prev_body:
-        head_match = re.search(r"Latest commit:\s*`([a-f0-9]+)`", prev_body)
-        prev_head = head_match.group(1) if head_match else None
-        # If prev body is from a DIFFERENT commit, archive its "current" portion
-        # (everything except its own previous-run section).
-        if prev_head and prev_head != head_sha[:7]:
-            prev_sha = prev_head
-            cur_strip = re.split(
-                r"^## Previous run\s*$", prev_body, maxsplit=1, flags=re.MULTILINE
-            )[0].strip()
-            if cur_strip.startswith(MARKER):
-                cur_strip = cur_strip[len(MARKER):].lstrip()
-            prev_block = cur_strip
-        else:
-            # Same SHA → don't rotate; preserve whatever previous-run was there.
-            m = re.search(
-                r"<!-- history-entry sha=(?P<sha>\S+) -->\s*(?P<block>.*?)<!-- /history-entry -->",
-                prev_body, flags=re.DOTALL,
-            )
-            if m:
-                prev_sha = m.group("sha")
-                prev_block = m.group("block").strip()
-
-    if prev_sha and prev_block:
-        lines.append("## Previous run")
-        lines.append("")
-        lines.append(f"<details><summary>Commit <code>{prev_sha}</code></summary>")
-        lines.append("")
-        lines.append(f"<!-- history-entry sha={prev_sha} -->")
-        lines.append(prev_block)
-        lines.append("<!-- /history-entry -->")
-        lines.append("")
-        lines.append("</details>")
-        lines.append("")
-
-    # Legend + footer
-    lines.append("---")
-    lines.append("Legend: ✅ PASS  ❌ FAIL  🟡 in-progress  ⬜️ not started  ⏭ skipped")
     lines.append("")
-    lines.append("<sub>Auto-generated by the <code>QC Aggregate Report</code> workflow. Updates after each QC workflow completes.</sub>")
+    lines.append("</details>")
     return "\n".join(lines)
 
 
-def main():
+def render_cohabit_rows(runs: list[dict[str, Any]]) -> str:
+    """Eval Baseline + Rubric Pipeline only — golden + determinism now appear
+    per-task. These two are data-producing pipelines, not pass/fail gates."""
+    cohabit_names = {"Eval Baseline", "Rubric Pipeline"}
+    rows = [r for r in runs if r.get("name") in cohabit_names]
+    if not rows:
+        return ""
+    lines = ["", "### Data-producing pipelines", "",
+             "_These pipelines produce evaluation data + refined rubrics. `✓ ran` means the job completed; per-model rewards land per-task above._", "",
+             "| Pipeline | Status | Run |", "|---|---|---|"]
+    for r in rows:
+        name = r.get("name") or "?"
+        status = workflow_icon(name, r.get("status") or "missing", r.get("conclusion") or "")
+        url = r.get("url") or ""
+        link = f"[view]({url})" if url else "—"
+        lines.append(f"| {name} | {status} | {link} |")
+    return "\n".join(lines)
+
+
+def extract_history(prev_body: str, max_history: int) -> str:
+    """Pull collapsed `<details data-prev=...>` blocks from prev_body, keep up to max_history."""
+    if not prev_body or max_history <= 0:
+        return ""
+    prev_blocks = re.findall(
+        r'<details data-prev="[^"]*">.*?</details>',
+        prev_body, flags=re.DOTALL,
+    )
+    return "\n\n".join(prev_blocks[: max_history])
+
+
+def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--runs", required=True)
-    ap.add_argument("--artifacts", required=True)
-    ap.add_argument("--prev-body", default=None)
+    ap.add_argument("--runs", required=True, type=Path)
+    ap.add_argument("--artifacts", required=True, type=Path)
+    ap.add_argument("--prev-body", required=True, type=Path)
     ap.add_argument("--head-sha", required=True)
-    ap.add_argument("--max-history", type=int, default=5)
+    ap.add_argument("--max-history", type=int, default=1)
     args = ap.parse_args()
-    runs = json.loads(Path(args.runs).read_text())
-    artifacts_root = Path(args.artifacts)
-    prev = None
-    if args.prev_body and Path(args.prev_body).is_file():
-        prev = Path(args.prev_body).read_text(encoding="utf-8", errors="replace")
-    body = render(runs, artifacts_root, args.head_sha, prev, args.max_history)
-    print(body)
+
+    runs = json.loads(args.runs.read_text()) if args.runs.is_file() else []
+    prev_body = args.prev_body.read_text() if args.prev_body.is_file() else ""
+    by_task = _collect_auto_qc(args.artifacts)
+    _inject_golden_results(by_task, args.artifacts)
+    _inject_determinism_results(by_task, args.artifacts)
+
+    timestamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    overall_counts = {"REJECT": 0, "NEEDS_REVIEW": 0, "ERROR": 0, "APPROVE": 0, "SKIPPED": 0}
+    tasks_with_problems: list[str] = []
+    for task_name, layers in by_task.items():
+        worst_for_task = None
+        for r in layers.values():
+            if not isinstance(r, dict) or "verdict" not in r:
+                continue
+            v = (r.get("verdict") or "").upper()
+            if v in overall_counts:
+                overall_counts[v] += 1
+            if v in ("REJECT", "ERROR", "NEEDS_REVIEW"):
+                worst_for_task = v if worst_for_task != "REJECT" else worst_for_task
+                if v == "REJECT" or worst_for_task != "REJECT":
+                    worst_for_task = v
+        if worst_for_task:
+            tasks_with_problems.append(f"{task_name} ({worst_for_task})")
+
+    if overall_counts["REJECT"] or overall_counts["ERROR"]:
+        overall_icon = "❌"
+        overall_word = "REJECT" if overall_counts["REJECT"] else "ERROR"
+    elif overall_counts["NEEDS_REVIEW"]:
+        overall_icon = "🔧"
+        overall_word = "NEEDS REVIEW"
+    elif overall_counts["APPROVE"]:
+        overall_icon = "✅"
+        overall_word = "PASS"
+    else:
+        overall_icon = "🟡"
+        overall_word = "PENDING"
+
+    out: list[str] = [
+        MARKER,
+        f"## {overall_icon} QC Aggregate — {overall_word} · `{args.head_sha[:7]}` · {timestamp}",
+        "",
+    ]
+    if tasks_with_problems:
+        out.append("Tasks needing attention: " + ", ".join(f"`{t}`" for t in tasks_with_problems))
+        out.append("")
+    if not by_task:
+        out.append("_No `auto_qc` results for this commit yet — workflows still pending or no changed tasks._")
+    else:
+        for task_name in sorted(by_task):
+            section = render_task_section(task_name, by_task[task_name])
+            if section:
+                out.append(section)
+                out.append("")
+
+    cohabit = render_cohabit_rows(runs)
+    if cohabit:
+        out.append(cohabit)
+
+    history = extract_history(prev_body, args.max_history)
+    if history:
+        out.append("")
+        out.append("---")
+        out.append("")
+        out.append(history)
+
+    if prev_body and MARKER in prev_body:
+        body_start = prev_body.find(MARKER) + len(MARKER)
+        prev_inner = prev_body[body_start:].lstrip("\n").rstrip()
+        if prev_inner and "data-prev=" not in prev_inner[:200]:
+            wrapped = (
+                f'<details data-prev="{dt.datetime.now(dt.timezone.utc).isoformat()}">'
+                f"<summary>previous run</summary>\n\n{prev_inner}\n\n</details>"
+            )
+            out.append("")
+            out.append("---")
+            out.append("")
+            out.append(wrapped)
+
+    print("\n".join(out))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

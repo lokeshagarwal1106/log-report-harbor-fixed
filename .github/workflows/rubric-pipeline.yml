@@ -1,0 +1,248 @@
+name: Rubric Pipeline
+
+on:
+  workflow_run:
+    workflows: ["Eval Baseline"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  # Use head_sha for workflow_run (head_branch degrades to "main" at the
+  # 2nd-hop pull_request_target -> workflow_run -> workflow_run chain).
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect-tasks:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # Eval Baseline's per-matrix-entry failures don't justify skipping refinement
+    # for tasks that DID complete; only skip on cancellation.
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion != 'cancelled')
+    outputs:
+      tasks:     ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+      head_sha:  ${{ steps.ctx.outputs.head_sha }}
+      head_ref:  ${{ steps.ctx.outputs.head_ref }}
+      pr_number: ${{ steps.ctx.outputs.pr_number }}
+      is_fork:   ${{ steps.ctx.outputs.is_fork }}
+    steps:
+      - name: Resolve PR context (consume Eval Baseline pr-context artifact)
+        id: ctx
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "head_sha=${{ github.sha }}"          >> "$GITHUB_OUTPUT"
+            echo "head_ref=${{ github.ref_name }}"     >> "$GITHUB_OUTPUT"
+            echo "pr_number=0"                         >> "$GITHUB_OUTPUT"
+            echo "is_fork=false"                       >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Defaults from workflow_run event metadata. For a 2nd-hop chain
+          # (pull_request_target -> Auto QC -> Eval Baseline -> Rubric Pipeline)
+          # head_branch may resolve to "main" and head_sha to its tip — NOT
+          # the PR head. The pr-context artifact below corrects this.
+          HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty'    "$GITHUB_EVENT_PATH")
+          HEAD_REF=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
+          PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
+          UPSTREAM_RUN_ID=$(jq -r '.workflow_run.id // empty'   "$GITHUB_EVENT_PATH")
+          HEAD_REPO=$(jq -r '.workflow_run.head_repository.full_name // empty' "$GITHUB_EVENT_PATH")
+          BASE_REPO="${{ github.repository }}"
+          IS_FORK="false"
+          [ "$HEAD_REPO" != "$BASE_REPO" ] && [ -n "$HEAD_REPO" ] && IS_FORK="true"
+
+          # Download Eval Baseline's pr-context artifact for the authoritative
+          # post-commit-back head_sha + head_ref + pr_number.
+          mkdir -p /tmp/pr-context
+          if [ -n "$UPSTREAM_RUN_ID" ]; then
+            gh run download "$UPSTREAM_RUN_ID" \
+              --repo "$BASE_REPO" \
+              --name pr-context \
+              --dir /tmp/pr-context 2>/dev/null || \
+              echo "::warning::pr-context artifact missing — falling back to event metadata"
+          fi
+          if [ -f /tmp/pr-context/pr-context.json ]; then
+            ART_SHA=$(jq -r '.head_sha // empty'  /tmp/pr-context/pr-context.json)
+            ART_REF=$(jq -r '.head_ref // empty'  /tmp/pr-context/pr-context.json)
+            ART_PR=$(jq -r '.pr_number // empty'  /tmp/pr-context/pr-context.json)
+            [ -n "$ART_SHA" ] && HEAD_SHA="$ART_SHA"
+            [ -n "$ART_REF" ] && HEAD_REF="$ART_REF"
+            [ -n "$ART_PR"  ] && PR_NUM="$ART_PR"
+          fi
+
+          if [ -z "$HEAD_SHA" ]; then
+            echo "::error::could not resolve a head_sha"
+            exit 1
+          fi
+
+          echo "head_sha=$HEAD_SHA"   >> "$GITHUB_OUTPUT"
+          echo "head_ref=$HEAD_REF"   >> "$GITHUB_OUTPUT"
+          echo "pr_number=$PR_NUM"    >> "$GITHUB_OUTPUT"
+          echo "is_fork=$IS_FORK"     >> "$GITHUB_OUTPUT"
+          echo "Resolved head_sha=$HEAD_SHA head_ref=$HEAD_REF pr=$PR_NUM fork=$IS_FORK"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ctx.outputs.head_sha }}
+          fetch-depth: 0
+      - name: Find tasks with eval trajectories present
+        id: find
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TASKS_JSON=$(printf '%s\n' "${{ github.event.inputs.task_path }}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          else
+            CHANGED=$(find tasks -mindepth 1 -maxdepth 1 -type d \
+              | while read d; do
+                  if find "$d/eval" -path '*/run/trajectory.json' -print -quit 2>/dev/null | grep -q .; then
+                    echo "$d"
+                  fi
+                done | sort -u || true)
+            TASKS_JSON=$(printf '%s\n' "$CHANGED" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          fi
+          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s' "$TASKS_JSON" | jq 'length')" -gt 0 ]; then
+            echo "has_tasks=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  refine-rubric:
+    needs: detect-tasks
+    if: needs.detect-tasks.outputs.has_tasks == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect-tasks.outputs.head_sha }}
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: snok/install-poetry@v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+      - name: Install rubric_pipeline + pdf extra
+        working-directory: .github/scripts/rubric_pipeline
+        run: poetry install --no-interaction --no-root --with pdf
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Fetch ANTHROPIC_API_KEY
+        run: |
+          KEY=$(aws secretsmanager get-secret-value \
+            --secret-id code-envs-llm-api-keys \
+            --query SecretString --output text \
+            | jq -r .CODE_ENVS_ANTHROPIC_API_KEY)
+          echo "ANTHROPIC_API_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Run rubric_pipeline (writes to tests/synth_v2/)
+        working-directory: .github/scripts/rubric_pipeline
+        run: |
+          OUT_DIR="${{ github.workspace }}/${{ matrix.task }}/tests/synth_v2"
+          mkdir -p "$OUT_DIR"
+          poetry run python -m rubric_pipeline "${{ github.workspace }}/${{ matrix.task }}" \
+            --out "$OUT_DIR"
+
+      - name: Commit refined rubric back to PR head
+        # Only commit-back on workflow_run from same-repo PRs:
+        #   - Fork PRs: can't push from base repo, artifact preserves the run.
+        #   - workflow_dispatch: ambiguous target (could land on main); rely
+        #     on the artifact and let the operator commit explicitly.
+        if: github.event_name == 'workflow_run' && needs.detect-tasks.outputs.is_fork == 'false'
+        working-directory: ${{ github.workspace }}
+        env:
+          BRANCH:   ${{ needs.detect-tasks.outputs.head_ref }}
+          HEAD_SHA: ${{ needs.detect-tasks.outputs.head_sha }}
+          TASK:     ${{ matrix.task }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BRANCH" ]; then
+            echo "::error::workflow_run trigger without head_ref — should be impossible"
+            exit 1
+          fi
+
+          # git status --porcelain catches both modified and untracked files;
+          # git diff alone misses untracked, which is the first-time-write case.
+          if [ -z "$(git status --porcelain -- "$TASK/tests/synth_v2/")" ]; then
+            echo "no changes under $TASK/tests/synth_v2/"
+            exit 0
+          fi
+
+          git config user.name  "rubric-pipeline-bot"
+          git config user.email "bot@users.noreply.github.com"
+
+          # Stage on the CURRENT HEAD (which is already $HEAD_SHA from
+          # checkout). Avoid `checkout -B refined-rubric $HEAD_SHA` —
+          # for tracked modified files inside synth_v2/ it would discard
+          # the pipeline's freshly-written output.
+          git add -- "$TASK/tests/synth_v2/"
+          if git diff --cached --quiet; then
+            echo "nothing staged (maybe ignored)"
+            exit 0
+          fi
+          git commit -m "rubric-pipeline: refresh $TASK/tests/synth_v2/"
+
+          # Rebase-retry. Use FETCH_HEAD (set by git fetch) instead of
+          # origin/$BRANCH — checkout@v4 with ref:<sha> may not configure
+          # the branch refspec.
+          PUSHED=false
+          for ATTEMPT in 1 2 3; do
+            if ! git fetch origin "$BRANCH"; then
+              echo "fetch failed (attempt $ATTEMPT)"
+              sleep $((ATTEMPT * 3))
+              continue
+            fi
+            if ! git rebase FETCH_HEAD; then
+              echo "rebase conflict (attempt $ATTEMPT); aborting and retrying"
+              git rebase --abort || true
+              sleep $((ATTEMPT * 3))
+              continue
+            fi
+            if git push origin "HEAD:$BRANCH"; then
+              echo "pushed on attempt $ATTEMPT"
+              PUSHED=true
+              break
+            fi
+            echo "push failed (attempt $ATTEMPT)"
+            sleep $((ATTEMPT * 3))
+          done
+          if [ "$PUSHED" != "true" ]; then
+            echo "::error::failed to push refined rubric for $TASK after 3 attempts"
+            exit 1
+          fi
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          # Embed PR number so qc-aggregate's repo-wide artifact lookup
+          # can scope correctly across concurrent PRs.
+          name: rubric-pipeline-pr-${{ needs.detect-tasks.outputs.pr_number }}-${{ strategy.job-index }}
+          path: |
+            ${{ matrix.task }}/tests/synth_v2/rubric.final.json
+            ${{ matrix.task }}/tests/synth_v2/calibrate_analysis.json
+            ${{ matrix.task }}/tests/synth_v2/run.log

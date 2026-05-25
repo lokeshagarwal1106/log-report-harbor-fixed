@@ -95,6 +95,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
+      - name: Compute task slug for artifact name
+        id: slug
+        run: echo "value=$(printf '%s' '${{ matrix.task }}' | tr / _)" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker
         uses: docker/setup-buildx-action@v3
 
@@ -252,7 +256,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: determinism-${{ hashFiles(matrix.task) }}
+          name: determinism-${{ steps.slug.outputs.value }}
           path: |
             /tmp/det/diff_report.json
             /tmp/det/run-*/answer.json

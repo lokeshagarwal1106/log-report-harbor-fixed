@@ -1,0 +1,50 @@
+# Top-level imports allowed in tests/check_*.py and tests/llm_judge.py.
+# These are the packages installed in the reverify venv (the env that
+# the verifier runs in, distinct from the task's docker image).
+#
+# Used by `check_imports_in_reverify_venv` to fail when a verifier file
+# imports something the reverify venv doesn't have.
+#
+# Add lines as the reverify venv install set grows.
+
+# stdlib pseudo-modules — these never need installation
+argparse
+ast
+collections
+contextlib
+copy
+dataclasses
+datetime
+enum
+functools
+glob
+hashlib
+io
+itertools
+json
+math
+os
+pathlib
+re
+shutil
+statistics
+string
+subprocess
+sys
+tempfile
+textwrap
+time
+typing
+unittest
+urllib
+warnings
+
+# Always-available scientific packages in the reverify venv
+numpy
+scipy
+pandas
+matplotlib
+
+# LLM clients used by tests/llm_judge.py
+anthropic
+openai

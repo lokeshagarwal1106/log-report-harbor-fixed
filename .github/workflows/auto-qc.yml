@@ -1,0 +1,187 @@
+name: Auto QC
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+on:
+  pull_request_target:
+    paths:
+      - 'tasks/**'
+      - '!tasks/_template/**'
+      - '!tasks/**/eval/**'
+      - '!tasks/**/tests/synth/**'
+      - '!tasks/**/tests/synth_v2/**'
+      - '!tasks/**/tests/rubric.refined.json'
+
+  workflow_dispatch:
+    inputs:
+      task_path:
+        description: 'Path to a single task directory (e.g. tasks/my_task)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  detect-tasks:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      tasks: ${{ steps.find.outputs.tasks }}
+      has_tasks: ${{ steps.find.outputs.has_tasks }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Find changed task directories
+        id: find
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TASKS_JSON=$(printf '%s\n' "${{ github.event.inputs.task_path }}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          else
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+            if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
+              echo "::error::pull_request base/head SHA missing"
+              exit 1
+            fi
+            # 3-dot diff needs BASE (and its ancestors back to merge-base)
+            # locally; fetch-depth:0 only fetched HEAD's history.
+            git fetch --no-tags origin "$BASE" || true
+            CHANGED=$(git diff --name-only "$BASE...$HEAD" \
+              | grep '^tasks/' \
+              | grep -v '^tasks/_template/' \
+              | awk -F/ '{print $1"/"$2}' \
+              | sort -u || true)
+            TASKS_JSON=$(printf '%s\n' "$CHANGED" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          fi
+          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s' "$TASKS_JSON" | jq 'length')" -gt 0 ]; then
+            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  phase-1-static:
+    needs: detect-tasks
+    if: needs.detect-tasks.outputs.has_tasks == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: snok/install-poetry@v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+      - name: Install auto_qc
+        working-directory: .github/scripts/auto_qc
+        run: poetry install --no-interaction --no-root
+      - name: Run Phase 1
+        working-directory: .github/scripts/auto_qc
+        run: |
+          mkdir -p /tmp/auto-qc
+          poetry run python -m auto_qc run \
+            --task-dir "${{ github.workspace }}/${{ matrix.task }}" \
+            --phase 1 --out /tmp/auto-qc/phase-1.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-qc-phase-1-${{ strategy.job-index }}
+          path: /tmp/auto-qc/phase-1.json
+
+  phase-4-llm:
+    needs: detect-tasks
+    if: needs.detect-tasks.outputs.has_tasks == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: snok/install-poetry@v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+      - name: Install auto_qc
+        working-directory: .github/scripts/auto_qc
+        run: poetry install --no-interaction --no-root
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Fetch OPENAI_API_KEY
+        run: |
+          KEY=$(aws secretsmanager get-secret-value \
+            --secret-id code-envs-llm-api-keys \
+            --query SecretString --output text \
+            | jq -r .CODE_ENVS_OPENAI_API_KEY)
+          echo "OPENAI_API_KEY=$KEY" >> "$GITHUB_ENV"
+      - name: Run Phase 4
+        working-directory: .github/scripts/auto_qc
+        run: |
+          mkdir -p /tmp/auto-qc
+          poetry run python -m auto_qc run \
+            --task-dir "${{ github.workspace }}/${{ matrix.task }}" \
+            --phase 4 --out /tmp/auto-qc/phase-4.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-qc-phase-4-${{ strategy.job-index }}
+          path: /tmp/auto-qc/phase-4.json
+
+  phase-2-docker:
+    needs: detect-tasks
+    if: needs.detect-tasks.outputs.has_tasks == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: snok/install-poetry@v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+      - name: Install auto_qc
+        working-directory: .github/scripts/auto_qc
+        run: poetry install --no-interaction --no-root
+      - name: Run Phase 2
+        working-directory: .github/scripts/auto_qc
+        run: |
+          mkdir -p /tmp/auto-qc
+          poetry run python -m auto_qc run \
+            --task-dir "${{ github.workspace }}/${{ matrix.task }}" \
+            --phase 2 --out /tmp/auto-qc/phase-2.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto-qc-phase-2-${{ strategy.job-index }}
+          path: /tmp/auto-qc/phase-2.json

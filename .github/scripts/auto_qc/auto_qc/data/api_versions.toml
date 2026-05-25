@@ -1,0 +1,30 @@
+# API name -> minimum package version required.
+#
+# Used by `solve_py_apis_match_pinned` to catch the pattern where solve.py
+# calls an API that was added in a newer package version than the Dockerfile
+# pinned. Extend this as new mismatches surface.
+#
+# Format:
+#   [<package_name>]
+#   "<api_name>" = "<min_version>"
+#
+# The check parses solve.py's top-level imports + attribute accesses,
+# looks each up here, and compares against the version pinned in the
+# task's environment/Dockerfile. Failure: API used + pinned version <
+# required version.
+
+[numpy]
+# np.trapezoid added in numpy 2.0.
+"trapezoid" = "2.0"
+
+[scipy]
+# svds gained `rng` kwarg in 1.12.
+# This is recorded as the full call signature; the check should match the
+# kwarg name not just the function name.
+"sparse.linalg.svds.rng" = "1.12"
+
+[pandas]
+# Placeholder — add as mismatches surface.
+
+[sklearn]
+# Placeholder — add as mismatches surface.

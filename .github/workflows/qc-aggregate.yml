@@ -15,13 +15,11 @@ name: QC Aggregate Report
 on:
   workflow_run:
     workflows:
-      - "Validate Task Structure"
+      - "Auto QC"
       - "Eval Baseline"
-      - "Rubric Refinement"
-      - "Verifier QC"
       - "Golden Self-Test"
       - "Determinism Check"
-      - "Instruction QC"
+      - "Rubric Pipeline"
     types: [completed]
 
 permissions:
@@ -154,13 +152,11 @@ jobs:
           mkdir -p /tmp/qc/artifacts
 
           declare -A NAMES=(
-            ["Validate Task Structure"]="validate-task-structure.yml"
-            ["Instruction QC"]="instruction-qc.yml"
-            ["Verifier QC"]="verifier-qc.yml"
+            ["Auto QC"]="auto-qc.yml"
             ["Eval Baseline"]="eval-baseline.yml"
             ["Golden Self-Test"]="golden-self-test.yml"
             ["Determinism Check"]="determinism-check.yml"
-            ["Rubric Refinement"]="rubric-synth-v2.yml"
+            ["Rubric Pipeline"]="rubric-pipeline.yml"
           )
 
           # Two workflows (Eval Baseline, Rubric Refinement) trigger via
@@ -178,7 +174,7 @@ jobs:
           # precise even with parallel PRs.
           declare -A ARTIFACT_PREFIX=(
             ["eval-baseline.yml"]="eval-baseline-pr-${PR_NUM}-"
-            ["rubric-synth-v2.yml"]="rubric-refinement-pr-${PR_NUM}-"
+            ["rubric-pipeline.yml"]="rubric-pipeline-pr-${PR_NUM}-"
           )
 
           : > /tmp/qc/lines.jsonl
