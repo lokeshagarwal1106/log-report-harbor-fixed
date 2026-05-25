@@ -51,10 +51,12 @@ Return ONLY a JSON object:
 ```json
 {
   "dimensions": {
-    "criterion_clarity":    {"score": 1-10, "feedback": "..."},
-    "category_distribution": {"score": 1-10, "feedback": "..."},
-    "weight_calibration":   {"score": 1-10, "feedback": "..."},
-    "self_containment":     {"score": 1-10, "feedback": "..."}
+    "criterion_clarity":     {"score": 1-10, "feedback": "..."},
+    "category_distribution": {"score": 1-10, "feedback": "...", "fix": "Split rubric item N into two single-axis items: one for scientific correctness of the result and one for report clarity, each with its own weight."},
+    "weight_calibration":    {"score": 1-10, "feedback": "..."},
+    "self_containment":      {"score": 1-10, "feedback": "..."}
   }
 }
 ```
+
+For any dimension scored below 7, include a `fix` field with concrete, actionable remediation — the specific change the task writer should make (e.g. "Split rubric item N into two single-axis items", "Increase the weight on Scientific Correctness items from 1 to 3 in rubric.json so they sum to more than 50% of total weight"). Do not include `fix` for dimensions scoring 7 or above.

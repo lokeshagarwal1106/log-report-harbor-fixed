@@ -51,11 +51,18 @@ class SolutionDocker(ProgrammaticLayer):
                     passed=False,
                     detail=f"docker build failed (exit {build.exit_code})",
                     expanded=(build.stderr or build.stdout)[-1500:],
+                    fix=(
+                        "Fix the Docker build error shown above. Common causes: a misspelled package "
+                        "name in a pip install / apt-get install line, a broken base-image tag, or a "
+                        "COPY of a file that doesn't exist in the build context. "
+                        "Run `docker build environment/` locally to reproduce and iterate quickly."
+                    ),
                 ),
                 CheckResult(
                     name="solve_sh_under_prod_mounts",
                     passed=False,
                     detail="skipped — image build failed",
+                    fix="Fix the Docker build failure reported by `solve_py_imports_in_image` above; this check will re-run once the image builds successfully.",
                 ),
             ]
 
@@ -74,6 +81,11 @@ class SolutionDocker(ProgrammaticLayer):
                 name="solve_py_imports_in_image",
                 passed=False,
                 detail=f"solve.py parse error: {parsed.parse_error}",
+                fix=(
+                    "Fix the Python syntax error in solution/solve.py. "
+                    "Run `python -m py_compile solution/solve.py` locally to pinpoint the error. "
+                    "The file must be valid Python so the QC system can extract its imports."
+                ),
             )
         imports = top_level_imports(parsed.tree)
         if not imports:
@@ -91,6 +103,12 @@ class SolutionDocker(ProgrammaticLayer):
                 passed=False,
                 detail=f"top-level imports failed (exit {probe.exit_code})",
                 expanded=probe.stderr[-1500:],
+                fix=(
+                    "Install the missing package(s) in environment/Dockerfile. "
+                    "Add a `RUN pip install <package>` (or `apt-get install`) line for each "
+                    "import shown in the error above. "
+                    "The image must contain every library solve.py imports at the top level."
+                ),
             )
         return CheckResult(
             name="solve_py_imports_in_image",
@@ -136,6 +154,16 @@ class SolutionDocker(ProgrammaticLayer):
                 passed=False,
                 detail=f"solve.sh failed under prod mount layout (exit {probe.exit_code})",
                 expanded=(probe.stderr or probe.stdout)[-1500:],
+                fix=(
+                    "Fix solution/solve.sh so it runs correctly under the production mount layout. "
+                    "The harness invokes solve.sh with /home/agent/solution bind-mounted (rw) and "
+                    "/home/agent/data bind-mounted (ro). "
+                    "Use the canonical CWD-independent invocation:\n"
+                    "    #!/usr/bin/env bash\n"
+                    "    set -euo pipefail\n"
+                    "    python3 \"$(dirname \"$0\")/solve.py\"\n"
+                    "Avoid hardcoded absolute paths or `cd` commands that assume a specific working directory."
+                ),
             )
         return CheckResult(
             name="solve_sh_under_prod_mounts",

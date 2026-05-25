@@ -98,7 +98,12 @@ class SolutionStatic(ProgrammaticLayer):
         self, text: str | None, name: str, label: str
     ) -> CheckResult:
         if text is None:
-            return CheckResult(name=name, passed=False, detail=f"solution/{label} absent")
+            return CheckResult(
+                name=name,
+                passed=False,
+                detail=f"solution/{label} absent",
+                fix=f"Create solution/{label}. See tasks/_template/solution/ for the canonical layout.",
+            )
         return CheckResult(name=name, passed=True)
 
     def _no_environment_data(self, solve_py_text: str | None) -> CheckResult:
@@ -119,6 +124,7 @@ class SolutionStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"solve.py references `environment/data/` on {len(hits)} line(s)",
                 expanded="\n".join(f"  line {n}: {line.strip()}" for n, line in hits[:10]),
+                fix="Replace `environment/data/` with `/home/agent/data/` (or a path relative to it). Per project spec the only canonical data location is tasks/<task>/data/, which is bind-mounted to /home/agent/data/ at runtime — the environment/data/ path must not exist.",
             )
         return CheckResult(name="solve_py_no_environment_data", passed=True)
 
@@ -148,6 +154,15 @@ class SolutionStatic(ProgrammaticLayer):
             passed=False,
             detail=detail,
             expanded=solve_sh_text[:500],
+            fix=(
+                "Replace solve.sh body with the canonical CWD-independent invocation:\n"
+                "    #!/usr/bin/env bash\n"
+                "    set -euo pipefail\n"
+                "    python3 \"$(dirname \"$0\")/solve.py\"\n"
+                "This works whether the harness invokes solve.sh from /home/agent, /, or anywhere else. "
+                "`cd /home/agent/solution` and hardcoded absolute paths both break the agent's container, "
+                "which runs solve.sh from a different CWD."
+            ),
         )
 
     def _apis_match_pinned(
@@ -211,6 +226,7 @@ class SolutionStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(problems)} API/version mismatch(es)",
                 expanded="\n".join(problems[:10]),
+                fix="Either bump the pinned version in environment/Dockerfile (`pip install pkg==X`) to one that ships the API you call, OR rewrite solve.py to use the older API surface compatible with the pinned version.",
             )
         return CheckResult(name="solve_py_apis_match_pinned", passed=True)
 
@@ -229,6 +245,7 @@ class SolutionStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(bad)} write target(s) under read-only mount",
                 expanded="\n".join(bad[:10]),
+                fix="solve.py is trying to write under /home/agent/data/, which is bind-mounted read-only. Redirect outputs to /home/agent/results/ (writable) or a temp dir.",
             )
         return CheckResult(name="solve_py_no_readonly_writes", passed=True)
 
@@ -250,6 +267,7 @@ class SolutionStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(bad)} top-level statement(s) reference args.*",
                 expanded="\n".join(bad[:5]),
+                fix="Move the `args.*`-using code inside `def main(): ...` (or under `if __name__ == \"__main__\":`). Top-level args.* runs at import time, which the verifier triggers and which crashes when no CLI args are supplied.",
             )
         return CheckResult(name="solve_py_no_module_load_argv", passed=True)
 
@@ -267,6 +285,7 @@ class SolutionStatic(ProgrammaticLayer):
                 name=name,
                 passed=False,
                 detail=f"{path.name} parse error at line {exc.lineno} col {exc.colno}: {exc.msg}",
+                fix=f"Open {path.name} and fix the JSON at line {exc.lineno} col {exc.colno}. Common causes: trailing comma, unquoted keys, NaN/Infinity (use a sentinel string instead), single quotes.",
             )
         return CheckResult(name=name, passed=True, detail=f"{path.name} valid")
 
@@ -289,6 +308,7 @@ class SolutionStatic(ProgrammaticLayer):
                 name="images_in_solution_openable_by_pil",
                 passed=False,
                 detail="Pillow not installed; cannot verify image openability",
+                fix="This is an auto_qc environment problem, not a task problem. Install Pillow in the auto_qc poetry env (pyproject already lists it under [tool.poetry.dependencies]).",
             )
         errors: list[str] = []
         for img in images:
@@ -303,6 +323,7 @@ class SolutionStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(errors)} of {len(images)} images unreadable",
                 expanded="\n".join(errors),
+                fix="Re-generate the listed images from solve.py (PIL/matplotlib defaults). Corrupt or truncated PNG files often come from `git add`-ing a partially-written file or from a crashed solve.sh run.",
             )
         return CheckResult(
             name="images_in_solution_openable_by_pil",

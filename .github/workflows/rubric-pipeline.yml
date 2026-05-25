@@ -213,9 +213,11 @@ jobs:
           fi
           git commit -m "rubric-pipeline: refresh $TASK/tests/synth_v2/"
 
-          # Rebase-retry. Use FETCH_HEAD (set by git fetch) instead of
-          # origin/$BRANCH — checkout@v4 with ref:<sha> may not configure
-          # the branch refspec.
+          # Rebase-retry. --autostash handles any uncommitted working-tree
+          # noise from poetry install / pipeline run (otherwise rebase
+          # refuses with "You have unstaged changes"). Use FETCH_HEAD
+          # instead of origin/$BRANCH — checkout@v4 with ref:<sha> may not
+          # configure the branch refspec.
           PUSHED=false
           for ATTEMPT in 1 2 3; do
             if ! git fetch origin "$BRANCH"; then
@@ -223,9 +225,9 @@ jobs:
               sleep $((ATTEMPT * 3))
               continue
             fi
-            if ! git rebase FETCH_HEAD; then
+            if ! git rebase --autostash FETCH_HEAD; then
               echo "rebase conflict (attempt $ATTEMPT); aborting and retrying"
-              git rebase --abort || true
+              git rebase --abort 2>/dev/null || true
               sleep $((ATTEMPT * 3))
               continue
             fi

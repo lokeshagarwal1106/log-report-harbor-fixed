@@ -93,7 +93,7 @@ Return ONLY one JSON object:
 {
   "dimensions": {
     "TV1_verifier_checks_intermediate_handoff":   {"score": <int 1-10>, "feedback": "..."},
-    "TV2_operation_completeness_checks_present":  {"score": <int 1-10>, "feedback": "..."},
+    "TV2_operation_completeness_checks_present":  {"score": <int 1-10>, "feedback": "...", "fix": "Add a check in check_programmatic.py that reads intermediate/<stage>.csv and asserts the required identifier set was queried before downstream analysis."},
     "TV3_no_exact_request_syntax_brittleness":    {"score": <int 1-10>, "feedback": "..."},
     "TV4_rubric_grades_tool_choice_and_handoffs": {"score": <int 1-10>, "feedback": "..."},
     "TV5_verifier_handles_fallback_states":       {"score": <int 1-10>, "feedback": "..."},
@@ -103,5 +103,7 @@ Return ONLY one JSON object:
   "recommendation": "PASS|NEEDS_REVISION|REJECT"
 }
 ```
+
+For any dimension scored below 7, include a `fix` field with concrete, actionable remediation — the specific change the task writer should make (e.g. "Add a check in check_programmatic.py that asserts intermediate/<stage>.csv exists and contains the required identifier set", "Replace the exact-filename assertion on line N with a set-membership check"). Do not include `fix` for dimensions scoring 7 or above.
 
 Critical: output the JSON object and nothing else.

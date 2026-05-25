@@ -19,14 +19,6 @@ _VALID_BUG_TYPES = frozenset({
     "numerical_stability", "data_alignment", "other",
 })
 
-# Common names experts use for the broken project sub-dir.
-_BROKEN_PROJECT_NAMES = (
-    "broken_project", "broken-project",
-    "broken_pipeline", "broken-pipeline",
-    "broken_package", "broken-package",
-    "broken_code", "broken-code",
-    "broken",
-)
 
 class ErrorDiagnosisStatic(ProgrammaticLayer):
     layer_name = "error_diagnosis_static"
@@ -34,7 +26,7 @@ class ErrorDiagnosisStatic(ProgrammaticLayer):
     execution_phase = 1
 
     critical_checks: frozenset[str] = frozenset({
-        "error_diag_broken_project_present",
+        "error_diag_data_has_subdirectory",
     })
 
     def applicability(self, inputs: TaskInputs) -> Applies:
@@ -49,31 +41,38 @@ class ErrorDiagnosisStatic(ProgrammaticLayer):
 
     def check(self, inputs: TaskInputs) -> list[CheckResult]:
         return [
-            self._broken_project_present(inputs),
+            self._data_has_subdirectory(inputs),
             self._answer_json_bug_fields(inputs),
             self._bug_type_enum_valid(inputs),
         ]
 
-    def _broken_project_present(self, inputs: TaskInputs) -> CheckResult:
-        # A "broken project" lives under data/ as a sub-directory whose
+    def _data_has_subdirectory(self, inputs: TaskInputs) -> CheckResult:
+        # Per spec (project.md:4301, task-specific/error-diagnosis.md:61) an
+        # error_diagnosis task must ship a broken project under data/ — the
+        # canonical name is broken_project/, but the spec allows "an equivalent
+        # clearly named local path". Naming clarity is a judgment call left to
+        # human review; here we only verify that at least one subdirectory
+        # exists under data/ so the agent has something to debug.
         data_dirs = {
             p.split("/")[1] for p in inputs.data_inventory
             if p.startswith("data/") and "/" in p[len("data/"):]
         }
-        present = sorted(d for d in data_dirs if d.lower() in _BROKEN_PROJECT_NAMES)
-        if not present:
+        if not data_dirs:
             return CheckResult(
-                name="error_diag_broken_project_present",
+                name="error_diag_data_has_subdirectory",
                 passed=False,
-                detail=(
-                    "no `data/broken_project/` (or equivalent: "
-                    f"{', '.join(_BROKEN_PROJECT_NAMES[:4])}, ...) found"
+                detail="no subdirectory under data/ — error_diagnosis needs a broken project to debug",
+                fix=(
+                    "Create a subdirectory under data/ containing the deliberately-broken source "
+                    "files the agent must diagnose. Canonical name per spec is `data/broken_project/`, "
+                    "but any clearly named local path is accepted (e.g. `data/buggy_pipeline/`, "
+                    "`data/legacy_codebase/`). Without this directory the agent has nothing to debug."
                 ),
             )
         return CheckResult(
-            name="error_diag_broken_project_present",
+            name="error_diag_data_has_subdirectory",
             passed=True,
-            detail=f"broken project dir(s): {', '.join(present)}",
+            detail=f"data/ contains {len(data_dirs)} subdirectory(ies): {', '.join(sorted(data_dirs))}",
         )
 
     def _answer_json_bug_fields(self, inputs: TaskInputs) -> CheckResult:
@@ -92,6 +91,13 @@ class ErrorDiagnosisStatic(ProgrammaticLayer):
                 detail=(
                     f"task.toml [expected_output] schema missing canonical bug "
                     f"field(s): {', '.join(missing)}"
+                ),
+                fix=(
+                    "Add the missing field(s) to the `answer_json_keys` list under "
+                    "[expected_output.schema] in task.toml. "
+                    f"All error_diagnosis tasks must declare: {', '.join(_REQUIRED_BUG_FIELDS)}. "
+                    "These keys are what the verifier checks in the agent's answer.json. "
+                    "Also make sure the same keys appear in instruction.md so the agent knows to produce them."
                 ),
             )
         return CheckResult(
@@ -115,12 +121,21 @@ class ErrorDiagnosisStatic(ProgrammaticLayer):
                 name="error_diag_bug_type_enum_valid",
                 passed=False,
                 detail=f"solution/answer.json parse error: {exc.msg}",
+                fix=(
+                    "Fix the JSON syntax error in solution/answer.json. "
+                    "Run `python -m json.tool solution/answer.json` locally to locate the exact line. "
+                    "Common causes: trailing commas, unquoted keys, or mismatched brackets."
+                ),
             )
         if not isinstance(answer, dict):
             return CheckResult(
                 name="error_diag_bug_type_enum_valid",
                 passed=False,
                 detail="solution/answer.json is not a JSON object",
+                fix=(
+                    "Rewrite solution/answer.json so the top-level value is a JSON object `{}`, not "
+                    "an array or primitive. The verifier expects `answer[\"bug_type\"]` and similar key look-ups."
+                ),
             )
         if "bug_type" not in answer:
             return CheckResult(
@@ -136,6 +151,12 @@ class ErrorDiagnosisStatic(ProgrammaticLayer):
                 detail=(
                     f"solution/answer.json bug_type={bug_type!r} not in canonical "
                     f"enum: {sorted(_VALID_BUG_TYPES)}"
+                ),
+                fix=(
+                    f"Change `bug_type` in solution/answer.json to one of the canonical values: "
+                    f"{sorted(_VALID_BUG_TYPES)}. "
+                    f"The current value {bug_type!r} is not in the enum. "
+                    "Pick the best-matching canonical type; use `\"other\"` only if none of the specific types apply."
                 ),
             )
         return CheckResult(

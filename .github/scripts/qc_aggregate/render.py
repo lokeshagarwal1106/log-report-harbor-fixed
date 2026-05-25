@@ -121,6 +121,7 @@ def _inject_golden_results(by_task: dict[str, dict[str, dict[str, Any]]], artifa
         verdict = "ERROR"
         detail = "no reward.txt in artifact"
         mean_score = 0.0
+        fix = ""
         if reward_file and reward_file.is_file():
             try:
                 reward = float(reward_file.read_text(encoding="utf-8").strip())
@@ -131,8 +132,22 @@ def _inject_golden_results(by_task: dict[str, dict[str, dict[str, Any]]], artifa
                 else:
                     verdict = "REJECT"
                     detail = f"reward {reward:.3f} < {_GOLDEN_THRESHOLD} threshold"
+                    fix = (
+                        "The verifier rejects the expert's own golden solution. Cause is one of: "
+                        "(a) `tests/check_programmatic.py` tolerances too tight for the golden's float precision — "
+                        "loosen `programmatic_tolerance` in task.toml [eval_config]; "
+                        "(b) a rubric item in `tests/rubric.json` that the golden doesn't satisfy — fix the criterion or the golden; "
+                        "(c) a schema mismatch between what `check_*.py` looks for and what `solution/answer.json` provides — "
+                        "align the keys; (d) the LLM judge in `tests/llm_judge.py` is wrong — review its prompt and rubric."
+                    )
             except (ValueError, OSError) as exc:
                 detail = f"unparseable reward.txt: {exc}"
+                fix = "The Golden Self-Test workflow uploaded an unreadable reward.txt. Re-run the workflow; if it reproduces, check the verifier-logs artifact."
+        else:
+            fix = (
+                "The Golden Self-Test workflow ran but didn't produce reward.txt. The verifier likely crashed before scoring. "
+                "Check the verifier-logs artifact on the failed run for the stack trace."
+            )
         bucket = by_task.setdefault(task_name, {})
         bucket.setdefault("__meta__", {"task_type": None})
         bucket["golden_self_test"] = {
@@ -141,7 +156,12 @@ def _inject_golden_results(by_task: dict[str, dict[str, dict[str, Any]]], artifa
             "execution_phase": 3,
             "verdict": verdict,
             "mean_score": mean_score,
-            "checks": [{"name": "reward_above_threshold", "passed": verdict == "APPROVE", "detail": detail}],
+            "checks": [{
+                "name": "reward_above_threshold",
+                "passed": verdict == "APPROVE",
+                "detail": detail,
+                "fix": fix,
+            }],
             "dimensions": [],
             "notes": detail,
         }
@@ -160,6 +180,7 @@ def _inject_determinism_results(by_task: dict[str, dict[str, dict[str, Any]]], a
         diff_file = next(subdir.rglob("diff_report.json"), None)
         verdict = "ERROR"
         detail = "no diff_report.json in artifact"
+        fix = ""
         if diff_file and diff_file.is_file():
             try:
                 diff = json.loads(diff_file.read_text(encoding="utf-8"))
@@ -172,8 +193,23 @@ def _inject_determinism_results(by_task: dict[str, dict[str, dict[str, Any]]], a
                     verdict = "REJECT"
                     sample = ", ".join(str(d.get("field") or d) for d in diverging[:3]) if isinstance(diverging, list) else ""
                     detail = f"{n} field(s) diverged beyond tolerance" + (f": {sample}" if sample else "")
+                    fix = (
+                        "solve.sh produces different answer.json values across two back-to-back runs. "
+                        "Two paths to fix: (a) seed the non-determinism — pass a fixed seed to "
+                        "np.random.default_rng(...), random.seed(...), torch.manual_seed(...); avoid "
+                        "dict-ordering and set-ordering in code paths that affect the output; "
+                        "(b) loosen tolerance — bump `programmatic_tolerance` in task.toml [eval_config] "
+                        "if the divergence is acceptable float-precision noise. The diff_report.json "
+                        "artifact lists which fields diverged and by how much."
+                    )
             except json.JSONDecodeError as exc:
                 detail = f"unparseable diff_report.json: {exc}"
+                fix = "Determinism workflow uploaded an unreadable diff_report.json. Re-run; if it reproduces, check the workflow logs."
+        else:
+            fix = (
+                "Determinism workflow ran but didn't produce diff_report.json — likely solve.sh failed before writing "
+                "answer.json. Check the run-*/log.txt artifacts on the failed workflow."
+            )
         bucket = by_task.setdefault(task_name, {})
         bucket.setdefault("__meta__", {"task_type": None})
         bucket["determinism"] = {
@@ -182,7 +218,12 @@ def _inject_determinism_results(by_task: dict[str, dict[str, dict[str, Any]]], a
             "execution_phase": 3,
             "verdict": verdict,
             "mean_score": 10.0 if verdict == "APPROVE" else 0.0,
-            "checks": [{"name": "answer_json_within_tolerance", "passed": verdict == "APPROVE", "detail": detail}],
+            "checks": [{
+                "name": "answer_json_within_tolerance",
+                "passed": verdict == "APPROVE",
+                "detail": detail,
+                "fix": fix,
+            }],
             "dimensions": [],
             "notes": detail,
         }
@@ -223,36 +264,107 @@ def _result_detail_cell(r: dict[str, Any]) -> str:
     return r.get("notes") or "—"
 
 
+def _friendly_error(err: str) -> tuple[str, str]:
+    """Recognise common infra failures and return (one_line_summary, fix_text).
+    Falls back to ('', '') when nothing matches — caller dumps the raw error."""
+    e = err.lower()
+    if "authenticationerror" in e and "api key" in e:
+        return (
+            "LLM API key missing or invalid",
+            "Infrastructure issue (not a task problem). The Auto QC workflow could not "
+            "authenticate against the LLM provider. Check the `code-envs-llm-api-keys` "
+            "secret in AWS Secrets Manager — re-run Auto QC after it's fixed."
+        )
+    if "ratelimit" in e or "rate_limit" in e or "429" in e:
+        return (
+            "LLM provider rate-limited the request",
+            "Transient infrastructure issue. Re-run Auto QC; if it persists, the "
+            "concurrency cap in Phase 4 may need to be lowered."
+        )
+    if "timeout" in e or "timed out" in e:
+        return (
+            "LLM call timed out",
+            "Transient infrastructure issue. Re-run Auto QC. If it persists every "
+            "time, the prompt may be too large or the per-call timeout in llm.py "
+            "needs raising."
+        )
+    if "json" in e and ("decode" in e or "parse" in e):
+        return (
+            "LLM returned malformed JSON",
+            "The judge LLM returned text that didn't parse as JSON. Re-run Auto QC "
+            "once — if it keeps happening, the judge prompt may need to enforce "
+            "JSON-only output more strictly."
+        )
+    return ("", "")
+
+
 def _layer_details_block(layer_name: str, r: dict[str, Any]) -> str:
-    """<details> body for one layer with non-APPROVE verdict."""
+    """Body for one layer's drill-down. Only failing items shown; passing
+    items collapsed into a suppressed-count line. Caller wraps in <details>."""
     parts: list[str] = []
-    parts.append(f"#### `{layer_name}` — {r.get('verdict','?')}")
-    parts.append("")
     if r.get("error"):
-        parts.append("```")
-        parts.append(str(r["error"])[:2000])
-        parts.append("```")
+        err = str(r["error"])
+        summary, fix = _friendly_error(err)
+        if summary:
+            parts.append(f"- ❌ {summary}")
+            parts.append(f"  **Fix:** {fix}")
+            parts.append("")
+            parts.append("<details><summary>raw error</summary>")
+            parts.append("")
+            parts.append("```")
+            parts.append(err[:2000])
+            parts.append("```")
+            parts.append("</details>")
+        else:
+            parts.append("```")
+            parts.append(err[:2000])
+            parts.append("```")
+            parts.append("**Fix:** Likely an infrastructure issue (auto_qc itself errored). "
+                         "Re-run Auto QC. If it reproduces, file an infra ticket — this is "
+                         "not a problem the task writer can resolve.")
         return "\n".join(parts)
-    for c in r.get("checks") or []:
-        icon = "✅" if c.get("passed") else "❌"
-        line = f"- {icon} `{c['name']}`"
+
+    checks = r.get("checks") or []
+    failing_checks = [c for c in checks if not c.get("passed")]
+    passing_checks = len(checks) - len(failing_checks)
+    for c in failing_checks:
+        line = f"- ❌ `{c['name']}`"
         if c.get("detail"):
             line += f" — {c['detail']}"
         parts.append(line)
-        if c.get("expanded") and not c.get("passed"):
+        if c.get("expanded"):
             parts.append("  ```")
             for ln in str(c["expanded"]).splitlines()[:15]:
                 parts.append(f"  {ln}")
             parts.append("  ```")
-    for d in r.get("dimensions") or []:
-        score = d.get("score", "?")
+        if c.get("fix"):
+            parts.append(f"  **Fix:** {c['fix']}")
+
+    dims = r.get("dimensions") or []
+    def _score_int(d: dict[str, Any]) -> int:
         try:
-            icon = "✅" if int(score) >= 7 else ("🔧" if int(score) >= 6 else "❌")
+            return int(d.get("score", -1))
         except (TypeError, ValueError):
-            icon = "❓"
+            return -1
+    failing_dims = [d for d in dims if 0 <= _score_int(d) < 7]
+    passing_dims = sum(1 for d in dims if _score_int(d) >= 7)
+    for d in failing_dims:
+        score_i = _score_int(d)
+        icon = "🔧" if score_i >= 6 else "❌"
         crit = " **[CRITICAL]**" if d.get("critical") else ""
         rationale = (d.get("rationale") or "")[:300]
-        parts.append(f"- {icon} `{d['id']}` ({score}){crit} — {rationale}")
+        parts.append(f"- {icon} `{d['id']}` ({d.get('score','?')}){crit} — {rationale}")
+
+    suppressed = []
+    if passing_checks:
+        suppressed.append(f"{passing_checks} passing check{'s' if passing_checks != 1 else ''}")
+    if passing_dims:
+        suppressed.append(f"{passing_dims} passing dimension{'s' if passing_dims != 1 else ''}")
+    if suppressed and (failing_checks or failing_dims):
+        parts.append("")
+        parts.append(f"<sub>_({', '.join(suppressed)} hidden)_</sub>")
+    elif not (failing_checks or failing_dims):
+        parts.append("_(all items passing)_")
     return "\n".join(parts)
 
 
@@ -303,12 +415,19 @@ def render_task_section(task_name: str, layers: dict[str, dict[str, Any]]) -> st
     ]
     if failed_drills:
         lines.append("")
-        lines.append("<details><summary>findings</summary>")
+        lines.append("### Findings")
         lines.append("")
+        # One <details open> per layer so reviewers can collapse the ones
+        # they've addressed without losing the whole findings list.
         for name, r in sorted(failed_drills, key=lambda kv: kv[0]):
+            verdict = (r.get("verdict") or "?").upper()
+            icon = VERDICT_ICON.get(verdict, "❓")
+            lines.append(f"<details open><summary>{icon} <code>{name}</code> — {verdict}</summary>")
+            lines.append("")
             lines.append(_layer_details_block(name, r))
             lines.append("")
-        lines.append("</details>")
+            lines.append("</details>")
+            lines.append("")
 
     lines.append("")
     lines.append("</details>")

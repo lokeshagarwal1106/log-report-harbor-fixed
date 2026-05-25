@@ -54,6 +54,12 @@ class VerifierDocker(ProgrammaticLayer):
                 passed=False,
                 detail=f"docker build failed (exit {build.exit_code})",
                 expanded=(build.stderr or build.stdout)[-1500:],
+                fix=(
+                    "Fix the Docker build error shown above. Common causes: a misspelled package name "
+                    "in a `pip install` or `apt-get install` line, a broken base-image tag, or a COPY "
+                    "of a file that doesn't exist in the build context. "
+                    "Run `docker build environment/` locally to reproduce and iterate quickly."
+                ),
             )
             return [stub, *self._all_skipped(["llm_judge_missing_inputs",
                                               "llm_judge_malformed_response"])]
@@ -87,7 +93,12 @@ class VerifierDocker(ProgrammaticLayer):
 
     def _all_skipped(self, names: list[str]) -> list[CheckResult]:
         return [
-            CheckResult(name=n, passed=False, detail="skipped — image build failed")
+            CheckResult(
+                name=n,
+                passed=False,
+                detail="skipped — image build failed",
+                fix="Fix the Docker build failure reported by `check_uses_output_runtime` above; these checks will re-run once the image builds successfully.",
+            )
             for n in names
         ]
 
@@ -126,6 +137,13 @@ class VerifierDocker(ProgrammaticLayer):
                     f"{ref_count} time(s) at runtime when given --output elsewhere"
                 ),
                 expanded=(probe.stderr or probe.stdout)[-1000:],
+                fix=(
+                    "Replace every hardcoded `/home/agent/results` path in tests/check_programmatic.py "
+                    "with `args.output` (or equivalent). The harness calls the script with "
+                    "`--output <path>` and that path may differ from /home/agent/results during "
+                    "re-verification runs. Hardcoding breaks re-verify. "
+                    "Parse `--output` with argparse and use that variable throughout."
+                ),
             )
         return CheckResult(
             name="check_uses_output_runtime",
@@ -157,6 +175,14 @@ class VerifierDocker(ProgrammaticLayer):
                 passed=False,
                 detail="llm_judge.py crashed with uncaught traceback on missing inputs",
                 expanded=probe.stderr[-1500:],
+                fix=(
+                    "Add a guard in tests/llm_judge.py that handles a missing or empty agent-output "
+                    "directory gracefully — return a score of 0 (or a structured error dict) "
+                    "rather than crashing. "
+                    "Wrap file-open calls in try/except and check that expected files exist before "
+                    "reading them. The harness may call llm_judge.py with an empty output dir "
+                    "when the agent produced nothing."
+                ),
             )
         return CheckResult(
             name="llm_judge_missing_inputs",
@@ -191,6 +217,13 @@ class VerifierDocker(ProgrammaticLayer):
                 passed=False,
                 detail="llm_judge.py crashed on malformed/missing LLM response",
                 expanded=probe.stderr[-1500:],
+                fix=(
+                    "Wrap the LLM response parsing in tests/llm_judge.py with a try/except "
+                    "that catches json.JSONDecodeError (and similar parse errors). "
+                    "When the API returns an unexpected format or an error body, the script "
+                    "should return a score of 0 with an explanatory message rather than crashing. "
+                    "This guard is required because the judge may run with an invalid/expired API key in CI."
+                ),
             )
         return CheckResult(
             name="llm_judge_malformed_response",

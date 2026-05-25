@@ -55,11 +55,27 @@ class RubricStructure(ProgrammaticLayer):
                 name="rubric_categories_canonical",
                 passed=False,
                 detail=err or "rubric.json unparseable",
+                fix=(
+                    "Fix the JSON in tests/rubric.json. "
+                    "The file must be a JSON array of rubric item objects, or a JSON object with "
+                    "a top-level key `rubric`, `rubrics`, `items`, or `criteria` whose value is an array. "
+                    "Run `python -m json.tool tests/rubric.json` locally to find the syntax error."
+                ),
             )
             return [
                 fail,
-                CheckResult(name="rubric_id_types_consistent", passed=False, detail=err or "n/a"),
-                CheckResult(name="rubric_shape_sanity", passed=False, detail=err or "n/a"),
+                CheckResult(
+                    name="rubric_id_types_consistent",
+                    passed=False,
+                    detail=err or "n/a",
+                    fix="Fix the JSON parse error in tests/rubric.json reported by `rubric_categories_canonical` above; this check will re-run once the file is valid JSON.",
+                ),
+                CheckResult(
+                    name="rubric_shape_sanity",
+                    passed=False,
+                    detail=err or "n/a",
+                    fix="Fix the JSON parse error in tests/rubric.json reported by `rubric_categories_canonical` above; this check will re-run once the file is valid JSON.",
+                ),
             ]
         return [
             self._categories(items),
@@ -84,6 +100,12 @@ class RubricStructure(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(bad)} item(s) with non-canonical category",
                 expanded="\n".join(bad[:10]),
+                fix=(
+                    f"Update the `category` field on each flagged rubric item in tests/rubric.json "
+                    f"to one of the five canonical values: {sorted(_CANONICAL_CATEGORIES)}. "
+                    "The value must match exactly (including capitalisation and spaces). "
+                    "Choose whichever category best describes what the item is measuring."
+                ),
             )
         return CheckResult(
             name="rubric_categories_canonical",
@@ -104,12 +126,24 @@ class RubricStructure(ProgrammaticLayer):
                 name="rubric_id_types_consistent",
                 passed=False,
                 detail=f"{missing} item(s) missing `id`",
+                fix=(
+                    "Add an `id` field to every rubric item in tests/rubric.json. "
+                    "Use a consistent type throughout — either all integers (e.g. 1, 2, 3) "
+                    "or all strings (e.g. \"R01\", \"R02\"). "
+                    "The id is used to correlate rubric items across scoring runs."
+                ),
             )
         if len(types) > 1:
             return CheckResult(
                 name="rubric_id_types_consistent",
                 passed=False,
                 detail=f"rubric `id` types mixed: {sorted(types)}",
+                fix=(
+                    "Make all `id` values in tests/rubric.json the same type — either all integers "
+                    "or all strings. Mixed types (e.g. some items with `\"id\": 1` and others with "
+                    "`\"id\": \"R01\"`) cause keying ambiguity during scoring. "
+                    "Pick one convention and update every item consistently."
+                ),
             )
         if not types:
             return CheckResult(
@@ -144,6 +178,12 @@ class RubricStructure(ProgrammaticLayer):
                 name="rubric_shape_sanity",
                 passed=False,
                 detail="; ".join(problems),
+                fix=(
+                    f"Fix the rubric shape issues listed above in tests/rubric.json. "
+                    f"Required: {_MIN_ITEMS}–{_MAX_ITEMS} items total, at least {_MIN_CATEGORIES} distinct categories, "
+                    f"all `weight` values integers in {sorted(_VALID_WEIGHTS)}, and weights must not all be identical. "
+                    "Vary weights to reflect relative importance of each rubric item; identical weights signal the rubric wasn't calibrated."
+                ),
             )
         return CheckResult(
             name="rubric_shape_sanity",

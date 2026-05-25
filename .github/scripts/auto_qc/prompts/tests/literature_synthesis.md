@@ -93,7 +93,7 @@ Return ONLY one JSON object:
 {
   "dimensions": {
     "LV1_programmatic_weight_within_cap":         {"score": <int 1-10>, "feedback": "..."},
-    "LV2_programmatic_scope_artifact_only":       {"score": <int 1-10>, "feedback": "..."},
+    "LV2_programmatic_scope_artifact_only":       {"score": <int 1-10>, "feedback": "...", "fix": "Move content-judgment checks out of check_programmatic.py into rubric.json — replace the keyword grep on line N with a schema existence check only."},
     "LV3_rubric_weights_source_grounding_heavy":  {"score": <int 1-10>, "feedback": "..."},
     "LV4_no_keyword_grep_for_synthesis":          {"score": <int 1-10>, "feedback": "..."},
     "LV5_rubric_includes_assumption_audit_criteria":{"score": <int 1-10>, "feedback": "..."},
@@ -103,5 +103,7 @@ Return ONLY one JSON object:
   "recommendation": "PASS|NEEDS_REVISION|REJECT"
 }
 ```
+
+For any dimension scored below 7, include a `fix` field with concrete, actionable remediation — the specific change the task writer should make (e.g. "Move X from check_programmatic.py line N to rubric.json", "Replace the keyword grep in check_programmatic.py with a JSON schema existence check"). Do not include `fix` for dimensions scoring 7 or above.
 
 Critical: output the JSON object and nothing else.

@@ -96,6 +96,13 @@ class VerifierStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(problems)} check_*.py file(s) ignoring --output",
                 expanded="\n".join(problems),
+                fix=(
+                    "Update each flagged check file to read the output path from `args.output` instead of "
+                    "using the hardcoded literal `/home/agent/results`. "
+                    "Add `import argparse` at the top, parse `--output` with argparse, and use that variable "
+                    "everywhere you currently reference `/home/agent/results`. "
+                    "The harness passes a different path during re-verification runs, so hardcoding breaks scoring."
+                ),
             )
         return CheckResult(
             name="check_uses_output_static",
@@ -117,6 +124,13 @@ class VerifierStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(hits)} likely score-cap line(s)",
                 expanded="\n".join(hits[:15]),
+                fix=(
+                    "Remove the score-capping expression(s) shown above from the verifier. "
+                    "Score caps (e.g. `min(score, 0.8)` or `score *= 0.5`) artificially limit the "
+                    "maximum reward an agent can earn and distort calibration. "
+                    "If you want to penalise partial completion, use a rubric weight or a separate "
+                    "partial-credit formula rather than capping the final score."
+                ),
             )
         return CheckResult(name="no_score_caps", passed=True)
 
@@ -136,6 +150,12 @@ class VerifierStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(problems)} module-load argv reference(s)",
                 expanded="\n".join(problems[:10]),
+                fix=(
+                    "Move the `args.*`-referencing assignment(s) shown above inside a function "
+                    "(e.g. `def main():`) or under `if __name__ == \"__main__\":`. "
+                    "Top-level `args.*` references run at import time, which the verifier triggers "
+                    "during structural checks — and which crashes because no CLI args are supplied at that point."
+                ),
             )
         return CheckResult(name="no_module_load_argv", passed=True)
 
@@ -162,5 +182,12 @@ class VerifierStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(bad)} disallowed top-level import(s)",
                 expanded="\n".join(bad[:10]),
+                fix=(
+                    "Remove or replace the disallowed import(s) shown above in the verifier file(s). "
+                    "The re-verification venv is intentionally minimal; only packages listed in "
+                    f"`{_REVERIFY_ALLOWLIST_PATH.name}` are available. "
+                    "Either (a) use only packages already on the allow-list, or (b) request the package "
+                    "be added to the allow-list by opening a PR against that file with justification."
+                ),
             )
         return CheckResult(name="check_imports_in_reverify_venv", passed=True)

@@ -58,6 +58,13 @@ class ToolOrchestrationStatic(ProgrammaticLayer):
                 name="tool_orch_approved_apis_only",
                 passed=False,
                 detail="browsing_sources.md absent — can't verify API surface",
+                fix=(
+                    "Create browsing_sources.md at the task root and list every API or web source "
+                    "the agent is expected to call. "
+                    "tool_orchestration tasks must document their API surface so reviewers can "
+                    "confirm only approved endpoints are used. "
+                    "Include the full URL for each endpoint, one per line or section."
+                ),
             )
         # Find any API names that look like they're being USED (vs just
         url_hosts = set(
@@ -91,6 +98,14 @@ class ToolOrchestrationStatic(ProgrammaticLayer):
                     "(not in approved list, not flagged as industry-standard exception)"
                 ),
                 expanded="\n".join(unapproved),
+                fix=(
+                    "For each unapproved host listed above, do one of the following in browsing_sources.md:\n"
+                    "  (a) Replace it with an approved API (NCBI, UniProt, PDB/RCSB, Materials Project, "
+                    "PubChem, Semantic Scholar), or\n"
+                    "  (b) Add the phrase `industry standard` or `industry-standard` in the same line or "
+                    "following paragraph to flag it as a recognised exception.\n"
+                    "Unapproved endpoints risk rate-limit or availability issues in CI and must be pre-cleared."
+                ),
             )
         return CheckResult(
             name="tool_orch_approved_apis_only",
@@ -114,6 +129,12 @@ class ToolOrchestrationStatic(ProgrammaticLayer):
                 detail=(
                     f"task.toml [expected_output] schema missing workflow-audit "
                     f"field(s): {', '.join(missing)}"
+                ),
+                fix=(
+                    "Add the missing field(s) to `answer_json_keys` under [expected_output.schema] in task.toml. "
+                    f"All tool_orchestration tasks must declare: {', '.join(_WORKFLOW_AUDIT_FIELDS)}. "
+                    "These fields let evaluators audit the agent's API call sequence. "
+                    "Also mention them in instruction.md so the agent knows to populate them in answer.json."
                 ),
             )
         return CheckResult(
@@ -149,6 +170,12 @@ class ToolOrchestrationStatic(ProgrammaticLayer):
                 detail=(
                     f"solve.py imports suspect private-MCP / benchmark-helper "
                     f"package(s): {', '.join(suspect)}"
+                ),
+                fix=(
+                    "Remove the import(s) of private benchmark-helper or MCP packages from solution/solve.py. "
+                    "The expert solve.py must use only publicly available packages, because the agent "
+                    "cannot access benchmark-internal helpers at evaluation time. "
+                    "Rewrite the logic using standard library or publicly installable packages instead."
                 ),
             )
         return CheckResult(

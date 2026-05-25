@@ -52,6 +52,12 @@ class SourcingStatic(ProgrammaticLayer):
                 name="pdfs_not_corrupted",
                 passed=False,
                 detail="pymupdf not installed; cannot verify PDF integrity",
+                fix=(
+                    "Install pymupdf in the auto_qc environment: `pip install pymupdf`. "
+                    "This is a QC-runner dependency, not a task dependency — add it to "
+                    "the auto_qc pyproject.toml (or equivalent requirements file) so the "
+                    "CI runner has it available."
+                ),
             )
         errors: list[str] = []
         for pdf in pdfs:
@@ -70,6 +76,11 @@ class SourcingStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(errors)} of {len(pdfs)} PDFs unreadable",
                 expanded="\n".join(errors),
+                fix=(
+                    "Replace the corrupted PDF(s) listed above with valid copies. "
+                    "Download a fresh copy from the original source, or re-export from the source document. "
+                    "Verify locally with `python -c \"import pymupdf; pymupdf.open('<path>')\"` before re-uploading."
+                ),
             )
         return CheckResult(
             name="pdfs_not_corrupted",
@@ -96,6 +107,12 @@ class SourcingStatic(ProgrammaticLayer):
                 name="images_in_data_openable",
                 passed=False,
                 detail="Pillow not installed; cannot verify image openability",
+                fix=(
+                    "Install Pillow in the auto_qc environment: `pip install Pillow`. "
+                    "This is a QC-runner dependency, not a task dependency — add it to "
+                    "the auto_qc pyproject.toml (or equivalent requirements file) so the "
+                    "CI runner has it available."
+                ),
             )
         errors: list[str] = []
         for img in images:
@@ -110,6 +127,11 @@ class SourcingStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(errors)} of {len(images)} images unreadable",
                 expanded="\n".join(errors),
+                fix=(
+                    "Replace the corrupted image(s) listed above with valid copies. "
+                    "Re-export or re-download the original source image, then verify locally with "
+                    "`python -c \"from PIL import Image; Image.open('<path>').verify()\"` before re-uploading."
+                ),
             )
         return CheckResult(
             name="images_in_data_openable",
@@ -137,6 +159,13 @@ class SourcingStatic(ProgrammaticLayer):
                     f"{len(over_component)} components over {_MAX_COMPONENT_CHARS} chars"
                 ),
                 expanded="\n".join(problems[:20]),
+                fix=(
+                    f"Rename the data file(s) or directories listed above so that no single path "
+                    f"component exceeds {_MAX_COMPONENT_CHARS} characters and full absolute paths "
+                    f"stay under {_MAX_PATH_CHARS} characters. "
+                    "Very long filenames cause silent failures on some filesystems inside the container. "
+                    "Use short, descriptive names (e.g. `paper_2024.pdf` instead of a full title)."
+                ),
             )
         return CheckResult(
             name="path_length_within_fs_limits",

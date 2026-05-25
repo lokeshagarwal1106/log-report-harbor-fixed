@@ -75,6 +75,12 @@ class VerifierContract(ProgrammaticLayer):
                 f"PNGs in {sorted(actual_norm)} but verifier expects "
                 f"{sorted(expected_norm)}"
             ),
+            fix=(
+                "Align the directory where solution/ PNGs are saved with the path referenced in tests/check_*.py. "
+                "Either move the PNG file(s) so their parent directory matches what the verifier expects, "
+                "or update the verifier to reference the actual directory. "
+                "The agent writes PNGs to /home/agent/results/ at runtime, so the verifier path should be relative to --output."
+            ),
         )
 
     def _answer_json_keys_match_verifier(self, inputs: TaskInputs) -> CheckResult:
@@ -107,6 +113,11 @@ class VerifierContract(ProgrammaticLayer):
                 name="answer_json_keys_match_verifier",
                 passed=False,
                 detail="check_structural.py declares required_keys but solution/answer.json absent",
+                fix=(
+                    "Create solution/answer.json as a JSON object containing all keys listed in "
+                    "tests/check_structural.py `required_keys`. "
+                    "This is the expert reference answer the verifier compares agent output against."
+                ),
             )
         try:
             answer = json.loads(answer_path.read_text(encoding="utf-8"))
@@ -115,12 +126,22 @@ class VerifierContract(ProgrammaticLayer):
                 name="answer_json_keys_match_verifier",
                 passed=False,
                 detail=f"solution/answer.json parse error: {exc.msg}",
+                fix=(
+                    "Fix the JSON syntax error in solution/answer.json. "
+                    "Run `python -m json.tool solution/answer.json` locally to pinpoint the exact line. "
+                    "Common causes: trailing commas, unquoted keys, or mismatched brackets."
+                ),
             )
         if not isinstance(answer, dict):
             return CheckResult(
                 name="answer_json_keys_match_verifier",
                 passed=False,
                 detail="solution/answer.json is not a JSON object",
+                fix=(
+                    "Rewrite solution/answer.json so the top-level value is a JSON object `{}`, "
+                    "not an array or primitive. "
+                    "The verifier expects `answer[key]` look-ups against this object."
+                ),
             )
         missing = sorted(required - set(answer.keys()))
         if missing:
@@ -129,6 +150,12 @@ class VerifierContract(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(missing)} key(s) required by verifier missing from golden answer.json",
                 expanded=", ".join(missing),
+                fix=(
+                    "Add the missing key(s) (listed above) to solution/answer.json. "
+                    "Each key must exactly match the corresponding entry in `required_keys` inside "
+                    "tests/check_structural.py (case-sensitive). "
+                    "Fill in the correct expert values, not placeholder strings."
+                ),
             )
         return CheckResult(
             name="answer_json_keys_match_verifier",
@@ -161,6 +188,12 @@ class VerifierContract(ProgrammaticLayer):
                 detail=(
                     f"{len(missing)} task.toml answer_json_key(s) not mentioned "
                     f"in instruction.md: {missing[:5]}"
+                ),
+                fix=(
+                    "Add each missing key (listed above) to instruction.md so the agent knows "
+                    "what fields to include in answer.json. "
+                    "The instruction must explicitly name every key the verifier will check — "
+                    "agents can't infer output keys they haven't been told about."
                 ),
             )
         return CheckResult(
@@ -195,6 +228,12 @@ class VerifierContract(ProgrammaticLayer):
                 name="report_wordcount_meets_min",
                 passed=False,
                 detail=f"min word count {min_words} declared but no report.md found in solution/",
+                fix=(
+                    f"Create solution/report.md (or solution/results/report.md) with at least "
+                    f"{min_words} words. "
+                    "This is the expert reference report the agent is expected to replicate. "
+                    "Its length sets the floor for what counts as a complete agent answer."
+                ),
             )
         wc = len(report_path.read_text(encoding="utf-8").split())
         if wc < min_words:
@@ -202,6 +241,11 @@ class VerifierContract(ProgrammaticLayer):
                 name="report_wordcount_meets_min",
                 passed=False,
                 detail=f"{report_path.relative_to(inputs.task_dir)}: {wc} words (min {min_words})",
+                fix=(
+                    f"Expand the expert report at {report_path.name} to at least {min_words} words. "
+                    "The minimum is set by `report_word_count_min` in task.toml or check_structural.py. "
+                    "If the minimum is unrealistically high for this task, lower the declared threshold instead."
+                ),
             )
         return CheckResult(
             name="report_wordcount_meets_min",
@@ -224,6 +268,13 @@ class VerifierContract(ProgrammaticLayer):
                 name="programmatic_plus_judge_weight_eq_one",
                 passed=False,
                 detail=f"only one of programmatic_weight/llm_judge_weight declared (pw={pw}, jw={jw})",
+                fix=(
+                    "Declare both `programmatic_weight` and `llm_judge_weight` in task.toml [eval_config]. "
+                    "They must be present together and sum to 1.0. "
+                    "Default split per project spec: `programmatic_weight = 0.30` / `llm_judge_weight = 0.70`. "
+                    "Note: literature_synthesis tasks cap programmatic at 0.15 (split is 0.15 / 0.85) — "
+                    "consult your task-type spec for any other overrides."
+                ),
             )
         s = float(pw) + float(jw)
         if abs(s - 1.0) > 1e-9:
@@ -231,6 +282,12 @@ class VerifierContract(ProgrammaticLayer):
                 name="programmatic_plus_judge_weight_eq_one",
                 passed=False,
                 detail=f"weights sum to {s} (expected 1.0)",
+                fix=(
+                    f"Adjust `programmatic_weight` and `llm_judge_weight` in task.toml [eval_config] "
+                    f"so they sum to exactly 1.0 (currently {s}). "
+                    "Default split per project spec: `programmatic_weight = 0.30` / `llm_judge_weight = 0.70`. "
+                    "Note: literature_synthesis tasks cap programmatic at 0.15 (split is 0.15 / 0.85)."
+                ),
             )
         return CheckResult(
             name="programmatic_plus_judge_weight_eq_one",

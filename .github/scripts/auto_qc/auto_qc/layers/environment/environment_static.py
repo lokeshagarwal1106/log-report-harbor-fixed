@@ -86,6 +86,7 @@ class EnvironmentStatic(ProgrammaticLayer):
                 name="dockerfile_present",
                 passed=False,
                 detail="environment/Dockerfile absent",
+                fix="Create environment/Dockerfile (see tasks/_template/environment/Dockerfile for the canonical base image and layout).",
             )]
 
         text = dockerfile_path.read_text(encoding="utf-8", errors="replace")
@@ -125,6 +126,7 @@ class EnvironmentStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(bad)} COPY source(s) unresolved",
                 expanded="\n".join(bad),
+                fix="Make every COPY src exist inside environment/ (the docker build context). Move the source file under environment/ or drop the COPY line.",
             )
         return CheckResult(
             name="dockerfile_copy_sources_resolve",
@@ -150,6 +152,14 @@ class EnvironmentStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(shadowed)} COPY dest(s) under a runtime mount path",
                 expanded="\n".join(shadowed),
+                fix=(
+                    "At runtime the harness bind-mounts the task's data/ to /home/agent/data, "
+                    "results/ to /home/agent/results, and the tests/ dir to /tests — any files "
+                    "you COPY into those paths get overwritten and never seen by the agent. "
+                    "Two-step fix: (1) delete the shadowed COPY line(s) in environment/Dockerfile; "
+                    "(2) delete the tasks/<task>/environment/data/ directory entirely — it "
+                    "duplicates the canonical tasks/<task>/data/ dir and must not exist per project spec."
+                ),
             )
         return CheckResult(
             name="dockerfile_copy_dest_not_shadowed",
@@ -180,6 +190,7 @@ class EnvironmentStatic(ProgrammaticLayer):
                 passed=False,
                 detail="Dockerfile COPYs `data/` but no environment/data/ exists",
                 expanded="\n".join(f"COPY {s} {d}" for s, d in env_local_data),
+                fix="Delete the COPY line. Per project spec, the canonical data location is tasks/<task>/data/ (bind-mounted at runtime to /home/agent/data); environment/data/ must not exist.",
             )
         return CheckResult(
             name="data_reachable_static",
@@ -201,6 +212,7 @@ class EnvironmentStatic(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(leaks)} reviewer-only file(s) COPYed into /home/agent/",
                 expanded="\n".join(leaks),
+                fix="Delete these COPY lines. Reviewer-only files (golden_solution.md, golden_trajectory.json, golden_answer.json, browsing_sources.md, source_dataset.md) must never be visible to the agent — they leak the answer.",
             )
         return CheckResult(name="reviewer_files_not_copied_to_agent", passed=True)
 
@@ -224,6 +236,7 @@ class EnvironmentStatic(ProgrammaticLayer):
                     f"allow_internet=False but instruction mentions browse-implying "
                     f"phrase(s): {browse_hits[:3]}"
                 ),
+                fix="Either set allow_internet=true in task.toml [environment] (if the agent really needs to fetch external resources), or rewrite the instruction so it doesn't reference URLs / fetch / APIs / external databases.",
             )
         return CheckResult(
             name="internet_flag_matches_task",
@@ -249,6 +262,7 @@ class EnvironmentStatic(ProgrammaticLayer):
                 name="resource_limits_sane",
                 passed=False,
                 detail="; ".join(problems),
+                fix="In task.toml [environment], set cpus to a positive integer (typically 2) and memory_mb to a positive integer >= 128 (typically 4096 or 8192).",
             )
         return CheckResult(
             name="resource_limits_sane",

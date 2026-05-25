@@ -39,6 +39,9 @@ class CheckResult:
     passed: bool
     detail: str = ""
     expanded: str = ""
+    # Short actionable remediation rendered as "Fix:" under failing checks.
+    # Populate for every passed=False site so writers know what to change.
+    fix: str = ""
 
 @dataclass
 class LayerResult:

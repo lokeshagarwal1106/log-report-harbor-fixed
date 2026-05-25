@@ -58,6 +58,15 @@ class CalibrationBand(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(problems)} model(s) failing calibration",
                 expanded="\n".join(problems),
+                fix=(
+                    f"The task's difficulty must be calibrated so both tracked models score between "
+                    f"{self.band_low} and {self.band_high}. "
+                    "If a model scores too low, simplify the task (reduce scope, add hints in the instruction, "
+                    "or narrow the required output). "
+                    "If a model scores too high, increase difficulty (add constraints, require deeper analysis, "
+                    "or add adversarial elements). "
+                    "Re-run the eval baseline after adjustments to confirm the band is met."
+                ),
             )]
         return [CheckResult(
             name="calibration_within_band",

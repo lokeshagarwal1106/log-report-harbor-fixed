@@ -91,7 +91,7 @@ Return ONLY one JSON object:
 {
   "dimensions": {
     "EV1_verifier_executes_patched_artifact":     {"score": <int 1-10>, "feedback": "..."},
-    "EV2_hidden_generalization_case_present":     {"score": <int 1-10>, "feedback": "..."},
+    "EV2_hidden_generalization_case_present":     {"score": <int 1-10>, "feedback": "...", "fix": "Add a hidden fixture under tests/fixtures/generalization/ that uses the same root cause on a different parameter set, and wire it into test.sh so the verifier runs the patched code against it."},
     "EV3_no_exact_line_or_patch_text_scoring":    {"score": <int 1-10>, "feedback": "..."},
     "EV4_no_credit_for_plausible_report_alone":   {"score": <int 1-10>, "feedback": "..."},
     "EV5_rubric_grades_root_cause_reasoning":     {"score": <int 1-10>, "feedback": "..."},
@@ -101,5 +101,7 @@ Return ONLY one JSON object:
   "recommendation": "PASS|NEEDS_REVISION|REJECT"
 }
 ```
+
+For any dimension scored below 7, include a `fix` field with concrete, actionable remediation — the specific change the task writer should make (e.g. "Replace the exact-line-text assertion in check_programmatic.py with a behavioral check that runs the patched module and asserts the output equals the expected value", "Add a hidden generalization fixture under tests/fixtures/ and wire it into test.sh"). Do not include `fix` for dimensions scoring 7 or above.
 
 Critical: output the JSON object and nothing else.

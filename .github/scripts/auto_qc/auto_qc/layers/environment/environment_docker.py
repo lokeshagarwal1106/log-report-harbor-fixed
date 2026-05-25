@@ -47,11 +47,19 @@ class EnvironmentDocker(ProgrammaticLayer):
                     passed=False,
                     detail=f"docker build failed (exit {build.exit_code})",
                     expanded=(build.stderr or build.stdout)[-2000:],
+                    fix=(
+                        "Fix the Dockerfile build error shown above. Common causes:\n"
+                        "  - Misspelled package name in `pip install` or `apt-get install`\n"
+                        "  - Broken or outdated base image tag (e.g. a distro version that was removed)\n"
+                        "  - COPY of a file that doesn't exist in the build context\n"
+                        "Run `docker build environment/` locally to reproduce and iterate quickly."
+                    ),
                 ),
                 CheckResult(
                     name="data_reachable_container",
                     passed=False,
                     detail="skipped — image build failed",
+                    fix="Fix the Docker build failure reported by `dockerfile_builds` above; this check will re-run once the image builds successfully.",
                 ),
             ]
         try:
@@ -95,6 +103,13 @@ class EnvironmentDocker(ProgrammaticLayer):
                 passed=False,
                 detail=f"`find /home/agent/data` failed (exit {probe.exit_code})",
                 expanded=probe.stderr[-1000:],
+                fix=(
+                    "The `find` command inside the container failed, which usually means "
+                    "/home/agent/data does not exist or is not accessible in the image. "
+                    "Do not create /home/agent/data inside the Dockerfile — it is bind-mounted "
+                    "by the harness at runtime. Ensure the Dockerfile does not delete or shadow "
+                    "that path, and that `find` is available in the image."
+                ),
             )
         container_files = {line.strip() for line in probe.stdout.splitlines() if line.strip()}
         missing = sorted(host_files - container_files)
@@ -104,6 +119,13 @@ class EnvironmentDocker(ProgrammaticLayer):
                 passed=False,
                 detail=f"{len(missing)} host data file(s) missing inside container",
                 expanded="\n".join(missing[:15]),
+                fix=(
+                    "The listed data file(s) are present on the host under data/ but were not "
+                    "found when the directory was bind-mounted at /home/agent/data inside the container. "
+                    "Check for Dockerfile `RUN` steps that alter /home/agent/data, COPY lines that "
+                    "shadow the mount target, or .dockerignore rules that exclude files from the build context. "
+                    "The data directory is always supplied by the mount; do not COPY it into the image."
+                ),
             )
         return CheckResult(
             name="data_reachable_container",
