@@ -177,6 +177,20 @@ jobs:
             ["rubric-pipeline.yml"]="rubric-pipeline-pr-${PR_NUM}-"
           )
 
+          # ANCHOR_SHA: the SHA the latest Auto QC ran against. Any downstream
+          # chain artifact (Eval Baseline, Rubric Pipeline) whose head_sha
+          # doesn't match this is from a prior commit and is STALE — we must
+          # not render its status as the current truth. Falls back to the
+          # resolved HEAD_SHA when no Auto QC run is found yet.
+          ANCHOR_SHA=$(gh api -X GET \
+            "repos/${{ github.repository }}/actions/workflows/auto-qc.yml/runs" \
+            -f branch="$HEAD_BRANCH" -f per_page=1 \
+            --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || echo "")
+          if [ -z "$ANCHOR_SHA" ]; then
+            ANCHOR_SHA="${{ steps.ctx.outputs.head_sha }}"
+          fi
+          echo "ANCHOR_SHA = $ANCHOR_SHA"
+
           : > /tmp/qc/lines.jsonl
           for NAME in "${!NAMES[@]}"; do
             FILE="${NAMES[$NAME]}"
@@ -200,13 +214,18 @@ jobs:
                 fi
                 PAGE=$((PAGE+1))
               done
+              # Filter to artifacts produced by the current commit's chain
+              # (workflow_run.head_sha == ANCHOR_SHA). Without this, a stale
+              # failed run from a prior commit wins the dedupe and shows
+              # forever after — even when the new commit's gate-skipped
+              # the workflow and no new artifact exists.
+              ARTS_JSON=$(jq --arg sha "$ANCHOR_SHA" '
+                map(select(.workflow_run.head_sha == $sha))
+              ' <<<"$ARTS_JSON")
               # Dedupe to the newest artifact per matrix-key (everything
               # between the workflow+pr prefix and the trailing
               # hashFiles() hex). For eval-baseline that's the model; for
-              # rubric-refinement it collapses to a single bucket per task.
-              # Stale artifacts from prior runs (which share a matrix-key
-              # but have older created_at) would otherwise unzip on top
-              # of the newer ones and clobber them.
+              # rubric-pipeline it collapses to a single bucket per task.
               ARTS_JSON=$(jq --arg p "$PREFIX" '
                 map(. + {matrix_key: (.name | sub($p; "") | sub("-?[a-f0-9]{64}$"; ""))}) |
                 group_by(.matrix_key) |

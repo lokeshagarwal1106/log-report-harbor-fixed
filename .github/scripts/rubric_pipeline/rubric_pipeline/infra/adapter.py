@@ -52,9 +52,10 @@ def find_submissions(task_dir: Path) -> list[Path]:
 
 
 def find_trajectory_paths(task_dir: Path) -> dict[str, Path]:
-    """One (combo, latest-attempt) → trajectory.json path. Used by the
-    multi-trajectory grader stage (gdm eval_grader-style). Returns keys like
-    "codex__gpt-5" → Path("evals/<task>/codex__gpt-5/<attempt>/run/trajectory.json").
+    """One (combo, latest-attempt) → trajectory path. Prefers trajectory.json.gz
+    (new commits, gzipped to stay under GitHub's 100 MB push limit) and falls
+    back to trajectory.json (legacy committed history). Returns keys like
+    "codex__gpt-5" → Path("evals/<task>/codex__gpt-5/<attempt>/run/trajectory.json{.gz}").
     """
     eval_dir = evals_root(task_dir)
     if not eval_dir.is_dir():
@@ -66,8 +67,11 @@ def find_trajectory_paths(task_dir: Path) -> dict[str, Path]:
         if not attempts:
             continue
         latest = attempts[-1]
-        traj = latest / "run" / "trajectory.json"
-        if traj.is_file():
+        traj_gz = latest / "run" / "trajectory.json.gz"
+        traj    = latest / "run" / "trajectory.json"
+        if traj_gz.is_file():
+            out[combo_dir.name] = traj_gz
+        elif traj.is_file():
             out[combo_dir.name] = traj
     return out
 

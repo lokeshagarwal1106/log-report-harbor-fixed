@@ -10,11 +10,6 @@ from ...ast_utils import (
     parse_python,
     references_args_attribute,
     top_level_assignments,
-    top_level_imports,
-)
-
-_REVERIFY_ALLOWLIST_PATH = (
-    Path(__file__).resolve().parents[2] / "data" / "reverify_imports.txt"
 )
 
 # Patterns that flag artificial score caps. Conservative: catches the
@@ -25,16 +20,6 @@ _SCORE_CAP_PATTERNS = (
     re.compile(r"max_score\s*=\s*0?\.\d+"),
     re.compile(r"reward\s*\*=?\s*0?\.\d+"),
 )
-
-def _load_allowlist() -> set[str]:
-    if not _REVERIFY_ALLOWLIST_PATH.is_file():
-        return set()
-    out: set[str] = set()
-    for raw in _REVERIFY_ALLOWLIST_PATH.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if line and not line.startswith("#"):
-            out.add(line)
-    return out
 
 class VerifierStatic(ProgrammaticLayer):
     layer_name = "verifier_static"
@@ -70,10 +55,11 @@ class VerifierStatic(ProgrammaticLayer):
                 if p == "tests/llm_judge.py"
             }}),
             self._no_module_load_argv(check_files),
-            self._imports_in_allowlist({**check_files, **{
-                p: text for p, text in inputs.tests_files.items()
-                if p == "tests/llm_judge.py"
-            }}),
+            # Import-availability is enforced authoritatively by verifier_docker
+            # (Phase 2): it builds the real image and runs the verifier, so any
+            # ImportError surfaces with the actual stack trace. A static
+            # allow-list comparison here would only duplicate that signal while
+            # adding maintenance burden + false-positive risk.
         ]
 
     def _uses_output(self, files: dict[str, str]) -> CheckResult:
@@ -159,35 +145,3 @@ class VerifierStatic(ProgrammaticLayer):
             )
         return CheckResult(name="no_module_load_argv", passed=True)
 
-    def _imports_in_allowlist(self, files: dict[str, str]) -> CheckResult:
-        allow = _load_allowlist()
-        if not allow:
-            return CheckResult(
-                name="check_imports_in_reverify_venv",
-                passed=True,
-                detail="reverify allow-list empty (vacuous)",
-            )
-        bad: list[str] = []
-        for path, text in files.items():
-            parsed = parse_python(text)
-            if parsed.tree is None:
-                continue
-            imports = top_level_imports(parsed.tree)
-            for imp in imports:
-                if imp not in allow:
-                    bad.append(f"{path}: imports `{imp}` (not in reverify allow-list)")
-        if bad:
-            return CheckResult(
-                name="check_imports_in_reverify_venv",
-                passed=False,
-                detail=f"{len(bad)} disallowed top-level import(s)",
-                expanded="\n".join(bad[:10]),
-                fix=(
-                    "Remove or replace the disallowed import(s) shown above in the verifier file(s). "
-                    "The re-verification venv is intentionally minimal; only packages listed in "
-                    f"`{_REVERIFY_ALLOWLIST_PATH.name}` are available. "
-                    "Either (a) use only packages already on the allow-list, or (b) request the package "
-                    "be added to the allow-list by opening a PR against that file with justification."
-                ),
-            )
-        return CheckResult(name="check_imports_in_reverify_venv", passed=True)

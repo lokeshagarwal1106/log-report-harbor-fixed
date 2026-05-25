@@ -176,7 +176,14 @@ def main() -> int:
 
     traj = _find_first(jobs, "trajectory.json", "trajectory*.json")
     if traj:
-        shutil.copy2(traj, out_run / "trajectory.json")
+        # gzip the trajectory before committing — uncompressed trajectories
+        # routinely exceed GitHub's 100 MB push limit (typical ratio ~5-10x
+        # for tool-call/observation text). Consumers handle both .json (legacy
+        # committed history) and .json.gz (new commits).
+        import gzip
+        dst = out_run / "trajectory.json.gz"
+        with open(traj, "rb") as fin, gzip.open(dst, "wb", compresslevel=6) as fout:
+            shutil.copyfileobj(fin, fout)
         found["trajectory"] = str(traj.relative_to(jobs))
 
     reward_details = _find_first(jobs, "reward_details.json", "reward.json")

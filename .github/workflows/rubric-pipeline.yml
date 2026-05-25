@@ -109,7 +109,8 @@ jobs:
           else
             CHANGED=$(find tasks -mindepth 1 -maxdepth 1 -type d \
               | while read d; do
-                  if find "$d/eval" -path '*/run/trajectory.json' -print -quit 2>/dev/null | grep -q .; then
+                  # Accept either trajectory.json (legacy) or trajectory.json.gz (new commits).
+                  if find "$d/eval" \( -path '*/run/trajectory.json' -o -path '*/run/trajectory.json.gz' \) -print -quit 2>/dev/null | grep -q .; then
                     echo "$d"
                   fi
                 done | sort -u || true)
@@ -254,3 +255,4 @@ jobs:
             ${{ matrix.task }}/tests/synth_v2/rubric.final.json
             ${{ matrix.task }}/tests/synth_v2/calibrate_analysis.json
             ${{ matrix.task }}/tests/synth_v2/run.log
+            ${{ matrix.task }}/tests/synth_v2/writer_feedback.md

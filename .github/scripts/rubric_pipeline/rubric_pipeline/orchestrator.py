@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from . import rubric, stages
+from . import rubric, stages, writer_feedback
 from .infra import adapter
 from .models import RubricItem, StageResult
 
@@ -71,6 +71,11 @@ def main() -> int:
     else:
         items = rubric.load(rubric_path)
         log(f"loaded {len(items)} expert items from {rubric_path}")
+    # Snapshot the initial draft for the writer-feedback diff at the end.
+    initial_items = [
+        RubricItem.from_dict(it.to_dict()) for it in items
+    ]
+    stage_stats: dict[str, dict] = {}
     target_total = sum(it.weight for it in items)
     log(f"  weight total = {target_total}")
 
@@ -146,6 +151,8 @@ def main() -> int:
         rubric.renumber(items)
         log(f"step [{name}]: {stats}")
         sanity(stats, name)
+        # Snapshot stats for writer_feedback's post-run summary.
+        stage_stats[name] = dict(stats)
         rubric.save(items, out_dir / f"rubric.after_{name}.json")
         return args.stop_after == name
 
@@ -236,7 +243,15 @@ def main() -> int:
         stats["wall_s"] = round(time.time() - t0, 1)
         rubric.renumber(items)
         log(f"step [calibrate]: {stats}")
+        stage_stats["calibrate"] = dict(stats)
         rubric.save(items, out_dir / "rubric.final.json")
+
+    # Generate the writer-facing summary now that the final rubric exists.
+    try:
+        fb_path = writer_feedback.generate(initial_items, items, stage_stats, out_dir)
+        log(f"wrote writer feedback: {fb_path.name}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"WARN: writer_feedback.generate failed: {exc}")
 
     write_log()
     return 0

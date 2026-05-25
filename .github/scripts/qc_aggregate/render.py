@@ -256,11 +256,13 @@ def _result_detail_cell(r: dict[str, Any]) -> str:
         )
     dims = r.get("dimensions") or []
     if dims:
-        mean = r.get("mean_score") or 0
-        low = [d for d in dims if d.get("score", 10) <= 5]
-        if low:
-            return f"mean {mean:.1f}; low: " + ", ".join(d["id"].split("_", 1)[0] for d in low[:5])
-        return f"mean {mean:.1f}"
+        # Total = sum of dimension scores out of max (each dim is 1-10).
+        def _score(d: dict[str, Any]) -> int:
+            try: return int(d.get("score", 0))
+            except (TypeError, ValueError): return 0
+        total = sum(_score(d) for d in dims)
+        max_total = 10 * len(dims)
+        return f"{total}/{max_total}"
     return r.get("notes") or "—"
 
 

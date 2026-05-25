@@ -1,16 +1,36 @@
 """Render a trajectory.json (ATIF) as the linear text the grader sees."""
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 
 
+def _load_trajectory(path: Path) -> dict | list:
+    """Load trajectory JSON from either .json or .json.gz.
+    Caller passes either the .json or .json.gz path explicitly, OR a path
+    without suffix and we try .json.gz first then .json (new->legacy order)."""
+    p = Path(path)
+    if p.suffix == ".gz":
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            return json.load(f)
+    if p.suffix == ".json":
+        if p.is_file():
+            return json.loads(p.read_text(encoding="utf-8"))
+        # Fall back to a sibling .gz when .json is absent.
+        gz = p.with_suffix(".json.gz")
+        if gz.is_file():
+            with gzip.open(gz, "rt", encoding="utf-8") as f:
+                return json.load(f)
+        raise FileNotFoundError(str(p))
+    raise ValueError(f"unrecognised trajectory path suffix: {p}")
+
+
 def render_full(golden_path: Path, *, max_chars_per_field: int = 2500) -> str:
-    """Chronological render (commands + observations + messages); tolerates steps / trajectory / events wrap-keys or a bare list."""
+    """Chronological render (commands + observations + messages); tolerates steps / trajectory / events wrap-keys or a bare list. Accepts trajectory.json OR trajectory.json.gz."""
     try:
-        raw = Path(golden_path).read_text(encoding="utf-8")
-        data = json.loads(raw)
-    except (json.JSONDecodeError, OSError) as exc:
+        data = _load_trajectory(Path(golden_path))
+    except (json.JSONDecodeError, OSError, ValueError) as exc:
         print(f"WARN: render_full could not parse {golden_path}: {exc}", flush=True)
         return f"(golden trajectory unparseable: {str(exc)[:120]})"
     if isinstance(data, list):

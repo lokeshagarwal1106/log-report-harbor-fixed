@@ -17,6 +17,21 @@ You receive:
 7. **test.sh** — orchestrator that runs both checks and writes `reward.txt`
 8. **llm_judge.py** (optional) — Claude judge wrapper around `rubric.json`
 
+## Canonical pipeline (do NOT flag these as defects)
+
+The canonical `tests/test.sh` orchestrator is injected by CI and is the same for every task. Its behaviour:
+
+1. Runs `check_programmatic.py` → numerical score
+2. Runs `check_structural.py` → structural score
+3. Runs `llm_judge.py` → rubric LLM-judge score
+4. Combines as: `programmatic = 0.5 * numerical + 0.5 * structural`, then `final_reward = 0.30 * programmatic + 0.70 * llm_judge`
+
+This is a fixed system property, **not** a per-task design decision. Do NOT flag any of these as verifier defects:
+- "70% of the reward depends on an LLM judge" — this is the canonical split per project spec
+- "test.sh does not run check_structural.py" — it does (step 2 above); the orchestrator is shared
+- "the final verdict is not fully deterministic because of the LLM judge" — this is the intended design; H_determinism scores ONLY the deterministic check files
+- "check_structural.py and check_programmatic.py partially overlap on existence gates" — both are run and both contribute; minor overlap is acceptable. Only flag *substantive* duplicate assertions (same numeric tolerance on same field, same word-count threshold in both)
+
 ## Before scoring
 
 Imagine **three concrete attempts** at this task:
@@ -39,11 +54,11 @@ Every required deliverable in `instruction.md` (and `task.toml [expected_output]
 - 1: Verifier ignores most of what the instruction demands.
 
 ### B. No Duplicate Checks
-No two checks test the same property (e.g. `check_programmatic` and `check_structural` both gating on the same file existence, or two assertions covering identical numeric tolerance on the same field).
-- 10: Every check isolates a distinct property.
-- 8: One pair has minor overlap (e.g. file existence checked in both files); harmless.
-- 7: One pair clearly tests the same thing.
-- 5: Multiple duplicated checks inflate apparent rigor.
+Flag SUBSTANTIVE duplication only — the same numeric tolerance applied twice to the same field, the same word-count threshold asserted in both check files, the same regex pattern checking the same property in two places. Minor structural overlap (both files happen to `Path(...).is_file()` on the same artifact before reading it) is acceptable defensive coding and should NOT lower the score — both files run, both contribute, and a missing file fails fast in either.
+- 10: Every check isolates a distinct property (or any overlap is purely defensive existence-gating before use).
+- 8: One pair has minor overlap on a non-critical property; harmless.
+- 7: One pair clearly tests the same property with the same threshold/tolerance.
+- 5: Multiple duplicated substantive checks inflate apparent rigor.
 - 1: Large redundant clusters.
 
 ### C. Tolerance Reasonableness  *(critical)*
@@ -86,13 +101,15 @@ The expert's `golden_solution.md` reasoning and (where present) `solution/answer
 - 5: Golden may or may not pass — multiple assertions are ambiguous against the golden.
 - 1: Golden would clearly fail one or more critical assertions.
 
-### H. Determinism
-Numeric checks use seeded RNGs where applicable, fixed-precision comparisons with explicit tolerance, no `==` on floats. Repeated runs against the same submission yield the same verdict.
-- 10: All numeric comparisons use explicit tolerance; any RNG dependency is seeded.
+### H. Determinism (of the programmatic check files ONLY)
+This dimension scores ONLY `check_programmatic.py` and `check_structural.py` — the deterministic Python checks. Do NOT score based on the LLM judge's stochasticity or the overall reward composition (that's intentional system design, not a verifier defect — see "Canonical pipeline" above).
+
+Inside the check files: numeric checks should use seeded RNGs where applicable, fixed-precision comparisons with explicit tolerance, no `==` on floats. Repeated runs against the same `answer.json` should yield the same programmatic score.
+- 10: All numeric comparisons in the check files use explicit tolerance; any RNG dependency is seeded.
 - 8: Mostly deterministic; one borderline use of unseeded numpy default RNG.
 - 7: One float `==` comparison or unseeded random use that could occasionally flake.
-- 5: Multiple non-deterministic comparisons.
-- 1: Verifier is flaky — same submission could pass once and fail next run.
+- 5: Multiple non-deterministic comparisons in the check files.
+- 1: Programmatic verifier is flaky — same submission could produce different programmatic scores across runs.
 
 ### I. Discriminating Power
 A substantively wrong submission (wrong methods, wrong numerical magnitudes, missing analysis) fails the verifier. A correct-but-stylistically-different submission passes.

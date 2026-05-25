@@ -31,21 +31,17 @@ class SolutionTemplateCheck(LlmJudgeLayer):
     critical_dimensions: frozenset[str] = frozenset({"template_quality"})
 
     def applicability(self, inputs: TaskInputs) -> Applies:
-        pre_placed = [
-            p for p in inputs.solution_inventory
-            if p.startswith("solution/code/") and p.endswith((".py", ".sh"))
-        ]
-        if not pre_placed:
-            return Applies(
-                Applicability.HIDDEN,
-                reason="no pre-placed code under solution/code/",
-            )
-        if "solution/solve.py" not in inputs.solution_files:
-            return Applies(
-                Applicability.NOT_YET_AUTHORED,
-                reason="solution/solve.py absent",
-            )
-        return Applies(Applicability.DISPATCHES)
+        # Disabled: this check was designed to flag agent-visible scaffold
+        # files that secretly contain the full solution. In the current task
+        # layout, solution/code/ is part of the EXPERT'S golden reference
+        # (not visible to the agent), so flagging it for "looking like a
+        # full solution" is a guaranteed false positive — it IS the full
+        # solution. Re-enable (and re-target to instruction-referenced
+        # scaffold paths) once that pattern is actually in use.
+        return Applies(
+            Applicability.HIDDEN,
+            reason="no agent-visible scaffold convention in current task layout",
+        )
 
     def build_user_message(self, inputs: TaskInputs) -> str:
         solve_py = inputs.solution_files.get("solution/solve.py", "")
