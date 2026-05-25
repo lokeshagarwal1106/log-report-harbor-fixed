@@ -144,7 +144,11 @@ jobs:
   screen-tasks:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     needs: [check-data-changed, prepare]
-    if: needs.prepare.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.check-data-changed.outputs.has_data_changes == 'true')
+    # `always() &&` is required because check-data-changed is intentionally
+    # skipped on workflow_dispatch (its own if-gate). Without always(), the
+    # default "skipped dependency = skip me" rule short-circuits this job and
+    # the screener never runs from the dashboard's Run-now button.
+    if: always() && needs.prepare.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.check-data-changed.outputs.has_data_changes == 'true')
     permissions:
       id-token: write
       contents: read
@@ -202,7 +206,11 @@ jobs:
           fi
 
       - name: Post PR comment
-        if: github.event_name == 'pull_request_target'
+        # `always() &&` ensures the verdict comment is posted even when the
+        # screener step exits non-zero (it does so intentionally on REJECT to
+        # mark the gate as failed). Without it, REJECT verdicts are silent —
+        # the writer sees "not run yet" on the dashboard with no feedback.
+        if: always() && github.event_name == 'pull_request_target'
         uses: actions/github-script@v7
         with:
           script: |
