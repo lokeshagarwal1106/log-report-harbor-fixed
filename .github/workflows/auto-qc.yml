@@ -130,15 +130,22 @@ jobs:
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-1
-      - name: Fetch OPENAI_API_KEY
+      - name: Fetch LLM API keys
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+      - name: Verify keys resolved (fail loudly if secret rotation broke them)
         run: |
-          KEY=$(aws secretsmanager get-secret-value \
-            --secret-id code-envs-llm-api-keys \
-            --query SecretString --output text \
-            | jq -r .CODE_ENVS_OPENAI_API_KEY)
-          echo "OPENAI_API_KEY=$KEY" >> "$GITHUB_ENV"
+          if [ -z "${LLM_KEYS_CODE_ENVS_OPENAI_API_KEY:-}" ] || [ "${LLM_KEYS_CODE_ENVS_OPENAI_API_KEY}" = "null" ]; then
+            echo "::error::OPENAI_API_KEY missing from secret code-envs-llm-api-keys"
+            exit 1
+          fi
       - name: Run Phase 4
         working-directory: .github/scripts/auto_qc
+        env:
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
         run: |
           mkdir -p /tmp/auto-qc
           poetry run python -m auto_qc run \
