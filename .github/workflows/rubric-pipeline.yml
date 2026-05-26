@@ -15,12 +15,13 @@ permissions:
   contents: write
   pull-requests: write
   id-token: write
+  actions: read         # gh run download of upstream artifacts
 
 concurrency:
-  # Use head_sha for workflow_run (head_branch degrades to "main" at the
-  # 2nd-hop pull_request_target -> workflow_run -> workflow_run chain).
+  # Group on head_sha (head_branch is "main" at the 2nd workflow_run hop).
+  # Cancels same-SHA re-triggers only; new commits are a new SHA / new group.
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   detect-tasks:

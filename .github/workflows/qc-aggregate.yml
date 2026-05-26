@@ -193,6 +193,8 @@ jobs:
             ANCHOR_SHA="${{ steps.ctx.outputs.head_sha }}"
           fi
           echo "ANCHOR_SHA = $ANCHOR_SHA"
+          # Expose so render's --head-sha matches the data's SHA, not the triggering run's.
+          echo "anchor_sha=$ANCHOR_SHA" >> "$GITHUB_OUTPUT"
 
           : > /tmp/qc/lines.jsonl
           for NAME in "${!NAMES[@]}"; do
@@ -233,8 +235,32 @@ jobs:
                 sort_by(.current_sha, .created_at) | reverse
               ' <<<"$ARTS_JSON")
               LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
+              ARTIFACT_SHA=""
+              # Prefer an in-flight run on the current commit over stale artifacts.
+              # Skip when ANCHOR_SHA is empty — gh api treats `-f head_sha=` as no filter.
+              CURRENT_RUN_JSON=""
+              if [ -n "$ANCHOR_SHA" ]; then
+                CURRENT_RUN_JSON=$(gh api -X GET \
+                  "repos/${{ github.repository }}/actions/workflows/$FILE/runs" \
+                  -f head_sha="$ANCHOR_SHA" -f per_page=1 \
+                  --jq '.workflow_runs[0] // empty' 2>/dev/null || echo "")
+              fi
+              if [ -n "$CURRENT_RUN_JSON" ]; then
+                CUR_STATUS=$(jq -r '.status // "missing"' <<<"$CURRENT_RUN_JSON")
+                if [ "$CUR_STATUS" != "completed" ]; then
+                  CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$CURRENT_RUN_JSON")
+                  STATUS="$CUR_STATUS"
+                  URL=$(jq -r '.html_url // ""' <<<"$CURRENT_RUN_JSON")
+                  RUN_ID=$(jq -r '.id // empty' <<<"$CURRENT_RUN_JSON")
+                  UPDATED=$(jq -r '.updated_at // ""' <<<"$CURRENT_RUN_JSON")
+                  ARTIFACT_SHA="$ANCHOR_SHA"
+                  LATEST=""  # Skip artifact download / dedupe path below.
+                fi
+              fi
+
               if [ -n "$LATEST" ]; then
                 RUN_ID=$(jq -r '.workflow_run.id // empty' <<<"$LATEST")
+                ARTIFACT_SHA=$(jq -r '.workflow_run.head_sha // ""' <<<"$LATEST")
                 UPDATED=$(jq -r '.created_at // ""' <<<"$LATEST")
                 RUN_DETAIL=$(gh api \
                   "repos/${{ github.repository }}/actions/runs/$RUN_ID" \
@@ -251,7 +277,7 @@ jobs:
                   unzip -qq -o "/tmp/qc/$AID.zip" -d "/tmp/qc/artifacts/$SLUG" 2>/dev/null || true
                   rm -f "/tmp/qc/$AID.zip"
                 done
-              else
+              elif [ -z "$ARTIFACT_SHA" ]; then
                 CONCLUSION="pending"; STATUS="missing"; URL=""; RUN_ID=""; UPDATED=""
               fi
             else
@@ -266,6 +292,7 @@ jobs:
               URL=$(jq -r '.html_url // ""' <<<"$RUN_JSON")
               RUN_ID=$(jq -r '.id // empty' <<<"$RUN_JSON")
               UPDATED=$(jq -r '.updated_at // ""' <<<"$RUN_JSON")
+              ARTIFACT_SHA=$(jq -r '.head_sha // ""' <<<"$RUN_JSON")
               if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
                 echo "Downloading artifacts for $NAME (run $RUN_ID)…"
                 gh run download "$RUN_ID" \
@@ -282,7 +309,9 @@ jobs:
               --arg u "$URL" \
               --arg t "$UPDATED" \
               --arg r "$RUN_ID" \
-              '{name: $n, conclusion: $c, status: $s, url: $u, updated_at: $t, run_id: $r}' \
+              --arg sha "$ARTIFACT_SHA" \
+              --arg anchor "$ANCHOR_SHA" \
+              '{name: $n, conclusion: $c, status: $s, url: $u, updated_at: $t, run_id: $r, head_sha: $sha, anchor_sha: $anchor}' \
               >> /tmp/qc/lines.jsonl
           done
 
@@ -326,7 +355,7 @@ jobs:
             --runs /tmp/qc/runs.json \
             --artifacts /tmp/qc/artifacts \
             --prev-body /tmp/qc/prev_body.md \
-            --head-sha "${{ steps.ctx.outputs.head_sha }}" \
+            --head-sha "${{ steps.collect.outputs.anchor_sha || steps.ctx.outputs.head_sha }}" \
             --max-history "${MAX_HISTORY}" \
             > /tmp/qc/body.md
           echo "Rendered $(wc -l < /tmp/qc/body.md) lines, $(wc -c < /tmp/qc/body.md) bytes"
@@ -343,9 +372,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ steps.ctx.outputs.pr_number }}
           COMMENT_ID: ${{ steps.prev.outputs.comment_id }}
+          OUR_SHA: ${{ steps.collect.outputs.anchor_sha || steps.ctx.outputs.head_sha }}
         run: |
           set -euo pipefail
           BODY=$(cat /tmp/qc/body.md)
+
+          # Don't clobber a fresher concurrent render — abort if the
+          # existing comment's SHA is ahead-of or diverged-from ours.
+          if [ -s /tmp/qc/prev_body.md ] && [ -n "${OUR_SHA:-}" ]; then
+            EXISTING_SHA=$(grep -oE 'QC Aggregate[^·]*· *`[a-f0-9]{7,40}`' /tmp/qc/prev_body.md \
+              | head -1 | grep -oE '[a-f0-9]{7,40}' || echo "")
+            if [ -n "$EXISTING_SHA" ] && [ "$EXISTING_SHA" != "$OUR_SHA" ] \
+                && ! echo "$OUR_SHA" | grep -q "^${EXISTING_SHA}"; then
+              CMP_STATUS=$(gh api \
+                "repos/${{ github.repository }}/compare/${OUR_SHA}...${EXISTING_SHA}" \
+                --jq '.status' 2>/dev/null || echo "")
+              if [ "$CMP_STATUS" = "ahead" ] || [ "$CMP_STATUS" = "diverged" ]; then
+                echo "::warning::existing sticky comment is for $EXISTING_SHA which is $CMP_STATUS of our $OUR_SHA — refusing to overwrite a fresher comment."
+                exit 0
+              fi
+            fi
+          fi
+
           if [ -n "$COMMENT_ID" ]; then
             gh api -X PATCH \
               "repos/${{ github.repository }}/issues/comments/$COMMENT_ID" \

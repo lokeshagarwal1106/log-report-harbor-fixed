@@ -11,10 +11,10 @@ name: Eval Baseline
 #   Validate Task Structure → Eval Baseline → Rubric Synth
 
 concurrency:
-  # Only one baseline job per PR head ref at a time so the commit-back step
-  # doesn't race.
+  # New push cancels the prior commit's in-flight baseline; its trajectories
+  # are obsolete anyway. Git push is atomic, so commit-back is safe to interrupt.
   group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 on:
   workflow_run:
@@ -31,6 +31,7 @@ on:
 permissions:
   contents: write       # baseline gets committed back to the PR head branch
   pull-requests: write  # PR comment summarizing the run
+  actions: read         # gh run download of upstream artifacts
 
 jobs:
   detect-eligible:
@@ -223,6 +224,7 @@ jobs:
       id-token: write
       contents: write
       pull-requests: write
+      actions: read         # job-level perms override workflow-level (not additive)
 
     steps:
       - uses: actions/checkout@v4

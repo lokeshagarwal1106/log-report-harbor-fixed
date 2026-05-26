@@ -270,13 +270,16 @@ def _friendly_error(err: str) -> tuple[str, str]:
     """Recognise common infra failures and return (one_line_summary, fix_text).
     Falls back to ('', '') when nothing matches — caller dumps the raw error."""
     e = err.lower()
-    # Cover both SDK-raised AuthenticationError ("...api key...") AND the
-    # local RuntimeError("OPENAI_API_KEY not set") path in our llm.py.
-    if ("authenticationerror" in e
-            or "api_key" in e
-            or ("api key" in e)
-            or "openai_api_key" in e
-            or "anthropic_api_key" in e):
+    # Avoid matching benign errors like KeyError: 'api_key': require an auth-hint word.
+    _AUTH_HINTS = ("not set", "invalid", "missing", "incorrect", "unauthorized", "401")
+    if (
+        "authenticationerror" in e
+        or (
+            ("openai_api_key" in e or "anthropic_api_key" in e)
+            and any(h in e for h in _AUTH_HINTS)
+        )
+        or ("api key" in e and any(h in e for h in _AUTH_HINTS))
+    ):
         return (
             "LLM API key missing or invalid",
             "Infrastructure issue (not a task problem). The Auto QC workflow could not "
@@ -469,21 +472,18 @@ def render_cohabit_rows(runs: list[dict[str, Any]]) -> str:
     for r in rows:
         name = r.get("name") or "?"
         status = workflow_icon(name, r.get("status") or "missing", r.get("conclusion") or "")
+        # Mark stale when the artifact's head_sha doesn't match the chain anchor.
+        art_sha = (r.get("head_sha") or "").strip()
+        anchor = (r.get("anchor_sha") or "").strip()
+        if art_sha and anchor and art_sha != anchor:
+            status = f"{status} <sub>(stale · `{art_sha[:7]}`)</sub>"
         url = r.get("url") or ""
         link = f"[view]({url})" if url else "—"
         lines.append(f"| {name} | {status} | {link} |")
     return "\n".join(lines)
 
 
-def extract_history(prev_body: str, max_history: int) -> str:
-    """Pull collapsed `<details data-prev=...>` blocks from prev_body, keep up to max_history."""
-    if not prev_body or max_history <= 0:
-        return ""
-    prev_blocks = re.findall(
-        r'<details data-prev="[^"]*">.*?</details>',
-        prev_body, flags=re.DOTALL,
-    )
-    return "\n\n".join(prev_blocks[: max_history])
+# History accumulation lives in main() (cut-at-first-data-prev).
 
 
 def main() -> int:
@@ -554,17 +554,17 @@ def main() -> int:
     if cohabit:
         out.append(cohabit)
 
-    history = extract_history(prev_body, args.max_history)
-    if history:
-        out.append("")
-        out.append("---")
-        out.append("")
-        out.append(history)
-
+    # Wrap the prior comment's current-run body in one <details data-prev>.
+    # Cut at the first nested data-prev so history depth stays at 1 — Python
+    # re has no balanced-tag match, so a closing-tag regex would close at the
+    # first inner </details> (task drilldowns) and leak orphan tags.
     if prev_body and MARKER in prev_body:
         body_start = prev_body.find(MARKER) + len(MARKER)
         prev_inner = prev_body[body_start:].lstrip("\n").rstrip()
-        if prev_inner and "data-prev=" not in prev_inner[:200]:
+        m = re.search(r'\n*(?:---\n*)?<details data-prev="', prev_inner)
+        if m:
+            prev_inner = prev_inner[: m.start()].rstrip()
+        if prev_inner:
             wrapped = (
                 f'<details data-prev="{dt.datetime.now(dt.timezone.utc).isoformat()}">'
                 f"<summary>previous run</summary>\n\n{prev_inner}\n\n</details>"
