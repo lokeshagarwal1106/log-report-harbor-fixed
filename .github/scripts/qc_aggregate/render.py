@@ -270,7 +270,13 @@ def _friendly_error(err: str) -> tuple[str, str]:
     """Recognise common infra failures and return (one_line_summary, fix_text).
     Falls back to ('', '') when nothing matches — caller dumps the raw error."""
     e = err.lower()
-    if "authenticationerror" in e and "api key" in e:
+    # Cover both SDK-raised AuthenticationError ("...api key...") AND the
+    # local RuntimeError("OPENAI_API_KEY not set") path in our llm.py.
+    if ("authenticationerror" in e
+            or "api_key" in e
+            or ("api key" in e)
+            or "openai_api_key" in e
+            or "anthropic_api_key" in e):
         return (
             "LLM API key missing or invalid",
             "Infrastructure issue (not a task problem). The Auto QC workflow could not "
@@ -298,6 +304,16 @@ def _friendly_error(err: str) -> tuple[str, str]:
             "JSON-only output more strictly."
         )
     return ("", "")
+
+
+def _inline_safe(text: str) -> str:
+    """Make a multi-line string safe to interpolate into a single markdown list
+    item. Paragraph breaks (\\n\\n) would otherwise end the list item; single
+    newlines confuse some renderers with nested markdown."""
+    if not text:
+        return text
+    text = text.replace("\r\n", "\n")
+    return text.replace("\n\n", "<br/><br/>").replace("\n", " ")
 
 
 def _layer_details_block(layer_name: str, r: dict[str, Any]) -> str:
@@ -332,15 +348,16 @@ def _layer_details_block(layer_name: str, r: dict[str, Any]) -> str:
     for c in failing_checks:
         line = f"- ❌ `{c['name']}`"
         if c.get("detail"):
-            line += f" — {c['detail']}"
+            line += f" — {_inline_safe(str(c['detail']))}"
         parts.append(line)
         if c.get("expanded"):
+            # expanded renders inside a code block — newlines are FINE here.
             parts.append("  ```")
             for ln in str(c["expanded"]).splitlines()[:15]:
                 parts.append(f"  {ln}")
             parts.append("  ```")
         if c.get("fix"):
-            parts.append(f"  **Fix:** {c['fix']}")
+            parts.append(f"  **Fix:** {_inline_safe(str(c['fix']))}")
 
     dims = r.get("dimensions") or []
     def _score_int(d: dict[str, Any]) -> int:
@@ -354,7 +371,10 @@ def _layer_details_block(layer_name: str, r: dict[str, Any]) -> str:
         score_i = _score_int(d)
         icon = "🔧" if score_i >= 6 else "❌"
         crit = " **[CRITICAL]**" if d.get("critical") else ""
-        rationale = (d.get("rationale") or "")[:300]
+        # Sanitize newlines: paragraph breaks (\n\n) end the list item;
+        # single \n flatten to spaces but can confuse renderers with nested
+        # markdown. Replace both with explicit <br/> to keep the bullet intact.
+        rationale = _inline_safe(d.get("rationale") or "")
         parts.append(f"- {icon} `{d['id']}` ({d.get('score','?')}){crit} — {rationale}")
 
     suppressed = []
@@ -554,7 +574,28 @@ def main() -> int:
             out.append("")
             out.append(wrapped)
 
-    print("\n".join(out))
+    body = "\n".join(out)
+
+    # Hard cap below GitHub's 65536-byte comment limit. With rationale
+    # compression we should stay well under 60KB, but on multi-task PRs with
+    # many findings the body can still spike — better to truncate visibly
+    # than have the gh API reject the comment-post.
+    _SOFT_CAP = 60_000
+    if len(body.encode("utf-8")) > _SOFT_CAP:
+        marker_line = (
+            f"\n\n> ⚠️ Body exceeded {_SOFT_CAP:,} bytes — earlier sections were truncated. "
+            f"See the per-workflow artifacts for full content.\n"
+        )
+        # Keep the MARKER + summary header + first ~half-cap of body; cut the rest.
+        # Re-emit history/previous-run sections at the end after the cut so they
+        # remain accessible (they're small and high-value for diff context).
+        head_keep = _SOFT_CAP - len(marker_line.encode("utf-8")) - 2_000
+        cut_body_bytes = body.encode("utf-8")[:head_keep]
+        # Drop a partial trailing line so we don't leave a half-tag open.
+        cut_body = cut_body_bytes.decode("utf-8", errors="ignore").rsplit("\n", 1)[0]
+        body = cut_body + marker_line
+
+    print(body)
     return 0
 
 

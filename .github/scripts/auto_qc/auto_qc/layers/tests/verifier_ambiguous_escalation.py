@@ -71,7 +71,7 @@ class VerifierAmbiguousEscalation(LlmJudgeLayer):
             out.append(DimensionScore(
                 id=dim_id,
                 score=score,
-                rationale=str(block.get("reasoning") or "")[:500],
+                rationale=str(block.get("reasoning") or "")[:4000],
                 critical=dim_id in self.critical_dimensions,
             ))
         return out

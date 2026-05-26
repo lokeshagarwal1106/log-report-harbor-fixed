@@ -138,6 +138,51 @@ class LlmJudgeLayer(Layer):
             raise FileNotFoundError(f"system prompt missing: {path}")
         return path.read_text(encoding="utf-8")
 
+    # Rationale-compression thresholds (mirrors the renderer's failing-dim filter
+    # so we never compress text the renderer will suppress).
+    _COMPRESS_SCORE_CUTOFF: int = 7
+    _COMPRESS_CHAR_THRESHOLD: int = 1200
+
+    def _compress_dimensions(self, dims: list[DimensionScore]) -> list[DimensionScore]:
+        """Sync compress: rebuild only the low-score, oversize dims."""
+        from ..llm import compress_rationale
+        out: list[DimensionScore] = []
+        for d in dims:
+            if (d.score < self._COMPRESS_SCORE_CUTOFF
+                    and len(d.rationale or "") > self._COMPRESS_CHAR_THRESHOLD):
+                new_rat = compress_rationale(d.rationale, max_chars=self._COMPRESS_CHAR_THRESHOLD)
+                out.append(DimensionScore(
+                    id=d.id, score=d.score, rationale=new_rat,
+                    critical=d.critical,
+                ))
+            else:
+                out.append(d)
+        return out
+
+    async def _compress_dimensions_async(self, dims: list[DimensionScore]) -> list[DimensionScore]:
+        """Async-safe compress: parallelize per-dim LLM calls via asyncio.gather
+        so one slow compress doesn't serialize the rest."""
+        import asyncio
+        from ..llm import compress_rationale_async
+        targets: list[tuple[int, DimensionScore]] = [
+            (i, d) for i, d in enumerate(dims)
+            if d.score < self._COMPRESS_SCORE_CUTOFF
+            and len(d.rationale or "") > self._COMPRESS_CHAR_THRESHOLD
+        ]
+        if not targets:
+            return dims
+        compressed = await asyncio.gather(*(
+            compress_rationale_async(d.rationale, max_chars=self._COMPRESS_CHAR_THRESHOLD)
+            for _, d in targets
+        ))
+        out = list(dims)
+        for (i, _orig), new_rat in zip(targets, compressed):
+            d = dims[i]
+            out[i] = DimensionScore(
+                id=d.id, score=d.score, rationale=new_rat, critical=d.critical,
+            )
+        return out
+
     def run(self, inputs: TaskInputs) -> LayerResult:
         result = self._new_result()
         result.task_dir = str(inputs.task_dir)
@@ -148,7 +193,8 @@ class LlmJudgeLayer(Layer):
                 images=self.collect_images(inputs) or None,
             )
             result.raw_response = raw
-            result.dimensions = self.parse_response(raw)
+            dims = self.parse_response(raw)
+            result.dimensions = self._compress_dimensions(dims)
             result.verdict, result.mean_score = compute_verdict(result.dimensions)
         except Exception as exc:
             result.verdict = "ERROR"
@@ -165,7 +211,8 @@ class LlmJudgeLayer(Layer):
                 images=self.collect_images(inputs) or None,
             )
             result.raw_response = raw
-            result.dimensions = self.parse_response(raw)
+            dims = self.parse_response(raw)
+            result.dimensions = await self._compress_dimensions_async(dims)
             result.verdict, result.mean_score = compute_verdict(result.dimensions)
         except Exception as exc:
             result.verdict = "ERROR"

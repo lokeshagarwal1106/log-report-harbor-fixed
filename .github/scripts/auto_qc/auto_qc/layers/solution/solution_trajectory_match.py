@@ -67,6 +67,6 @@ class SolutionTrajectoryMatch(LlmJudgeLayer):
         return [DimensionScore(
             id="trajectory_matches_instruction",
             score=score,
-            rationale=str(parsed.get("reasoning") or "")[:500],
+            rationale=str(parsed.get("reasoning") or "")[:4000],
             critical=True,
         )]

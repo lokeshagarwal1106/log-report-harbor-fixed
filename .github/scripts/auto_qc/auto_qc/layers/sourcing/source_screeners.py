@@ -172,11 +172,10 @@ class _SourceScreener(LlmJudgeLayer):
             raise ValueError("LLM response did not contain a JSON object")
         verdict = parsed.get("overall_verdict")
         score = _verdict_to_score(verdict)
-        rationale = str(parsed.get("reasoning") or "")[:500]
         return [DimensionScore(
             id="overall_verdict",
             score=score,
-            rationale=f"verdict={verdict}; {rationale}",
+            rationale=f"verdict={verdict}; {str(parsed.get('reasoning') or '')[:4000]}",
             critical=True,
         )]
 

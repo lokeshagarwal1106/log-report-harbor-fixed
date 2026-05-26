@@ -177,11 +177,14 @@ jobs:
             ["rubric-pipeline.yml"]="rubric-pipeline-pr-${PR_NUM}-"
           )
 
-          # ANCHOR_SHA: the SHA the latest Auto QC ran against. Any downstream
-          # chain artifact (Eval Baseline, Rubric Pipeline) whose head_sha
-          # doesn't match this is from a prior commit and is STALE — we must
-          # not render its status as the current truth. Falls back to the
-          # resolved HEAD_SHA when no Auto QC run is found yet.
+          # ANCHOR_SHA = current commit's chain origin (latest Auto QC head_sha).
+          # We PREFER artifacts whose workflow_run.head_sha matches ANCHOR_SHA
+          # (current-commit data) but FALL BACK to the latest artifact when
+          # no current-SHA match exists — this handles the legitimate case
+          # where a later commit gate-skipped Eval Baseline / Rubric Pipeline
+          # but the prior commit's run is still semantically valid for review.
+          # The original-stale-failure complaint is handled by sorting the
+          # current-SHA matches above stale matches, not by hiding stale ones.
           ANCHOR_SHA=$(gh api -X GET \
             "repos/${{ github.repository }}/actions/workflows/auto-qc.yml/runs" \
             -f branch="$HEAD_BRANCH" -f per_page=1 \
@@ -214,23 +217,20 @@ jobs:
                 fi
                 PAGE=$((PAGE+1))
               done
-              # Filter to artifacts produced by the current commit's chain
-              # (workflow_run.head_sha == ANCHOR_SHA). Without this, a stale
-              # failed run from a prior commit wins the dedupe and shows
-              # forever after — even when the new commit's gate-skipped
-              # the workflow and no new artifact exists.
-              ARTS_JSON=$(jq --arg sha "$ANCHOR_SHA" '
-                map(select(.workflow_run.head_sha == $sha))
-              ' <<<"$ARTS_JSON")
-              # Dedupe to the newest artifact per matrix-key (everything
-              # between the workflow+pr prefix and the trailing
-              # hashFiles() hex). For eval-baseline that's the model; for
-              # rubric-pipeline it collapses to a single bucket per task.
-              ARTS_JSON=$(jq --arg p "$PREFIX" '
-                map(. + {matrix_key: (.name | sub($p; "") | sub("-?[a-f0-9]{64}$"; ""))}) |
+              # Annotate each artifact with whether it matches the current
+              # commit's chain, then dedupe per matrix-key with current-SHA
+              # artifacts preferred over older ones. When the latest commit
+              # gate-skipped the workflow, the prior commit's artifact is
+              # still surfaced (Britton's "eval ran on the prior commit but
+              # the new commit didn't re-trigger it" case).
+              ARTS_JSON=$(jq --arg p "$PREFIX" --arg sha "$ANCHOR_SHA" '
+                map(. + {
+                  matrix_key: (.name | sub($p; "") | sub("-?[a-f0-9]{64}$"; "")),
+                  current_sha: (.workflow_run.head_sha == $sha)
+                }) |
                 group_by(.matrix_key) |
-                map(sort_by(.created_at) | .[-1]) |
-                sort_by(.created_at) | reverse
+                map(sort_by(.current_sha, .created_at) | .[-1]) |
+                sort_by(.current_sha, .created_at) | reverse
               ' <<<"$ARTS_JSON")
               LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
               if [ -n "$LATEST" ]; then

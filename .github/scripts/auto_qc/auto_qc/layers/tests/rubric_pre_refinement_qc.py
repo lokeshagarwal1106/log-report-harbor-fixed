@@ -68,7 +68,7 @@ class RubricPreRefinementQc(LlmJudgeLayer):
             out.append(DimensionScore(
                 id=dim_id,
                 score=max(1, min(10, int(score))),
-                rationale=str(rationale)[:500],
+                rationale=str(rationale)[:4000],
                 critical=False,
             ))
         return out

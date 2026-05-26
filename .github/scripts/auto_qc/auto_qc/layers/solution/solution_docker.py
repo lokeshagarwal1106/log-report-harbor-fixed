@@ -131,10 +131,16 @@ class SolutionDocker(ProgrammaticLayer):
                 passed=True,
                 detail="solution/ absent on host (vacuous)",
             )
-        # solve.sh writes go to a writable solution mount (matches harbor fix);
-        with tempfile.TemporaryDirectory() as tmp_root:
-            sol_copy = Path(tmp_root) / "solution"
-            import shutil
+        # solve.sh writes go to a writable solution mount (matches harbor fix).
+        # NB: do not use tempfile.TemporaryDirectory's context manager — its
+        # auto-cleanup raises PermissionError when the container writes files
+        # we can't delete from the host (e.g. __pycache__/ created by the
+        # in-container Python under a different UID). Manage cleanup ourselves
+        # with ignore_errors=True; system tmp reaping handles whatever's left.
+        import shutil
+        tmp_root = Path(tempfile.mkdtemp())
+        try:
+            sol_copy = tmp_root / "solution"
             shutil.copytree(host_solution, sol_copy)
             mounts = {sol_copy.resolve(): "/home/agent/solution"}
             ro_mounts = {}
@@ -148,6 +154,8 @@ class SolutionDocker(ProgrammaticLayer):
                 workdir="/home/agent/solution",
                 timeout_sec=300,
             )
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
         if not probe.ok:
             return CheckResult(
                 name="solve_sh_under_prod_mounts",

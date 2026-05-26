@@ -6,6 +6,10 @@ from typing import Any
 
 from .base import DimensionScore
 
+# Rationale compression is now centralized in LlmJudgeLayer.run_async — it
+# runs as a post-process step on dims with score < 7 AND len > 1200. parse
+# functions store the raw rationale (capped at 4000 chars for safety).
+
 def extract_json(text: str) -> dict[str, Any] | None:
     """Extract the first JSON object from an LLM response."""
     text = text.strip()
@@ -76,7 +80,7 @@ def parse_dimensions(
         out.append(DimensionScore(
             id=dim_id,
             score=max(1, min(10, int(score))),
-            rationale=str(rationale)[:500],
+            rationale=str(rationale)[:4000],
             critical=dim_id in critical_dimensions,
         ))
     return out

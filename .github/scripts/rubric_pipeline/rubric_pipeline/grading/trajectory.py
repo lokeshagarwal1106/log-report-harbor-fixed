@@ -7,9 +7,12 @@ from pathlib import Path
 
 
 def _load_trajectory(path: Path) -> dict | list:
-    """Load trajectory JSON from either .json or .json.gz.
-    Caller passes either the .json or .json.gz path explicitly, OR a path
-    without suffix and we try .json.gz first then .json (new->legacy order)."""
+    """Load trajectory JSON.
+    - If path ends in .gz: open as gzip.
+    - If path ends in .json: read directly when present; otherwise fall back
+      to a sibling <path>.gz (handles callers wired to legacy .json names
+      after we switched store_run.py to write .gz).
+    Any other suffix raises ValueError."""
     p = Path(path)
     if p.suffix == ".gz":
         with gzip.open(p, "rt", encoding="utf-8") as f:
@@ -17,7 +20,6 @@ def _load_trajectory(path: Path) -> dict | list:
     if p.suffix == ".json":
         if p.is_file():
             return json.loads(p.read_text(encoding="utf-8"))
-        # Fall back to a sibling .gz when .json is absent.
         gz = p.with_suffix(".json.gz")
         if gz.is_file():
             with gzip.open(gz, "rt", encoding="utf-8") as f:

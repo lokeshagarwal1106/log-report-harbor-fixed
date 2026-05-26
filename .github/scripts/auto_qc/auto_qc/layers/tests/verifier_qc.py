@@ -138,8 +138,8 @@ class VerifierQc(LlmJudgeLayer):
             )
             out.append(DimensionScore(
                 id=dim_id,
-                score=int(score),
-                rationale=str(rationale)[:500],
+                score=max(1, min(10, int(score))),
+                rationale=str(rationale)[:4000],
                 critical=dim_id in self.critical_dimensions,
             ))
         return out

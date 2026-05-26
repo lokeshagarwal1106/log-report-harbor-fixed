@@ -71,6 +71,6 @@ class SolutionTemplateCheck(LlmJudgeLayer):
         return [DimensionScore(
             id="template_quality",
             score=score,
-            rationale=str(parsed.get("reasoning") or "")[:500],
+            rationale=str(parsed.get("reasoning") or "")[:4000],
             critical=True,
         )]
