@@ -31,13 +31,10 @@ class SolutionTemplateCheck(LlmJudgeLayer):
     critical_dimensions: frozenset[str] = frozenset({"template_quality"})
 
     def applicability(self, inputs: TaskInputs) -> Applies:
-        # Disabled: this check was designed to flag agent-visible scaffold
-        # files that secretly contain the full solution. In the current task
-        # layout, solution/code/ is part of the EXPERT'S golden reference
-        # (not visible to the agent), so flagging it for "looking like a
-        # full solution" is a guaranteed false positive — it IS the full
-        # solution. Re-enable (and re-target to instruction-referenced
-        # scaffold paths) once that pattern is actually in use.
+        # Disabled: solution/code/ is the expert's golden reference (not
+        # agent-visible), so "looks like full solution" is a guaranteed FP.
+        # Re-enable + retarget to instruction-referenced scaffold paths once
+        # that pattern is in use.
         return Applies(
             Applicability.HIDDEN,
             reason="no agent-visible scaffold convention in current task layout",

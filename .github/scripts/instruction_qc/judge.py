@@ -357,12 +357,8 @@ def _dockerfile_data_mounts(task_dir: Path) -> list[tuple[Path, str]]:
                 if resolved in seen:
                     break
                 seen.add(resolved)
-                # Compute the runtime label for this source. If it's a file,
-                # the label is `runtime_root` (when dst names a file) or
-                # `runtime_root/<basename>` (when dst is a directory). For
-                # simplicity, if dst names a file (has a "." in the basename
-                # AND the source is a single file with the same basename),
-                # use runtime_root verbatim; otherwise treat dst as a dir.
+                # Runtime label: runtime_root when dst names a file,
+                # runtime_root/<basename> when dst names a directory.
                 if candidate.is_file():
                     # If dst ends with a slash or has no extension, treat as dir.
                     if dst_raw.endswith("/") or "." not in Path(dst).name:

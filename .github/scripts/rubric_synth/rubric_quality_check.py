@@ -124,13 +124,9 @@ def build_prompt(task_dir: Path) -> str:
 def call_claude(prompt: str, model: str) -> str:
     import anthropic
     client = anthropic.Anthropic()
-    # 32K is enough for ~50 rubric items at 600 tokens each. SciCode rubrics
-    # should be 10-15 items so this is generous, but expert-written rubrics
-    # (which the bot ones are calibrated against) can run 30+.
-    #
-    # The Anthropic SDK forces streaming for any request whose max_tokens
-    # could plausibly exceed the 10-minute non-streaming ceiling; large
-    # outputs hit that easily.
+    # 32K covers ~50 rubric items at 600 tokens each (expert rubrics run 30+).
+    # Streaming required: Anthropic SDK forces it for large max_tokens that
+    # could exceed the non-streaming 10-min ceiling.
     chunks: list[str] = []
     with client.messages.stream(
         model=model,

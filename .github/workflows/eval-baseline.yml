@@ -11,10 +11,10 @@ name: Eval Baseline
 #   Validate Task Structure → Eval Baseline → Rubric Synth
 
 concurrency:
-  # New push cancels the prior commit's in-flight baseline; its trajectories
-  # are obsolete anyway. Git push is atomic, so commit-back is safe to interrupt.
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch || github.event.pull_request.head.ref || github.ref }}
-  cancel-in-progress: true
+  # Per-run group disables platform serialization; cancel-prior job below owns
+  # it (platform cancel-in-progress is unreliable on workflow_run chains).
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 on:
   workflow_run:
@@ -31,16 +31,45 @@ on:
 permissions:
   contents: write       # baseline gets committed back to the PR head branch
   pull-requests: write  # PR comment summarizing the run
-  actions: read         # gh run download of upstream artifacts
+  actions: read         # gh run download (Auto QC phase-2 artifacts, pr-context)
 
 jobs:
+  cancel-prior:
+    name: Cancel older in-flight runs for this branch
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch != ''
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older same-branch runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          THIS_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for STATUS in in_progress queued; do
+            OLD_IDS=$(gh api -X GET "repos/${REPO}/actions/workflows/eval-baseline.yml/runs" \
+              -f branch="$HEAD_BRANCH" -f status="$STATUS" --paginate \
+              --jq '.workflow_runs[].id' 2>/dev/null || echo "")
+            for OLD_ID in $OLD_IDS; do
+              if [ "$OLD_ID" -lt "$THIS_RUN_ID" ]; then
+                echo "::warning::cancelling older Eval Baseline run $OLD_ID (status=$STATUS)"
+                gh run cancel "$OLD_ID" -R "$REPO" \
+                  || echo "::warning::failed to cancel $OLD_ID (continuing)"
+              fi
+            done
+          done
+
   detect-eligible:
     name: Detect eligible tasks
+    needs: cancel-prior
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    # Trigger only on a PR-driven Auto QC completion. Auto QC's phase jobs
-    # use continue-on-error, so workflow_run.conclusion is always success;
-    # eligibility checks below gate on docker outcome + inputs-changed.
+    # !cancelled() lets skipped/failed cancel-prior through but skips when
+    # cancel-prior itself was cancelled (3+ rapid pushes).
     if: >
+      !cancelled() &&
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.event == 'pull_request_target'
     outputs:
@@ -57,10 +86,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # Read PR context from $GITHUB_EVENT_PATH rather than inline-expanding
-          # toJSON(github.event) into a here-string — the latter breaks bash
-          # quoting whenever the event payload contains literal single quotes
-          # (e.g. apostrophes in a commit message body).
+          # Read from $GITHUB_EVENT_PATH not toJSON(github.event) — inline
+          # here-strings break on apostrophes in commit messages.
           HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
           HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
           PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
@@ -224,7 +251,7 @@ jobs:
       id-token: write
       contents: write
       pull-requests: write
-      actions: read         # job-level perms override workflow-level (not additive)
+      actions: read         # job-level perms FULLY override workflow-level; keep in sync
 
     steps:
       - uses: actions/checkout@v4
@@ -276,10 +303,8 @@ jobs:
           '
 
       - name: Inject canonical tests/test.sh
-        # Validate Task Structure already failed loud on a custom test.sh, so
-        # at this point either the task has no test.sh or it matches canonical.
-        # Force-overwrite from the template so harbor cannot run a writer's
-        # modified orchestrator even if validate somehow let one through.
+        # Force-overwrite from template so a writer's modified orchestrator
+        # cannot run, even if Validate let one through.
         run: |
           set -euo pipefail
           TASK="${{ matrix.task }}"
@@ -302,19 +327,31 @@ jobs:
             "${{ matrix.agent.model }}"
 
       - name: Commit baseline back to PR head branch
-        # Only commit-back on workflow_run from same-repo PRs:
-        #   - Fork PRs: can't push from base repo, artifact preserves the run.
-        #   - workflow_dispatch: ambiguous target (could land on main); rely
-        #     on the artifact and let the operator commit explicitly.
+        # Same-repo PRs only — fork PRs can't push from base repo (artifact
+        # preserves the run); workflow_dispatch target is ambiguous.
         if: github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH:   ${{ needs.detect-eligible.outputs.head_ref }}
+          THIS_RUN_ID: ${{ github.run_id }}
         run: |
           set -uo pipefail
           if [ -z "$BRANCH" ]; then
             echo "::error::workflow_run trigger without head_ref — should be impossible"
             exit 1
+          fi
+
+          # Staleness check: if a newer non-cancelled Eval Baseline run exists
+          # for this branch, our matrix output is obsolete. Skip commit-back
+          # to avoid clobbering the newer run's results.
+          NEWEST=$(gh api -X GET \
+            "repos/${{ github.repository }}/actions/workflows/eval-baseline.yml/runs" \
+            -f branch="$BRANCH" -f per_page=20 \
+            --jq '[.workflow_runs[] | select(.conclusion != "cancelled") | .id] | max // 0' \
+            2>/dev/null || echo "$THIS_RUN_ID")
+          if [ -n "$NEWEST" ] && [ "$NEWEST" -gt "$THIS_RUN_ID" ]; then
+            echo "::warning::run $NEWEST is newer than us ($THIS_RUN_ID) — skipping commit-back; our baseline is obsolete"
+            exit 0
           fi
 
           git config user.name  "github-actions[bot]"
@@ -340,12 +377,9 @@ jobs:
                      -m "Generated by eval-baseline workflow run ${{ github.run_id }}"
 
           # Rebase-and-push survives concurrent sibling matrix pushes.
-          # --autostash handles the ephemeral working-tree changes the
-          # "Inject canonical tests/test.sh" step leaves uncommitted
-          # (otherwise rebase refuses with "You have unstaged changes").
-          # Abort half-rebases on conflict so we never push a broken tree.
-          # Use FETCH_HEAD (set by git fetch) instead of origin/$BRANCH —
-          # checkout@v4 with ref:<sha> may not configure the branch refspec.
+          # --autostash handles the uncommitted test.sh injection. Abort
+          # half-rebases on conflict. FETCH_HEAD is used because checkout@v4
+          # with ref:<sha> may not configure origin/$BRANCH.
           PUSHED=false
           for ATTEMPT in 1 2 3; do
             if ! git fetch origin "$BRANCH"; then
@@ -376,10 +410,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          # `pr-${PR_NUM}-` prefix lets qc-aggregate find this artifact via
-          # the repo-wide artifacts API even though the run's metadata loses
-          # PR context (head_branch resolves to `main`, pull_requests is
-          # empty — known pull_request_target → workflow_run quirk).
+          # pr-${PR_NUM}- prefix lets qc-aggregate find this via the repo-wide
+          # artifacts API; run metadata loses PR context on workflow_run chain.
           name: eval-baseline-pr-${{ needs.detect-eligible.outputs.pr_number || '0' }}-${{ matrix.agent.model }}-${{ hashFiles(matrix.task) }}
           path: |
             ${{ matrix.task }}/eval/${{ matrix.agent.model }}/
@@ -412,16 +444,10 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Propagate the PR context (PR number, head ref, post-push head SHA) to
-  # downstream workflow_run-triggered workflows (Rubric Synth, QC Aggregate,
-  # etc.). Without this, the second-hop workflow_run sees
-  # github.event.workflow_run.head_branch == 'main' (the default branch where
-  # this workflow file lives), and workflow_run.pull_requests[] is empty —
-  # so Rubric Synth can't resolve the PR and ends up checking out main where
-  # no trajectory.json exists yet.
-  #
-  # The downstream workflow downloads the `pr-context` artifact from this
-  # run via `gh run download --name pr-context` and reads pr-context.json.
+  # Propagates PR context (number, head ref, post-push head SHA) to
+  # downstream workflow_run-triggered workflows. Without this, the 2nd-hop
+  # workflow_run sees head_branch=='main' and pull_requests==[], so they
+  # can't resolve the PR. Downstream reads via gh run download --name pr-context.
   propagate-context:
     name: Propagate PR context to downstream workflows
     runs-on: blacksmith-2vcpu-ubuntu-2404

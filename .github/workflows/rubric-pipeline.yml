@@ -15,23 +15,55 @@ permissions:
   contents: write
   pull-requests: write
   id-token: write
-  actions: read         # gh run download of upstream artifacts
+  actions: read         # gh run download (Eval Baseline pr-context artifact)
 
 concurrency:
-  # Group on head_sha (head_branch is "main" at the 2nd workflow_run hop).
-  # Cancels same-SHA re-triggers only; new commits are a new SHA / new group.
-  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || github.ref }}
-  cancel-in-progress: true
+  # Per-run group disables platform serialization; cancel-prior below owns
+  # same-SHA serialization (platform cancel-in-progress is unreliable on
+  # workflow_run chains). Cross-commit stale runs are left alone — commit-back
+  # has rebase-retry.
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
+  cancel-prior:
+    name: Cancel older same-SHA in-flight runs
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_sha != ''
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older same-SHA runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          THIS_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          for STATUS in in_progress queued; do
+            OLD_IDS=$(gh api -X GET "repos/${REPO}/actions/workflows/rubric-pipeline.yml/runs" \
+              -f head_sha="$HEAD_SHA" -f status="$STATUS" --paginate \
+              --jq '.workflow_runs[].id' 2>/dev/null || echo "")
+            for OLD_ID in $OLD_IDS; do
+              if [ "$OLD_ID" -lt "$THIS_RUN_ID" ]; then
+                echo "::warning::cancelling older Rubric Pipeline run $OLD_ID (status=$STATUS)"
+                gh run cancel "$OLD_ID" -R "$REPO" \
+                  || echo "::warning::failed to cancel $OLD_ID (continuing)"
+              fi
+            done
+          done
+
   detect-tasks:
+    needs: cancel-prior
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    # Eval Baseline's per-matrix-entry failures don't justify skipping refinement
-    # for tasks that DID complete; only skip on cancellation.
+    # !cancelled() lets skipped/failed cancel-prior through but skips when
+    # cancel-prior itself was cancelled (3+ rapid pushes).
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion != 'cancelled')
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion != 'cancelled'))
     outputs:
       tasks:     ${{ steps.find.outputs.tasks }}
       has_tasks: ${{ steps.find.outputs.has_tasks }}
@@ -54,10 +86,8 @@ jobs:
             exit 0
           fi
 
-          # Defaults from workflow_run event metadata. For a 2nd-hop chain
-          # (pull_request_target -> Auto QC -> Eval Baseline -> Rubric Pipeline)
-          # head_branch may resolve to "main" and head_sha to its tip — NOT
-          # the PR head. The pr-context artifact below corrects this.
+          # 2nd-hop chain loses PR context (head_branch → "main", head_sha →
+          # main tip). pr-context artifact below corrects it.
           HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty'    "$GITHUB_EVENT_PATH")
           HEAD_REF=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
           PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
@@ -177,21 +207,36 @@ jobs:
             --out "$OUT_DIR"
 
       - name: Commit refined rubric back to PR head
-        # Only commit-back on workflow_run from same-repo PRs:
-        #   - Fork PRs: can't push from base repo, artifact preserves the run.
-        #   - workflow_dispatch: ambiguous target (could land on main); rely
-        #     on the artifact and let the operator commit explicitly.
+        # Same-repo PRs only — fork PRs can't push from base repo (artifact
+        # preserves the run); workflow_dispatch target is ambiguous.
         if: github.event_name == 'workflow_run' && needs.detect-tasks.outputs.is_fork == 'false'
         working-directory: ${{ github.workspace }}
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH:   ${{ needs.detect-tasks.outputs.head_ref }}
           HEAD_SHA: ${{ needs.detect-tasks.outputs.head_sha }}
           TASK:     ${{ matrix.task }}
+          THIS_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           if [ -z "$BRANCH" ]; then
             echo "::error::workflow_run trigger without head_ref — should be impossible"
             exit 1
+          fi
+
+          # Staleness check: rubric's head_branch is "main" (2nd-hop chain), so
+          # we can't filter rubric runs by PR branch. Piggyback on Eval Baseline
+          # (1st-hop, reliable branch) — newer eval-baseline → newer rubric
+          # incoming, ours is obsolete.
+          OUR_EVAL_TRIGGER_ID=$(jq -r '.workflow_run.id // empty' "$GITHUB_EVENT_PATH")
+          NEWEST_EVAL=$(gh api -X GET \
+            "repos/${{ github.repository }}/actions/workflows/eval-baseline.yml/runs" \
+            -f branch="$BRANCH" -f per_page=20 \
+            --jq '[.workflow_runs[] | select(.conclusion != "cancelled") | .id] | max // 0' \
+            2>/dev/null || echo "0")
+          if [ -n "$OUR_EVAL_TRIGGER_ID" ] && [ "$NEWEST_EVAL" -gt "$OUR_EVAL_TRIGGER_ID" ]; then
+            echo "::warning::newer Eval Baseline run $NEWEST_EVAL exists for $BRANCH (we were triggered by $OUR_EVAL_TRIGGER_ID) — skipping commit-back; our refinement is obsolete"
+            exit 0
           fi
 
           # git status --porcelain catches both modified and untracked files;
@@ -204,10 +249,8 @@ jobs:
           git config user.name  "rubric-pipeline-bot"
           git config user.email "bot@users.noreply.github.com"
 
-          # Stage on the CURRENT HEAD (which is already $HEAD_SHA from
-          # checkout). Avoid `checkout -B refined-rubric $HEAD_SHA` —
-          # for tracked modified files inside synth_v2/ it would discard
-          # the pipeline's freshly-written output.
+          # Stage on current HEAD (already $HEAD_SHA from checkout). Avoid
+          # `checkout -B ... $HEAD_SHA` — would discard the pipeline's output.
           git add -- "$TASK/tests/synth_v2/"
           if git diff --cached --quiet; then
             echo "nothing staged (maybe ignored)"
@@ -215,11 +258,9 @@ jobs:
           fi
           git commit -m "rubric-pipeline: refresh $TASK/tests/synth_v2/"
 
-          # Rebase-retry. --autostash handles any uncommitted working-tree
-          # noise from poetry install / pipeline run (otherwise rebase
-          # refuses with "You have unstaged changes"). Use FETCH_HEAD
-          # instead of origin/$BRANCH — checkout@v4 with ref:<sha> may not
-          # configure the branch refspec.
+          # Rebase-retry. --autostash handles uncommitted working-tree noise
+          # from the pipeline run. FETCH_HEAD because checkout@v4 with
+          # ref:<sha> may not configure origin/$BRANCH.
           PUSHED=false
           for ATTEMPT in 1 2 3; do
             if ! git fetch origin "$BRANCH"; then

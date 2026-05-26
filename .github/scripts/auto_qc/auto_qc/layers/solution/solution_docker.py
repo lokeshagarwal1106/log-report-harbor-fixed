@@ -131,12 +131,10 @@ class SolutionDocker(ProgrammaticLayer):
                 passed=True,
                 detail="solution/ absent on host (vacuous)",
             )
-        # solve.sh writes go to a writable solution mount (matches harbor fix).
-        # NB: do not use tempfile.TemporaryDirectory's context manager — its
-        # auto-cleanup raises PermissionError when the container writes files
-        # we can't delete from the host (e.g. __pycache__/ created by the
-        # in-container Python under a different UID). Manage cleanup ourselves
-        # with ignore_errors=True; system tmp reaping handles whatever's left.
+        # solve.sh writes go to a writable solution mount (matches harbor).
+        # Don't use TemporaryDirectory's context manager — its cleanup raises
+        # PermissionError on container-written files (different UID). Use
+        # shutil.rmtree(..., ignore_errors=True) instead.
         import shutil
         tmp_root = Path(tempfile.mkdtemp())
         try:

@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -270,7 +269,10 @@ def _friendly_error(err: str) -> tuple[str, str]:
     """Recognise common infra failures and return (one_line_summary, fix_text).
     Falls back to ('', '') when nothing matches — caller dumps the raw error."""
     e = err.lower()
-    # Avoid matching benign errors like KeyError: 'api_key': require an auth-hint word.
+    # Auth match must indicate AUTH SPECIFICALLY (not just any error that
+    # happens to mention "api_key" — common in KeyError / TypeError /
+    # ValidationError messages). Match the SDK class name OR explicit
+    # missing/invalid wording on api-key vars.
     _AUTH_HINTS = ("not set", "invalid", "missing", "incorrect", "unauthorized", "401")
     if (
         "authenticationerror" in e
@@ -393,20 +395,26 @@ def _layer_details_block(layer_name: str, r: dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def render_task_section(task_name: str, layers: dict[str, dict[str, Any]]) -> str:
-    """One <details> block per task with the layer-level table + per-layer drill-downs."""
-    meta = layers.pop("__meta__", {})
+def render_task_section(
+    task_name: str,
+    layers: dict[str, dict[str, Any]],
+    summary_only: bool = False,
+) -> str:
+    """Per-task <details> block. summary_only collapses passing tasks to one-line bullets;
+    failing tasks render full either way."""
+    meta = layers.get("__meta__", {})
     task_type = meta.get("task_type") or "?"
-    if not layers:
+    work_layers = {k: v for k, v in layers.items() if k != "__meta__"}
+    if not work_layers:
         return ""
 
     by_stage: dict[str, list[tuple[str, dict[str, Any]]]] = {}
-    for name, r in layers.items():
+    for name, r in work_layers.items():
         stage = r.get("stage") or "instruction"
         by_stage.setdefault(stage, []).append((name, r))
 
     verdict_counts = {"APPROVE": 0, "NEEDS_REVIEW": 0, "REJECT": 0, "SKIPPED": 0, "ERROR": 0}
-    for r in layers.values():
+    for r in work_layers.values():
         v = (r.get("verdict") or "").upper()
         if v in verdict_counts:
             verdict_counts[v] += 1
@@ -415,10 +423,20 @@ def render_task_section(task_name: str, layers: dict[str, dict[str, Any]]) -> st
         if verdict_counts[v]:
             summary_bits.append(f"{VERDICT_ICON[v]} {verdict_counts[v]} {v.lower().replace('_', ' ')}")
 
-    lines: list[str] = []
     needs_attention = (
         verdict_counts["REJECT"] or verdict_counts["ERROR"] or verdict_counts["NEEDS_REVIEW"]
     )
+
+    if summary_only and not needs_attention:
+        if verdict_counts["APPROVE"]:
+            compact_icon = "✅"
+        elif verdict_counts["SKIPPED"]:
+            compact_icon = "⏸"
+        else:
+            compact_icon = "•"
+        return f"- {compact_icon} **{task_name}** (`{task_type}`) — {' · '.join(summary_bits)}"
+
+    lines: list[str] = []
     open_attr = " open" if needs_attention else ""
     lines.append(f"<details{open_attr}><summary>")
     lines.append(f"<strong>{task_name}</strong> · <code>{task_type}</code> · {' · '.join(summary_bits)}")
@@ -435,7 +453,7 @@ def render_task_section(task_name: str, layers: dict[str, dict[str, Any]]) -> st
             lines.append(f"| {STAGE_LABEL[stage]} | `{name}` | {status} | {detail} |")
 
     failed_drills = [
-        (name, r) for name, r in layers.items()
+        (name, r) for name, r in work_layers.items()
         if (r.get("verdict") or "").upper() in ("REJECT", "NEEDS_REVIEW", "ERROR")
     ]
     if failed_drills:
@@ -459,6 +477,22 @@ def render_task_section(task_name: str, layers: dict[str, dict[str, Any]]) -> st
     return "\n".join(lines)
 
 
+def _hard_truncate(body: str, budget: int) -> str:
+    marker = (
+        f"\n\n> ⚠️ Body exceeded {budget:,} bytes after collapsing passing tasks — "
+        "trailing failure detail truncated. See per-workflow artifacts for full content.\n"
+    )
+    head_keep = budget - len(marker.encode("utf-8")) - 1_000
+    cut = body.encode("utf-8")[:head_keep].decode("utf-8", errors="ignore")
+    cut = cut.rsplit("\n", 1)[0]
+    # Close any <details> tags opened before the cut so the marker renders
+    # outside them and the comment's HTML stays well-formed.
+    unclosed = cut.count("<details") - cut.count("</details>")
+    if unclosed > 0:
+        cut = cut + "\n" + "</details>\n" * unclosed
+    return cut + marker
+
+
 def render_cohabit_rows(runs: list[dict[str, Any]]) -> str:
     """Eval Baseline + Rubric Pipeline only — golden + determinism now appear
     per-task. These two are data-producing pipelines, not pass/fail gates."""
@@ -472,7 +506,10 @@ def render_cohabit_rows(runs: list[dict[str, Any]]) -> str:
     for r in rows:
         name = r.get("name") or "?"
         status = workflow_icon(name, r.get("status") or "missing", r.get("conclusion") or "")
-        # Mark stale when the artifact's head_sha doesn't match the chain anchor.
+        # Annotate as stale when the artifact's run head_sha doesn't match
+        # the chain's anchor. Eval Baseline / Rubric Pipeline may legitimately
+        # not re-run on every commit, and we still want their data surfaced —
+        # but the reviewer needs to know it's not for the latest commit.
         art_sha = (r.get("head_sha") or "").strip()
         anchor = (r.get("anchor_sha") or "").strip()
         if art_sha and anchor and art_sha != anchor:
@@ -483,20 +520,17 @@ def render_cohabit_rows(runs: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-# History accumulation lives in main() (cut-at-first-data-prev).
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", required=True, type=Path)
     ap.add_argument("--artifacts", required=True, type=Path)
-    ap.add_argument("--prev-body", required=True, type=Path)
     ap.add_argument("--head-sha", required=True)
-    ap.add_argument("--max-history", type=int, default=1)
+    # --prev-body / --max-history: accepted as no-ops; history was dropped.
+    ap.add_argument("--prev-body", required=False, type=Path, default=None)
+    ap.add_argument("--max-history", type=int, default=0)
     args = ap.parse_args()
 
     runs = json.loads(args.runs.read_text()) if args.runs.is_file() else []
-    prev_body = args.prev_body.read_text() if args.prev_body.is_file() else ""
     by_task = _collect_auto_qc(args.artifacts)
     _inject_golden_results(by_task, args.artifacts)
     _inject_determinism_results(by_task, args.artifacts)
@@ -533,67 +567,42 @@ def main() -> int:
         overall_icon = "🟡"
         overall_word = "PENDING"
 
-    out: list[str] = [
+    header: list[str] = [
         MARKER,
         f"## {overall_icon} QC Aggregate — {overall_word} · `{args.head_sha[:7]}` · {timestamp}",
         "",
     ]
     if tasks_with_problems:
-        out.append("Tasks needing attention: " + ", ".join(f"`{t}`" for t in tasks_with_problems))
-        out.append("")
-    if not by_task:
-        out.append("_No `auto_qc` results for this commit yet — workflows still pending or no changed tasks._")
-    else:
-        for task_name in sorted(by_task):
-            section = render_task_section(task_name, by_task[task_name])
-            if section:
-                out.append(section)
-                out.append("")
+        header.append("Tasks needing attention: " + ", ".join(f"`{t}`" for t in tasks_with_problems))
+        header.append("")
 
     cohabit = render_cohabit_rows(runs)
-    if cohabit:
-        out.append(cohabit)
 
-    # Wrap the prior comment's current-run body in one <details data-prev>.
-    # Cut at the first nested data-prev so history depth stays at 1 — Python
-    # re has no balanced-tag match, so a closing-tag regex would close at the
-    # first inner </details> (task drilldowns) and leak orphan tags.
-    if prev_body and MARKER in prev_body:
-        body_start = prev_body.find(MARKER) + len(MARKER)
-        prev_inner = prev_body[body_start:].lstrip("\n").rstrip()
-        m = re.search(r'\n*(?:---\n*)?<details data-prev="', prev_inner)
-        if m:
-            prev_inner = prev_inner[: m.start()].rstrip()
-        if prev_inner:
-            wrapped = (
-                f'<details data-prev="{dt.datetime.now(dt.timezone.utc).isoformat()}">'
-                f"<summary>previous run</summary>\n\n{prev_inner}\n\n</details>"
-            )
-            out.append("")
-            out.append("---")
-            out.append("")
-            out.append(wrapped)
+    def _assemble(summary_only: bool) -> str:
+        parts = list(header)
+        if not by_task:
+            parts.append("_No `auto_qc` results for this commit yet — workflows still pending or no changed tasks._")
+        else:
+            for task_name in sorted(by_task):
+                section = render_task_section(task_name, by_task[task_name], summary_only=summary_only)
+                if section:
+                    parts.append(section)
+                    # Full <details> blocks get a blank-line separator; compact
+                    # bullets don't (else GH renders a loose list with paragraph gaps).
+                    if not section.startswith("- "):
+                        parts.append("")
+        if cohabit:
+            parts.append(cohabit)
+        return "\n".join(parts)
 
-    body = "\n".join(out)
-
-    # Hard cap below GitHub's 65536-byte comment limit. With rationale
-    # compression we should stay well under 60KB, but on multi-task PRs with
-    # many findings the body can still spike — better to truncate visibly
-    # than have the gh API reject the comment-post.
-    _SOFT_CAP = 60_000
-    if len(body.encode("utf-8")) > _SOFT_CAP:
-        marker_line = (
-            f"\n\n> ⚠️ Body exceeded {_SOFT_CAP:,} bytes — earlier sections were truncated. "
-            f"See the per-workflow artifacts for full content.\n"
-        )
-        # Keep the MARKER + summary header + first ~half-cap of body; cut the rest.
-        # Re-emit history/previous-run sections at the end after the cut so they
-        # remain accessible (they're small and high-value for diff context).
-        head_keep = _SOFT_CAP - len(marker_line.encode("utf-8")) - 2_000
-        cut_body_bytes = body.encode("utf-8")[:head_keep]
-        # Drop a partial trailing line so we don't leave a half-tag open.
-        cut_body = cut_body_bytes.decode("utf-8", errors="ignore").rsplit("\n", 1)[0]
-        body = cut_body + marker_line
+    # Two-pass gutter: full → collapse passing tasks → hard truncate.
+    # Budget < GitHub's 65536-byte comment cap.
+    _BUDGET = 55_000
+    body = _assemble(summary_only=False)
+    if len(body.encode("utf-8")) > _BUDGET:
+        body = _assemble(summary_only=True)
+    if len(body.encode("utf-8")) > _BUDGET:
+        body = _hard_truncate(body, _BUDGET)
 
     print(body)
     return 0

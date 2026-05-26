@@ -8,9 +8,7 @@ name: QC Aggregate Report
 #   - Pass/fail icon + score from the run's artifact
 #   - Actionable detail in a <details> block (issues, suggested fixes,
 #     diverging fields, top rewrite suggestions, etc.)
-#
-# History: prior commits' aggregate bodies are preserved (up to 5) at the
-# bottom in collapsed sections so reviewers can see how scores evolved.
+# Each push re-renders the comment from current state; no history is kept.
 
 on:
   workflow_run:
@@ -35,18 +33,13 @@ concurrency:
 
 env:
   STICKY_MARKER: "<!-- mercor-qc-aggregate -->"
-  # Keep one prior commit's body in the "Previous run" collapsed section.
-  MAX_HISTORY: "1"
 
 jobs:
   aggregate:
     runs-on: blacksmith-2vcpu-ubuntu-2404
-    # Accept any upstream trigger event. The chain has TWO trigger styles:
-    #   - pull_request_target (Validate / Instruction QC / Verifier QC / Golden / Determinism)
-    #   - workflow_run        (Eval Baseline triggered by Validate; Rubric Refinement by Eval)
-    # Restricting to pull_request_target would silently skip Eval + Refinement updates,
-    # leaving the aggregate comment perpetually missing those rows. PR resolution
-    # below short-circuits cleanly if there's no PR to comment on.
+    # Accept any upstream trigger. Eval Baseline and Rubric Pipeline come via
+    # workflow_run — restricting to pull_request_target would drop their rows.
+    # PR resolution below short-circuits if there's no PR to comment on.
     if: >
       github.event.workflow_run.event == 'pull_request_target' ||
       github.event.workflow_run.event == 'workflow_run'
@@ -64,10 +57,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # Read PR context from $GITHUB_EVENT_PATH rather than inline-expanding
-          # toJSON(github.event) into a here-string — the latter breaks bash
-          # quoting whenever the event payload contains literal single quotes
-          # (e.g. apostrophes in a commit message body).
+          # Read from $GITHUB_EVENT_PATH not toJSON(github.event) — inline
+          # here-strings break on apostrophes in commit messages.
           HEAD_SHA=$(jq -r '.workflow_run.head_sha // empty' "$GITHUB_EVENT_PATH")
           HEAD_BRANCH=$(jq -r '.workflow_run.head_branch // empty' "$GITHUB_EVENT_PATH")
           PR_NUM=$(jq -r '.workflow_run.pull_requests[0].number // empty' "$GITHUB_EVENT_PATH")
@@ -75,17 +66,11 @@ jobs:
             PR_NUM=$(gh pr list --repo "${{ github.repository }}" \
               --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
           fi
-          # Authoritative fallback: when we were triggered by a workflow_run
-          # whose upstream workflow lost PR context (Eval Baseline, Rubric
-          # Synth — both come off a pull_request_target → workflow_run
-          # chain), both `head_branch` and `pull_requests` resolve to the
-          # base ref (main) and [], so the branch-filter lookup above
-          # misses. Each of those workflows uploads a `pr-context`
-          # artifact containing the canonical PR number, head_ref and
-          # head_sha (Eval Baseline writes it for Rubric Refinement; Rubric
-          # Refinement writes its own copy for us). Download from THIS event's
-          # upstream run and read the PR number from there — precise,
-          # not heuristic.
+          # workflow_run chain triggers (Eval Baseline, Rubric Pipeline) lose
+          # PR context — head_branch resolves to "main", pull_requests to [].
+          # Those workflows upload a pr-context artifact with the canonical
+          # PR num / head_sha / head_ref; download it from this event's
+          # upstream run.
           UPSTREAM_RUN_ID=$(jq -r '.workflow_run.id // empty' "$GITHUB_EVENT_PATH")
           if [ -z "$PR_NUM" ] && [ -n "$UPSTREAM_RUN_ID" ]; then
             mkdir -p /tmp/pr-context-fallback
@@ -95,31 +80,19 @@ jobs:
               --dir /tmp/pr-context-fallback 2>/dev/null || true
             if [ -f /tmp/pr-context-fallback/pr-context.json ]; then
               PR_NUM=$(jq -r '.pr_number // empty' /tmp/pr-context-fallback/pr-context.json)
-              # If the artifact also carries the head_sha / head_ref the
-              # upstream actually ran against, prefer them over the
-              # workflow_run event's misleading base-ref values.
+              # Prefer artifact's head_sha/head_ref over event's misleading
+              # base-ref values.
               ARTIFACT_HEAD_SHA=$(jq -r '.head_sha // empty' /tmp/pr-context-fallback/pr-context.json)
               ARTIFACT_HEAD_REF=$(jq -r '.head_ref // empty' /tmp/pr-context-fallback/pr-context.json)
               [ -n "$ARTIFACT_HEAD_SHA" ] && HEAD_SHA="$ARTIFACT_HEAD_SHA"
               [ -n "$ARTIFACT_HEAD_REF" ] && HEAD_BRANCH="$ARTIFACT_HEAD_REF"
             fi
           fi
-          # Final fallback: walk up the workflow_run chain to its origin.
-          # The pr-context-artifact path above only works when the
-          # triggering upstream run actually uploaded one — Eval Baseline's
-          # `propagate-context` job skips when its matrix detects no
-          # eligible tasks, and Rubric Refinement has no propagate-context job
-          # at all. Both still trigger qc-aggregate via workflow_run, so we
-          # land here with no PR number.
-          #
-          # But every link in the chain (Validate Task Structure → Eval
-          # Baseline → Rubric Refinement → qc-aggregate) inherits the SAME
-          # head_sha — the merge SHA from the originating pull_request_target
-          # run. List the repo's pull_request_target runs with that head_sha;
-          # those runs always have pull_requests[0] populated (single-repo
-          # PRs on a fork). Filtering by head_sha is precise: distinct PRs
-          # produce distinct merge SHAs, so we can't cross-contaminate even
-          # if the writer pushed to multiple PRs minutes apart.
+          # Last resort: every link in the workflow_run chain inherits the
+          # same head_sha (the originating pull_request_target merge SHA).
+          # List pull_request_target runs at that head_sha; they carry
+          # pull_requests[0]. Distinct PRs produce distinct merge SHAs, so
+          # this can't cross-contaminate concurrent PRs.
           if [ -z "$PR_NUM" ] && [ -n "$HEAD_SHA" ]; then
             PR_NUM=$(gh api -X GET \
               "repos/${{ github.repository }}/actions/runs" \
@@ -159,32 +132,18 @@ jobs:
             ["Rubric Pipeline"]="rubric-pipeline.yml"
           )
 
-          # Two workflows (Eval Baseline, Rubric Refinement) trigger via
-          # workflow_run from a pull_request_target chain and lose PR
-          # context in their run metadata (head_branch → main,
-          # pull_requests → []). A branch filter never matches and a
-          # "latest run on the repo" fallback cross-contaminates between
-          # concurrent PRs on the same fork.
-          #
-          # Resolution: those two workflows now upload artifacts whose
-          # names embed the PR number ("eval-baseline-pr-${N}-…",
-          # "rubric-refinement-pr-${N}-…"). We list the repo-wide artifacts
-          # API, filter by that prefix, download the matches, and recover
-          # run metadata from the artifact's workflow_run.id field. Per-PR
-          # precise even with parallel PRs.
+          # Eval Baseline and Rubric Pipeline lose PR context in their run
+          # metadata, so a branch filter doesn't match. They embed the PR
+          # number in their artifact names — filter the repo-wide artifacts
+          # API by that prefix and recover run metadata from workflow_run.id.
           declare -A ARTIFACT_PREFIX=(
             ["eval-baseline.yml"]="eval-baseline-pr-${PR_NUM}-"
             ["rubric-pipeline.yml"]="rubric-pipeline-pr-${PR_NUM}-"
           )
 
-          # ANCHOR_SHA = current commit's chain origin (latest Auto QC head_sha).
-          # We PREFER artifacts whose workflow_run.head_sha matches ANCHOR_SHA
-          # (current-commit data) but FALL BACK to the latest artifact when
-          # no current-SHA match exists — this handles the legitimate case
-          # where a later commit gate-skipped Eval Baseline / Rubric Pipeline
-          # but the prior commit's run is still semantically valid for review.
-          # The original-stale-failure complaint is handled by sorting the
-          # current-SHA matches above stale matches, not by hiding stale ones.
+          # ANCHOR_SHA = current commit's chain origin (latest Auto QC
+          # head_sha). Current-SHA artifacts are preferred; fall back to the
+          # latest stale artifact when a commit gate-skipped a cohabit workflow.
           ANCHOR_SHA=$(gh api -X GET \
             "repos/${{ github.repository }}/actions/workflows/auto-qc.yml/runs" \
             -f branch="$HEAD_BRANCH" -f per_page=1 \
@@ -193,7 +152,9 @@ jobs:
             ANCHOR_SHA="${{ steps.ctx.outputs.head_sha }}"
           fi
           echo "ANCHOR_SHA = $ANCHOR_SHA"
-          # Expose so render's --head-sha matches the data's SHA, not the triggering run's.
+          # Expose for render's --head-sha so the comment header matches the
+          # SHA the data is FOR, not the triggering run's SHA (they can
+          # diverge on cancelled-by-new-push triggers).
           echo "anchor_sha=$ANCHOR_SHA" >> "$GITHUB_OUTPUT"
 
           : > /tmp/qc/lines.jsonl
@@ -219,12 +180,9 @@ jobs:
                 fi
                 PAGE=$((PAGE+1))
               done
-              # Annotate each artifact with whether it matches the current
-              # commit's chain, then dedupe per matrix-key with current-SHA
-              # artifacts preferred over older ones. When the latest commit
-              # gate-skipped the workflow, the prior commit's artifact is
-              # still surfaced (Britton's "eval ran on the prior commit but
-              # the new commit didn't re-trigger it" case).
+              # Dedupe per matrix-key, current-SHA artifacts preferred.
+              # Prior-commit artifacts still surface when the new commit
+              # gate-skipped the workflow.
               ARTS_JSON=$(jq --arg p "$PREFIX" --arg sha "$ANCHOR_SHA" '
                 map(. + {
                   matrix_key: (.name | sub($p; "") | sub("-?[a-f0-9]{64}$"; "")),
@@ -236,8 +194,9 @@ jobs:
               ' <<<"$ARTS_JSON")
               LATEST=$(jq -r '.[0] // empty' <<<"$ARTS_JSON")
               ARTIFACT_SHA=""
-              # Prefer an in-flight run on the current commit over stale artifacts.
-              # Skip when ANCHOR_SHA is empty — gh api treats `-f head_sha=` as no filter.
+              # If a current-SHA run exists but hasn't produced an artifact
+              # yet, surface its status instead of stale artifact data.
+              # Guard against empty ANCHOR (head_sha= would match any run).
               CURRENT_RUN_JSON=""
               if [ -n "$ANCHOR_SHA" ]; then
                 CURRENT_RUN_JSON=$(gh api -X GET \
@@ -248,6 +207,7 @@ jobs:
               if [ -n "$CURRENT_RUN_JSON" ]; then
                 CUR_STATUS=$(jq -r '.status // "missing"' <<<"$CURRENT_RUN_JSON")
                 if [ "$CUR_STATUS" != "completed" ]; then
+                  # Surface the in-flight run; don't render stale data while it works.
                   CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$CURRENT_RUN_JSON")
                   STATUS="$CUR_STATUS"
                   URL=$(jq -r '.html_url // ""' <<<"$CURRENT_RUN_JSON")
@@ -279,6 +239,18 @@ jobs:
                 done
               elif [ -z "$ARTIFACT_SHA" ]; then
                 CONCLUSION="pending"; STATUS="missing"; URL=""; RUN_ID=""; UPDATED=""
+              fi
+              # When LATEST artifact is stale but a current-SHA run exists,
+              # surface the current run's status — prevents "(stale · OLD) ❌"
+              # rows that misattribute a prior commit's failure to this one.
+              # Artifact contents stay downloaded above for per-task display.
+              if [ -n "$CURRENT_RUN_JSON" ] && [ "$ARTIFACT_SHA" != "$ANCHOR_SHA" ]; then
+                CONCLUSION=$(jq -r '.conclusion // "pending"' <<<"$CURRENT_RUN_JSON")
+                STATUS=$(jq -r '.status // "missing"' <<<"$CURRENT_RUN_JSON")
+                URL=$(jq -r '.html_url // ""' <<<"$CURRENT_RUN_JSON")
+                RUN_ID=$(jq -r '.id // empty' <<<"$CURRENT_RUN_JSON")
+                UPDATED=$(jq -r '.updated_at // ""' <<<"$CURRENT_RUN_JSON")
+                ARTIFACT_SHA="$ANCHOR_SHA"
               fi
             else
               # Direct pull_request_target workflows carry the PR branch
@@ -354,16 +326,12 @@ jobs:
           python3 .github/scripts/qc_aggregate/render.py \
             --runs /tmp/qc/runs.json \
             --artifacts /tmp/qc/artifacts \
-            --prev-body /tmp/qc/prev_body.md \
             --head-sha "${{ steps.collect.outputs.anchor_sha || steps.ctx.outputs.head_sha }}" \
-            --max-history "${MAX_HISTORY}" \
             > /tmp/qc/body.md
           echo "Rendered $(wc -l < /tmp/qc/body.md) lines, $(wc -c < /tmp/qc/body.md) bytes"
-          # GitHub issue comments cap at 65536 bytes; warn (don't fail) if we
-          # exceed half so we have headroom for history accumulation.
           BYTES=$(wc -c < /tmp/qc/body.md)
-          if [ "$BYTES" -gt 32768 ]; then
-            echo "::warning::aggregate comment body is $BYTES bytes; nearing GitHub's 65536-byte limit"
+          if [ "$BYTES" -gt 55000 ]; then
+            echo "::warning::aggregate comment body is $BYTES bytes; renderer gutting engaged"
           fi
 
       - name: Create or update sticky comment
@@ -375,10 +343,10 @@ jobs:
           OUR_SHA: ${{ steps.collect.outputs.anchor_sha || steps.ctx.outputs.head_sha }}
         run: |
           set -euo pipefail
-          BODY=$(cat /tmp/qc/body.md)
 
-          # Don't clobber a fresher concurrent render — abort if the
-          # existing comment's SHA is ahead-of or diverged-from ours.
+          # Don't clobber a fresher comment posted by a concurrent run racing
+          # ahead of ours. Compare API status ∈ {identical, ahead, behind,
+          # diverged}; ahead/diverged means existing is newer or unrelated.
           if [ -s /tmp/qc/prev_body.md ] && [ -n "${OUR_SHA:-}" ]; then
             EXISTING_SHA=$(grep -oE 'QC Aggregate[^·]*· *`[a-f0-9]{7,40}`' /tmp/qc/prev_body.md \
               | head -1 | grep -oE '[a-f0-9]{7,40}' || echo "")
@@ -394,14 +362,13 @@ jobs:
             fi
           fi
 
+          # Body via stdin (not -f body=) — argv+env > ARG_MAX gives E2BIG on large bodies.
           if [ -n "$COMMENT_ID" ]; then
-            gh api -X PATCH \
-              "repos/${{ github.repository }}/issues/comments/$COMMENT_ID" \
-              -f body="$BODY"
+            jq -Rs '{body: .}' /tmp/qc/body.md | gh api -X PATCH \
+              "repos/${{ github.repository }}/issues/comments/$COMMENT_ID" --input -
             echo "Updated comment $COMMENT_ID on PR #$PR"
           else
-            gh api -X POST \
-              "repos/${{ github.repository }}/issues/$PR/comments" \
-              -f body="$BODY"
+            jq -Rs '{body: .}' /tmp/qc/body.md | gh api -X POST \
+              "repos/${{ github.repository }}/issues/$PR/comments" --input -
             echo "Created new aggregate comment on PR #$PR"
           fi
