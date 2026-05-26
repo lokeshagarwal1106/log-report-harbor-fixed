@@ -65,29 +65,23 @@ jobs:
       - id: find
         run: |
           set -euo pipefail
+          PRIMARY=""
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tasks=[\"${{ inputs.task_path }}\"]" >> "$GITHUB_OUTPUT"
-            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            PRIMARY="${{ inputs.task_path }}"
+          else
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+            git fetch --no-tags origin "$BASE" || true
+            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE" "$HEAD" || echo "")
           fi
-          CHANGED=$(git diff --name-only \
-            "${{ github.event.pull_request.base.sha }}" \
-            "${{ github.event.pull_request.head.sha }}" \
-            | grep '^tasks/' \
-            | grep -v '^tasks/_template/' \
-            | grep -vE '^tasks/[^/]+/tests/synth/' \
-            | grep -vE '^tasks/[^/]+/eval/' \
-            || true)
-          if [ -z "$CHANGED" ]; then
+          if [ -n "$PRIMARY" ]; then
+            TASKS_JSON=$(jq -nc --arg t "$PRIMARY" '[$t]')
+            echo "has_tasks=true"  >> "$GITHUB_OUTPUT"
+          else
+            TASKS_JSON='[]'
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
-            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          TASKS_JSON=$(echo "$CHANGED" \
-            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u \
-            | jq -R . | jq -c -s .)
           echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
-          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
 
   golden:
     name: Golden self-test ${{ matrix.task }}

@@ -69,6 +69,7 @@ jobs:
       has_tasks: ${{ steps.find.outputs.has_tasks }}
       head_sha:  ${{ steps.ctx.outputs.head_sha }}
       head_ref:  ${{ steps.ctx.outputs.head_ref }}
+      base_sha:  ${{ steps.ctx.outputs.base_sha }}
       pr_number: ${{ steps.ctx.outputs.pr_number }}
       is_fork:   ${{ steps.ctx.outputs.is_fork }}
     steps:
@@ -121,11 +122,21 @@ jobs:
             exit 1
           fi
 
+          # Resolve the PR's base SHA so the find step can scope to PR's
+          # changes only (3-dot diff). Without this, find walks every task
+          # on the branch and rubric runs for tasks unrelated to the PR.
+          BASE_SHA=""
+          if [ -n "$PR_NUM" ] && [ "$PR_NUM" != "0" ]; then
+            BASE_SHA=$(gh pr view "$PR_NUM" --repo "$BASE_REPO" \
+              --json baseRefOid --jq '.baseRefOid' 2>/dev/null || echo "")
+          fi
+
           echo "head_sha=$HEAD_SHA"   >> "$GITHUB_OUTPUT"
           echo "head_ref=$HEAD_REF"   >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA"   >> "$GITHUB_OUTPUT"
           echo "pr_number=$PR_NUM"    >> "$GITHUB_OUTPUT"
           echo "is_fork=$IS_FORK"     >> "$GITHUB_OUTPUT"
-          echo "Resolved head_sha=$HEAD_SHA head_ref=$HEAD_REF pr=$PR_NUM fork=$IS_FORK"
+          echo "Resolved head_sha=$HEAD_SHA head_ref=$HEAD_REF base_sha=$BASE_SHA pr=$PR_NUM fork=$IS_FORK"
 
       - uses: actions/checkout@v4
         with:
@@ -133,26 +144,36 @@ jobs:
           fetch-depth: 0
       - name: Find tasks with eval trajectories present
         id: find
+        env:
+          BASE_SHA: ${{ steps.ctx.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.ctx.outputs.head_sha }}
         run: |
           set -euo pipefail
+          PRIMARY=""
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TASKS_JSON=$(printf '%s\n' "${{ github.event.inputs.task_path }}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            PRIMARY="${{ github.event.inputs.task_path }}"
+          elif [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags origin "$BASE_SHA" || true
+            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE_SHA" "$HEAD_SHA" || echo "")
           else
-            CHANGED=$(find tasks -mindepth 1 -maxdepth 1 -type d \
-              | while read d; do
-                  # Accept either trajectory.json (legacy) or trajectory.json.gz (new commits).
-                  if find "$d/eval" \( -path '*/run/trajectory.json' -o -path '*/run/trajectory.json.gz' \) -print -quit 2>/dev/null | grep -q .; then
-                    echo "$d"
-                  fi
-                done | sort -u || true)
-            TASKS_JSON=$(printf '%s\n' "$CHANGED" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            echo "::warning::base_sha unresolved; cannot scope rubric refinement"
           fi
-          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
-          if [ "$(printf '%s' "$TASKS_JSON" | jq 'length')" -gt 0 ]; then
+          # Trajectory presence is required: rubric refinement reads the eval
+          # trajectory, so no trajectory means nothing to refine.
+          if [ -n "$PRIMARY" ]; then
+            if ! find "$PRIMARY/eval" \( -path '*/run/trajectory.json' -o -path '*/run/trajectory.json.gz' \) -print -quit 2>/dev/null | grep -q .; then
+              echo "skip $PRIMARY: no eval trajectory present"
+              PRIMARY=""
+            fi
+          fi
+          if [ -n "$PRIMARY" ]; then
+            TASKS_JSON=$(jq -nc --arg t "$PRIMARY" '[$t]')
             echo "has_tasks=true"  >> "$GITHUB_OUTPUT"
           else
+            TASKS_JSON='[]'
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
 
   refine-rubric:
     needs: detect-tasks

@@ -135,44 +135,22 @@ jobs:
           BASE="${{ steps.ctx.outputs.base_sha }}"
           HEAD="${{ steps.ctx.outputs.head_sha }}"
 
+          PRIMARY=""
           if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
             echo "::error::could not resolve base/head SHA — skipping all tasks"
-            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
-            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
-            exit 0
+          else
+            git fetch --no-tags origin "$BASE" || true
+            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE" "$HEAD" || echo "")
+            [ -z "$PRIMARY" ] && echo "No primary task selected (no qualifying task changes); skipping."
           fi
-          # 3-dot diff needs BASE (and ancestors back to merge-base) locally.
-          git fetch --no-tags origin "$BASE" || true
 
-          # Eval-affecting paths only: agent-visible inputs (instruction.md,
-          # task.toml, environment/, data/). solution/ + tests/ are NOT
-          # agent-visible and don't invalidate eval results.
-          CHANGED_INPUTS=$(git diff --name-only "$BASE...$HEAD" \
-            | grep '^tasks/' \
-            | grep -v '^tasks/_template/' \
-            | grep -E '/(instruction\.md|task\.toml|environment/|data/)' \
-            | grep -vE '^tasks/[^/]+/tests/synth' \
-            | grep -v '/eval/' \
-            || true)
-
-          # Build set of tasks with eval-affecting changes
-          TASKS_WITH_INPUT_CHANGES=$(echo "$CHANGED_INPUTS" \
-            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u)
-
-          # All changed task dirs (any file) — used to find NEW tasks without
-          # prior eval runs.
-          ALL_CHANGED_TASKS=$(git diff --name-only "$BASE...$HEAD" \
-            | grep '^tasks/' \
-            | grep -v '^tasks/_template/' \
-            | sed 's|^\(tasks/[^/]*\)/.*|\1|' \
-            | sort -u || true)
-
-          KEEP=()
-          for DIR in $ALL_CHANGED_TASKS; do
-            # Gate 1: docker built? Skip if phase-2 says dockerfile_builds failed.
+          # Apply gates only if a primary candidate exists. Each failed gate
+          # clears PRIMARY so the outputs land as empty/false.
+          if [ -n "$PRIMARY" ]; then
+            # Gate 1: docker built (from Auto QC phase-2 artifacts).
             DOCKER_OK="unknown"
             for P2 in $(find /tmp/autoqc-phase2 -name 'phase-2.json' 2>/dev/null); do
-              MATCH=$(jq -r --arg D "$DIR" '
+              MATCH=$(jq -r --arg D "$PRIMARY" '
                 .results[]?
                 | select(.layer_name == "environment_docker")
                 | select((.task_dir | endswith($D)) or (.task_dir | endswith($D + "/")))
@@ -182,54 +160,60 @@ jobs:
               if [ "$MATCH" = "false" ]; then DOCKER_OK="false"; fi
             done
             if [ "$DOCKER_OK" = "false" ]; then
-              echo "  skip $DIR: dockerfile_builds failed in Phase 2"
-              continue
+              echo "skip $PRIMARY: dockerfile_builds failed in Phase 2"
+              PRIMARY=""
             fi
+          fi
 
-            # Gate 2: changed inputs OR no prior eval for at least one model.
+          if [ -n "$PRIMARY" ]; then
+            # Gate 2: changed eval-affecting inputs OR no prior eval for at
+            # least one model. Eval-affecting paths: agent-visible inputs only
+            # (instruction.md, task.toml, environment/, data/). solution/ and
+            # tests/ are not agent-visible.
             HAS_INPUT_CHANGE="false"
-            for T in $TASKS_WITH_INPUT_CHANGES; do
-              [ "$T" = "$DIR" ] && HAS_INPUT_CHANGE="true" && break
-            done
-
+            if git diff --name-only "$BASE...$HEAD" -- "$PRIMARY" \
+                | grep -E '/(instruction\.md|task\.toml|environment/|data/)' \
+                | grep -vE '^tasks/[^/]+/tests/synth' \
+                | grep -v '/eval/' | grep -q .; then
+              HAS_INPUT_CHANGE="true"
+            fi
             MISSING_ANY_MODEL="false"
             for MODEL in $TRACKED_MODELS; do
-              if [ ! -f "$DIR/eval/$MODEL/reward.txt" ]; then
+              if [ ! -f "$PRIMARY/eval/$MODEL/reward.txt" ]; then
                 MISSING_ANY_MODEL="true"; break
               fi
             done
-
             if [ "$HAS_INPUT_CHANGE" = "false" ] && [ "$MISSING_ANY_MODEL" = "false" ]; then
-              echo "  skip $DIR: eval already exists for all models and no eval-affecting inputs changed"
-              continue
+              echo "skip $PRIMARY: eval already exists for all models and no eval-affecting inputs changed"
+              PRIMARY=""
             fi
-
-            # Belt-and-suspenders preflight (sanity check Auto QC didn't drift).
-            TMP=$(mktemp)
-            if bash .github/scripts/eval_baseline/validate_runnable.sh "$DIR" > "$TMP" 2>&1; then
-              echo "  eligible: $DIR (inputs_changed=$HAS_INPUT_CHANGE, missing_models=$MISSING_ANY_MODEL)"
-              KEEP+=("$DIR")
-            else
-              echo "::warning::$DIR failed runnable preflight; skipping"
-            fi
-            rm -f "$TMP"
-          done
-
-          if [ ${#KEEP[@]} -eq 0 ]; then
-            echo "No eligible tasks (none changed inputs + missing models, or all docker-failed)"
-            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
-            echo 'tasks=[]' >> "$GITHUB_OUTPUT"
-            exit 0
           fi
 
-          JSON=$(printf '%s\n' "${KEEP[@]}" | jq -R . | jq -c -s .)
-          echo "tasks=$JSON"    >> "$GITHUB_OUTPUT"
-          echo "has_tasks=true" >> "$GITHUB_OUTPUT"
-          echo "head_ref=${{ steps.ctx.outputs.head_ref }}" >> "$GITHUB_OUTPUT"
-          echo "head_sha=${{ steps.ctx.outputs.head_sha }}" >> "$GITHUB_OUTPUT"
-          echo "base_sha=${{ steps.ctx.outputs.base_sha }}" >> "$GITHUB_OUTPUT"
-          echo "pr_number=${{ steps.ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
-          echo "Eligible tasks: $JSON"
+          if [ -n "$PRIMARY" ]; then
+            # Belt-and-suspenders preflight (sanity check Auto QC didn't drift).
+            if ! bash .github/scripts/eval_baseline/validate_runnable.sh "$PRIMARY"; then
+              echo "::warning::$PRIMARY failed runnable preflight; skipping"
+              PRIMARY=""
+            fi
+          fi
+
+          if [ -n "$PRIMARY" ]; then
+            echo "eligible: $PRIMARY"
+            TASKS_JSON=$(jq -nc --arg t "$PRIMARY" '[$t]')
+            HAS_TASKS="true"
+          else
+            TASKS_JSON='[]'
+            HAS_TASKS="false"
+          fi
+          {
+            echo "tasks=$TASKS_JSON"
+            echo "has_tasks=$HAS_TASKS"
+            echo "head_ref=${{ steps.ctx.outputs.head_ref }}"
+            echo "head_sha=${{ steps.ctx.outputs.head_sha }}"
+            echo "base_sha=${{ steps.ctx.outputs.base_sha }}"
+            echo "pr_number=${{ steps.ctx.outputs.pr_number }}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Eligible tasks: $TASKS_JSON"
 
   baseline:
     name: Baseline ${{ matrix.task }} (${{ matrix.agent.model }})

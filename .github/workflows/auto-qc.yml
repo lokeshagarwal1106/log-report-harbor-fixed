@@ -42,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TASKS_JSON=$(printf '%s\n' "${{ github.event.inputs.task_path }}" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            PRIMARY="${{ github.event.inputs.task_path }}"
           else
             BASE="${{ github.event.pull_request.base.sha }}"
             HEAD="${{ github.event.pull_request.head.sha }}"
@@ -50,22 +50,18 @@ jobs:
               echo "::error::pull_request base/head SHA missing"
               exit 1
             fi
-            # 3-dot diff needs BASE (and its ancestors back to merge-base)
-            # locally; fetch-depth:0 only fetched HEAD's history.
+            # fetch-depth:0 fetched HEAD's history; selector needs BASE for 3-dot diff.
             git fetch --no-tags origin "$BASE" || true
-            CHANGED=$(git diff --name-only "$BASE...$HEAD" \
-              | grep '^tasks/' \
-              | grep -v '^tasks/_template/' \
-              | awk -F/ '{print $1"/"$2}' \
-              | sort -u || true)
-            TASKS_JSON=$(printf '%s\n' "$CHANGED" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE" "$HEAD" || echo "")
           fi
-          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
-          if [ "$(printf '%s' "$TASKS_JSON" | jq 'length')" -gt 0 ]; then
+          if [ -n "$PRIMARY" ]; then
+            TASKS_JSON=$(jq -nc --arg t "$PRIMARY" '[$t]')
             echo "has_tasks=true" >> "$GITHUB_OUTPUT"
           else
+            TASKS_JSON='[]'
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
           fi
+          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
 
   phase-1-static:
     needs: detect-tasks
