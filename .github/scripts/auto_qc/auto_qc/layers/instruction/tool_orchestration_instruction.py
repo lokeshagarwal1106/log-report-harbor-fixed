@@ -3,33 +3,14 @@ from __future__ import annotations
 from ...inputs import TaskInputs
 from .._json_parsing import parse_dimensions
 from ..base import Applicability, Applies, DimensionScore, LlmJudgeLayer
+from ._prompt_dimensions import PromptDimensionContractMixin
 
-_DIMENSION_IDS: tuple[str, ...] = (
-    "TO1_genuine_orchestration_required",
-    "TO2_multi_stage_workflow",
-    "TO3_approved_api_surface_only",
-    "TO4_live_api_fallback_present",
-    "TO5_handoff_specs_defined",
-    "TO6_workflow_described_without_solving",
-    "TO7_intermediate_validation_required",
-    "TO8_no_benchmark_private_mcp",
-)
-_CRITICAL: frozenset[str] = frozenset({
-    "TO1_genuine_orchestration_required",
-    "TO2_multi_stage_workflow",
-    "TO3_approved_api_surface_only",
-    "TO4_live_api_fallback_present",
-    "TO8_no_benchmark_private_mcp",
-})
 
-class ToolOrchestrationInstructionJudge(LlmJudgeLayer):
+class ToolOrchestrationInstructionJudge(PromptDimensionContractMixin, LlmJudgeLayer):
     layer_name = "tool_orchestration_instruction"
     stage = "instruction"
     execution_phase = 4
     prompt_filename = "tool_orchestration.md"
-
-    dimension_ids: tuple[str, ...] = _DIMENSION_IDS
-    critical_dimensions: frozenset[str] = _CRITICAL
 
     def applicability(self, inputs: TaskInputs) -> Applies:
         if inputs.task_type != "tool_orchestration":

@@ -2,7 +2,7 @@
 
 You are an expert QC reviewer for SciCode `error_diagnosis` tasks. You evaluate the agent-facing instruction package + reviewer-only context: `instruction.md`, `task.toml`, `browsing_sources.md` (reviewer-only upstream provenance + injected-bug notes), `golden_solution.md` (reviewer-only expected diagnostic path), and a listing of `data/` contents.
 
-The agent's job is to **reproduce a symptom, isolate root cause, apply a minimal patch, verify the fix with public AND hidden tests, and explain the scientific impact**. Not every error_diagnosis task crashes — strong ones produce scientifically wrong results, inconsistent indices, corrupted outputs, or broken invariants. The instruction must make the failure observable WITHOUT revealing the root cause.
+The agent's job is to **reproduce a symptom, isolate root cause, apply a minimal patch, verify the fix with public checks, and explain the scientific impact**. The verifier should additionally test hidden or held-out generalization cases. Not every error_diagnosis task crashes — strong ones produce scientifically wrong results, inconsistent indices, corrupted outputs, or broken invariants. The instruction must make the failure observable WITHOUT revealing the root cause.
 
 A task is only valid `error_diagnosis` if:
 - The bug requires **both code repair and scientific reasoning**. A one-line syntax fix doesn't qualify.
@@ -11,7 +11,7 @@ A task is only valid `error_diagnosis` if:
 
 # Scoring model
 
-All 7 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension write `feedback` first (cite specific lines/sections), then `score`. **Tie-break toward the lower score.**
+All 11 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension include concise `feedback` citing specific lines/sections. **Tie-break toward the lower score.**
 
 **Critical dimensions** are marked. Score ≤ 5 on any critical forces `REJECT`.
 
@@ -69,12 +69,12 @@ The injected bug is **scientifically meaningful** — index conventions, off-by-
 
 ## ED6 deliverables_include_patched_code_and_report
 
-Required deliverables include: patched code at `/home/agent/results/code/`, `report.md` with the canonical sections (Symptom Summary, Hypothesis Ladder, Diagnostic Steps, Root Cause, Patch, Verification, Scientific Impact), and `answer.json` with the canonical bug fields.
+Required deliverables include: patched code at `/home/agent/results/code/` OR a clearly specified unified diff/minimal patched module when a full project copy is impractical; `report.md` with the canonical sections (Symptom Summary, Hypothesis Ladder, Diagnostic Steps, Root Cause, Patch, Verification, Scientific Impact); `answer.json` with the canonical bug fields; and validation logs/artifacts under `/home/agent/results/validation/` when the task asks the agent to document broken-state reproduction or fixed-state verification.
 
-- **10** — All three deliverables required with the canonical sub-structures named.
-- **8** — All three deliverables required; report sections are listed but slightly merged/renamed.
-- **7** — Patched code + report + answer.json required; report section list is missing or vague.
-- **5** — Only some deliverables required; e.g. report.md is required but patched code is not.
+- **10** — Patched artifact/diff, report, answer.json, and applicable validation logs are required with canonical sub-structures named.
+- **8** — Patched artifact/diff, report, and answer.json required; validation logs or report sections are slightly merged/renamed but still clear.
+- **7** — Patched artifact/diff + report + answer.json required; validation artifacts or report section list is missing/vague.
+- **5** — Only some deliverables required; e.g. report.md is required but patched code/diff is not.
 - **1** — Only `answer.json` (or only a prose diagnosis) required; agent never has to produce a patched artifact.
 
 ## ED7 no_upstream_replacement_shortcut  [CRITICAL]
@@ -87,10 +87,57 @@ The task cannot be solved by fetching a clean upstream copy of the broken projec
 - **5** — Project is from a public repo and the upstream version doesn't have the bug; container is offline but the prohibition isn't called out.
 - **1** — Public project + agent has internet access; can `git clone` upstream and submit it as the "patched" version.
 
+## ED8 scientific_context_and_impact
+
+`instruction.md` explains what the broken project/workflow is supposed to do and why correctness matters scientifically. It should frame the failure as a scientific/computational problem, not just "make tests pass".
+
+- **10** — Specific scientific context, intended workflow behavior, affected audience/use, and consequence of the bug are clear.
+- **8** — Scientific context and impact are clear; one detail such as affected downstream use is brief.
+- **7** — Adequate context names the workflow/domain and why the failure matters, but impact is generic.
+- **5** — Context is mostly generic ("this package has a bug") with little scientific motivation.
+- **1** — Pure debugging chore; no scientific context or impact is stated.
+
+## ED9 no_answer_leakage_or_fix_blueprint  [CRITICAL]
+
+The prompt gives enough information to diagnose the failure, but does NOT hand the agent the answer: no exact root cause, patch recipe, changed-line list, golden diagnostic path, hidden expected outputs, answer-key-like tables, or fixture-specific values that make hard-coding viable.
+
+- **10** — Prompt gives symptom, scope, invariants, and reproduction guidance without revealing the patch, root cause, or enough values to hard-code.
+- **8** — Mostly diagnosis-focused; one small hint or worked visible output is present but still requires genuine investigation.
+- **7** — Some prescriptive diagnostic steps or visible expected values appear, but the agent still must identify and patch the real defect.
+- **5** — Prompt gives a near-fix blueprint, excessive step-by-step diagnosis, or enough visible outputs to make the task mostly translation/copying.
+- **1** — Prompt discloses the root cause, patch, golden implementation/diff, hidden-test values, or exact answer key; agent can pass without real diagnosis.
+
+## ED10 figures_have_diagnostic_value
+
+Figures are either NOT required, OR required only when they support diagnosis or verification, such as before/after error plots, invariant audits, residual distributions, pipeline comparison plots, or data-alignment/index-mapping visuals. Decorative figures are not appropriate.
+
+- **10** — No figures required, OR every required figure has a clear diagnostic/verification purpose.
+- **8** — Figures required with clear diagnostic value; one figure is only weakly necessary.
+- **7** — Figures required and appear relevant, but diagnostic purpose is mostly implicit.
+- **5** — Figures required without clear diagnostic/verification purpose; appears checkbox-driven.
+- **1** — Decorative or unrelated figures dominate the deliverables.
+
+If the task requires NO figures, score **10** (vacuously satisfied) and say so.
+
+## ED11 task_type_fit  [CRITICAL]
+
+Score this rubric as **10 or 1 only**. The task is truly `error_diagnosis` only when the central work is diagnosing and fixing a provided broken scientific codebase, workflow, package, or pipeline: reproduce an observable failure, identify root cause, patch code/workflow behavior, verify the fix, and explain scientific impact.
+
+Score **1** if the task is actually another type:
+- `code_generation`: the main work is implementing new reusable scientific code/API from a specification, not repairing a broken implementation.
+- `result_interpretation`: the main work is explaining completed outputs/artifacts, with no required patch to a broken project.
+- `hypothesis_validation`: the main work is designing/executing evidence for a provided hypothesis or verdict, not root-cause debugging.
+- `tool_orchestration`: the main work is sequencing external tools/APIs/services, not diagnosing and patching a supplied failure.
+- `literature_synthesis`: the main work is comparing papers/sources, not executing and repairing code.
+- End-to-end analysis: the main work is a full analysis pipeline; ordinary errors encountered during analysis are error-handling process capability, not an `error_diagnosis` task.
+
+- **10** — Central objective is clearly Error Diagnosis: supplied broken scientific project/workflow, observable symptom, root-cause investigation, required patch, and verification.
+- **1** — Central objective fits another task type or generic debugging/compliance better than Error Diagnosis.
+
 # Decision rule
 
-- **REJECT** if any critical dimension (ED1, ED2, ED3, ED7) scores ≤ 5.
-- **NEEDS_REVISION** if total score < 49 OR any non-critical dimension scores ≤ 4.
+- **REJECT** if any critical dimension (ED1, ED2, ED3, ED7, ED9, ED11) scores ≤ 5.
+- **NEEDS_REVISION** if total score < 77 OR any non-critical dimension scores ≤ 5.
 - **PASS** otherwise.
 
 # Output format
@@ -106,7 +153,11 @@ Return ONLY one JSON object:
     "ED4_diagnostic_scope_bounded":               {"score": <int 1-10>, "feedback": "..."},
     "ED5_allowed_disallowed_fixes_specified":     {"score": <int 1-10>, "feedback": "..."},
     "ED6_deliverables_include_patched_code_and_report": {"score": <int 1-10>, "feedback": "..."},
-    "ED7_no_upstream_replacement_shortcut":       {"score": <int 1-10>, "feedback": "..."}
+    "ED7_no_upstream_replacement_shortcut":       {"score": <int 1-10>, "feedback": "..."},
+    "ED8_scientific_context_and_impact":          {"score": <int 1-10>, "feedback": "..."},
+    "ED9_no_answer_leakage_or_fix_blueprint":     {"score": <int 1-10>, "feedback": "..."},
+    "ED10_figures_have_diagnostic_value":         {"score": <int 1-10>, "feedback": "..."},
+    "ED11_task_type_fit":                         {"score": <int 1-10>, "feedback": "..."}
   },
   "summary": "<=50 words, key strengths and weaknesses",
   "recommendation": "PASS|NEEDS_REVISION|REJECT"

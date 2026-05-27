@@ -8,7 +8,7 @@ A task is genuinely `code_generation` only if implementing reusable scientific c
 
 # Scoring model
 
-All 8 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension write `feedback` first (cite specific lines/sections), then `score`. **Tie-break toward the lower score.**
+All 12 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension include concise `feedback` citing specific lines/sections. **Tie-break toward the lower score.**
 
 **Critical dimensions** are marked. Score ≤ 5 on any critical forces `REJECT`.
 
@@ -48,13 +48,13 @@ If the implementation has no stochastic component and no meaningful invalid inpu
 
 ## CG4 self_tests_required
 
-Required deliverables include `tests/test_*.py` (or equivalent) with focused self-tests covering at least one nominal reference case, important edge cases, invalid inputs where relevant, and deterministic behavior if randomness is involved.
+Required deliverables include focused self-tests under `/home/agent/results/tests/`. The prompt should specify that self-tests cover at least one nominal reference case, important edge cases, invalid inputs where relevant, deterministic behavior if randomness is involved, and core invariants or properties of the scientific method. Self-tests are evidence that the agent validated its own implementation; they do not replace hidden tests.
 
-- **10** — Self-tests required AND the prompt enumerates what they must cover (nominal + edge + invalid + determinism).
-- **8** — Self-tests required; coverage expectations described in prose.
-- **7** — Self-tests required; coverage left to agent judgment.
-- **5** — Self-tests mentioned as optional or "nice to have".
-- **1** — Self-tests not required; agent has no obligation to validate own implementation.
+- **10** — Self-tests required under `/home/agent/results/tests/` AND coverage enumerates nominal reference case(s), edge cases, invalid inputs where relevant, determinism if stochastic, and scientific invariants/properties.
+- **8** — Self-tests required under `/home/agent/results/tests/`; coverage expectations are mostly complete but one relevant category is implicit.
+- **7** — Self-tests required under `/home/agent/results/tests/`; coverage is described generally but not fully enumerated.
+- **5** — Self-tests are required only vaguely, placed outside the canonical results tests path, or coverage is left almost entirely to agent judgment.
+- **1** — Self-tests not required; agent has no obligation to validate its own implementation.
 
 ## CG5 answer_json_compact_and_deterministic
 
@@ -98,10 +98,55 @@ If the task requires NO figures, score **10** (vacuously satisfied) and say so.
 - **5** — Multiple harness-boilerplate instructions; agent's job is partly to follow mechanical recipes.
 - **1** — Prompt is mostly harness mechanics; scientific task is a small fraction of the instruction.
 
+## CG9 no_answer_leakage_or_copy_paste_solution  [CRITICAL]
+
+The prompt gives enough scientific detail to implement the method, but does NOT hand the agent the answer: no full reference implementation, no copy-paste pseudocode, no explicit hidden-test outputs, no answer-key-like tables, and no arbitrary internal decomposition unless that decomposition is part of the scientific method being tested.
+
+- **10** — Prompt specifies behavior, equations/constraints, examples, and validation expectations without revealing a reference-code-like solution or enough outputs to hard-code.
+- **8** — Mostly behavior-focused; one small worked example or pseudocode fragment is present but not enough to copy into an implementation or pass by hard-coding.
+- **7** — Some prescriptive pseudocode or internal steps appear, but the agent still has to perform substantial scientific implementation work.
+- **5** — Prompt gives near-solution pseudocode, excessive step-by-step implementation details, or enough visible reference outputs that the task is mostly translation/copying.
+- **1** — Prompt discloses a full copy-paste solution, golden implementation, answer key, or hidden-test values; agent can pass without genuine scientific implementation.
+
+## CG10 dependency_expectations
+
+The prompt or visible task contract states dependency expectations clearly enough for reproducible implementation: standard scientific Python stack is acceptable when sufficient; specialized dependencies, version assumptions, installability constraints, and prohibited proprietary/closed services are explicit where relevant.
+
+- **10** — Dependency expectations are explicit and reproducible; specialized dependencies are named, justified, installable, and aligned with the reference/grader assumptions.
+- **8** — Standard scientific stack is sufficient or clearly implied; any specialized dependency expectation is stated with only minor version/installability details implicit.
+- **7** — Dependencies are mostly inferable from the prompt and common environment; no obvious specialized dependency surprise.
+- **5** — A specialized dependency appears necessary but is not stated clearly, or dependency expectations could cause hidden-test/runtime mismatch.
+- **1** — Task requires proprietary, unavailable, closed-service, or undeclared dependencies that make reproducible execution unrealistic.
+
+## CG11 extreme_scope_risks  [CRITICAL]
+
+This is a narrow guardrail for clearly bad scope failures, not a general scoping nit. Score high by default unless the prompt obviously asks for work outside Code Generation's bounded few-hour shape: full paper/codebase replication, rebuilding an entire research system, impossible resource demands, inaccessible/proprietary required inputs, or an underspecified method where the golden solution depends on hidden author judgment.
+
+- **10** — No clear extreme scope risk; task is a bounded implementable method, component, or analysis primitive.
+- **8** — Slightly broad but still clearly bounded and feasible; no rejection-level scope risk.
+- **7** — Ambitious or somewhat broad, but still plausibly implementable by a human author in a few hours.
+- **5** — One clear severe scope risk is present, but the task might be salvageable by narrowing the target or adding missing source constraints.
+- **1** — Obvious rejection-level scope failure: full paper replication, entire codebase/system rebuild, required inaccessible/proprietary resources, infeasible runtime, or hidden-judgment golden solution.
+
+## CG12 task_type_fit  [CRITICAL]
+
+Score this rubric as **10 or 1 only**. The task is truly `code_generation` only when the central work is implementing reusable scientific code from a scientific method, algorithm, dataset method, library behavior, or expert-designed specification, with a stable public API and executable behavior as the main product.
+
+Score **1** if the task is actually another type:
+- `error_diagnosis`: the main work is reproducing a failure, finding root cause, patching broken code, and verifying the fix.
+- `result_interpretation`: the main work is explaining completed outputs/artifacts, not writing reusable implementation code.
+- `hypothesis_validation`: the main work is designing/executing evidence for a provided hypothesis or verdict, not implementing a reusable method/API.
+- `tool_orchestration`: the main work is sequencing external tools/APIs/services, not implementing the scientific logic itself.
+- `literature_synthesis`: the main work is comparing papers/sources, not producing executable scientific code.
+- End-to-end analysis: the main work is a full data-to-conclusion analysis pipeline; code may be written, but reusable code implementation is not the central product.
+
+- **10** — Central objective is clearly Code Generation: implement reusable scientific code from a concrete specification with stable imports/API and executable behavior as the product.
+- **1** — Central objective fits another task type or generic programming/compliance better than Code Generation.
+
 # Decision rule
 
-- **REJECT** if any critical dimension (CG1, CG2, CG8) scores ≤ 5.
-- **NEEDS_REVISION** if total score < 56 OR any non-critical dimension scores ≤ 4.
+- **REJECT** if any critical dimension (CG1, CG2, CG8, CG9, CG11, CG12) scores ≤ 5.
+- **NEEDS_REVISION** if total score < 84 OR any non-critical dimension scores ≤ 5.
 - **PASS** otherwise.
 
 # Output format
@@ -118,7 +163,11 @@ Return ONLY one JSON object:
     "CG5_answer_json_compact_and_deterministic":    {"score": <int 1-10>, "feedback": "..."},
     "CG6_report_not_literature_review":             {"score": <int 1-10>, "feedback": "..."},
     "CG7_figures_have_validation_value":            {"score": <int 1-10>, "feedback": "..."},
-    "CG8_no_harness_boilerplate":                   {"score": <int 1-10>, "feedback": "..."}
+    "CG8_no_harness_boilerplate":                   {"score": <int 1-10>, "feedback": "..."},
+    "CG9_no_answer_leakage_or_copy_paste_solution": {"score": <int 1-10>, "feedback": "..."},
+    "CG10_dependency_expectations":                 {"score": <int 1-10>, "feedback": "..."},
+    "CG11_extreme_scope_risks":                     {"score": <int 1-10>, "feedback": "..."},
+    "CG12_task_type_fit":                           {"score": <int 1-10>, "feedback": "..."}
   },
   "summary": "<=50 words, key strengths and weaknesses",
   "recommendation": "PASS|NEEDS_REVISION|REJECT"

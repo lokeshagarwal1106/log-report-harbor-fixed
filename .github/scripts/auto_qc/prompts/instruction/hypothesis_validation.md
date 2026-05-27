@@ -8,7 +8,7 @@ A task is genuinely `hypothesis_validation` only if the agent must design or exe
 
 # Scoring model
 
-All 8 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension write `feedback` first (cite specific lines/sections), then `score`. **Tie-break toward the lower score.**
+All 12 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension include concise `feedback` citing specific lines/sections. **Tie-break toward the lower score.**
 
 **Critical dimensions** are marked. Score ≤ 5 on any critical forces `REJECT`.
 
@@ -48,7 +48,7 @@ The required verdict uses controlled vocabulary: `supported`, `not_supported`, `
 
 The task requires running code, analyzing data, or running a simulation that produces evidence. The output is NOT only a written design proposal or interpretation of supplied results.
 
-- **10** — Code execution / simulation / data analysis explicitly required; produces values that land in `answer.json` and at least one figure.
+- **10** — Code execution / simulation / data analysis explicitly required; produces values that land in `answer.json` and support the scientific verdict.
 - **8** — Execution required; minor stages could be done by hand but the load-bearing work is computational.
 - **7** — Execution required but the prompt doesn't strongly differentiate from a design-only task.
 - **5** — Task suggests execution but accepts a design-only submission.
@@ -66,13 +66,13 @@ The instruction leaves meaningful design judgment to the agent (operationalize t
 
 ## HI6 evidence_figures_required
 
-Required deliverables include **1-3 evidence figures**, each tied to the verdict, uncertainty, sensitivity, or claim audit. More than 3 figures need a clear scientific reason. Decorative or duplicate figures are not acceptable.
+Required deliverables normally include **1-3 evidence figures**, each tied to the verdict, uncertainty, sensitivity, or claim audit. More than 3 figures or fewer than 1 figure need a clear scientific reason. Decorative or duplicate figures are not acceptable.
 
-- **10** — 1-3 evidence figures required AND each figure's evidentiary purpose stated (e.g., "effect estimate with uncertainty", "baseline comparison").
+- **10** — 1-3 evidence figures required AND each figure's evidentiary purpose stated (e.g., "effect estimate with uncertainty", "baseline comparison"), OR a no-figure variant is explicitly justified by the science.
 - **8** — 1-3 figures required; purposes implicit.
 - **7** — Figures required but exact count is loose.
 - **5** — Figure requirements are decorative or unrelated to the verdict.
-- **1** — No figures required (this task type expects evidence visualization) OR excessive figure bundle that turns the task into a plotting throughput exercise.
+- **1** — No figures required without justification OR excessive figure bundle that turns the task into a plotting throughput exercise.
 
 ## HI7 uncertainty_appropriate_to_task
 
@@ -94,10 +94,55 @@ Source grounding is bounded to **local source context** (anchor paper PDF, sourc
 - **5** — Required external source lookups beyond the anchor; agent must do meaningful retrieval.
 - **1** — Broad literature search is required as part of the task — drifts into literature_synthesis territory.
 
+## HI9 scientific_context_and_claim_importance
+
+`instruction.md` states the scientific setting, why the claim matters, and what scientific meaning the verdict can support. The prompt should not merely say "validate this hypothesis" without explaining the claim's domain relevance or bounded consequence.
+
+- **10** — Scientific setting, claim importance, intended use/audience, and limits of the verdict are clear.
+- **8** — Scientific context and claim importance are clear; one detail such as intended use or scope limit is brief.
+- **7** — Adequate context names the domain and why the claim matters, but scientific stakes are generic.
+- **5** — Context is thin or generic; the hypothesis is present but its scientific relevance is unclear.
+- **1** — No meaningful scientific context; task is a mechanical validation/compliance exercise.
+
+## HI10 answer_json_evidence_schema
+
+`answer.json` is compact and evidence-focused. It captures the provided hypothesis, controlled verdict, decision rule, primary metric(s), uncertainty/sensitivity evidence, controls/baselines where relevant, limitations, and follow-up. It should not become a giant brittle bookkeeping schema or a substitute for code, figures, and report.
+
+- **10** — Schema is compact, task-specific, checkable, and focused on key evidence, uncertainty, controls/baselines, and verdict.
+- **8** — Schema is mostly compact and evidence-focused; one or two free-text or extra fields are minor.
+- **7** — Schema captures verdict/evidence but includes some brittle or redundant fields.
+- **5** — Schema is bloated, prose-heavy, or misses a material evidence/uncertainty/verdict field.
+- **1** — `answer.json` carries the main substance of the task or functions as hidden-answer/schema-filling rather than an evidence summary.
+
+## HI11 no_answer_leakage_or_full_validation_recipe  [CRITICAL]
+
+The prompt supplies the hypothesis, inputs, constraints, and deliverables, but does NOT solve the validation design for the agent: no expected final verdict, no answer-key numeric results, no full analysis recipe, no exhaustive threshold/model/figure path unless scientifically essential, and no hidden reference outputs.
+
+- **10** — Prompt provides bounded constraints while leaving validation design, controls, uncertainty checks, and verdict reasoning to the agent.
+- **8** — Mostly leaves real design judgment; one small worked example or recipe-like detail is justified by the science.
+- **7** — Some prescriptive analysis steps appear, but the agent still owns key validation decisions.
+- **5** — Prompt gives a near-complete validation recipe or enough expected values that the task is mostly execution/copying.
+- **1** — Prompt discloses the final verdict, answer key, full validation path, or hidden reference outputs; agent can pass without genuine validation design.
+
+## HI12 task_type_fit  [CRITICAL]
+
+Score this rubric as **10 or 1 only**. The task is truly `hypothesis_validation` only when the central work is validating a provided hypothesis or fixed claim by designing/executing a bounded test, quantifying evidence and uncertainty, and issuing a controlled scoped verdict.
+
+Score **1** if the task is actually another type:
+- `result_interpretation`: all main results are already provided and the agent mainly explains what they mean.
+- End-to-end analysis: the main work is broad raw-data processing, model fitting, or pipeline construction, with the hypothesis incidental.
+- `literature_synthesis`: the main work is source extraction, cross-paper comparison, or literature-supported gap analysis.
+- `code_generation`: the main product is implementing reusable code/API, and the hypothesis is just motivation.
+- `tool_orchestration`: success mainly depends on choosing, sequencing, parameterizing, and validating external tools/APIs.
+- `error_diagnosis`: the main work is reproducing a failure, finding root cause, patching broken code, and verifying the fix.
+
+- **10** — Central objective is clearly Hypothesis Validation: provided claim, bounded validation design/execution, quantified evidence/uncertainty, and scoped controlled verdict.
+- **1** — Central objective fits another task type or generic validation/compliance better than Hypothesis Validation.
+
 # Decision rule
 
-- **REJECT** if any critical dimension (HI1, HI2, HI3, HI4) scores ≤ 5.
-- **NEEDS_REVISION** if total score < 56 OR any non-critical dimension scores ≤ 4.
+- **REJECT** if any critical dimension (HI1, HI2, HI3, HI4, HI11, HI12) scores ≤ 5.
+- **NEEDS_REVISION** if total score < 84 OR any non-critical dimension scores ≤ 5.
 - **PASS** otherwise.
 
 # Output format
@@ -114,7 +159,11 @@ Return ONLY one JSON object:
     "HI5_bounded_design_freedom":            {"score": <int 1-10>, "feedback": "..."},
     "HI6_evidence_figures_required":         {"score": <int 1-10>, "feedback": "..."},
     "HI7_uncertainty_appropriate_to_task":   {"score": <int 1-10>, "feedback": "..."},
-    "HI8_source_grounding_bounded":          {"score": <int 1-10>, "feedback": "..."}
+    "HI8_source_grounding_bounded":          {"score": <int 1-10>, "feedback": "..."},
+    "HI9_scientific_context_and_claim_importance": {"score": <int 1-10>, "feedback": "..."},
+    "HI10_answer_json_evidence_schema":      {"score": <int 1-10>, "feedback": "..."},
+    "HI11_no_answer_leakage_or_full_validation_recipe": {"score": <int 1-10>, "feedback": "..."},
+    "HI12_task_type_fit":                    {"score": <int 1-10>, "feedback": "..."}
   },
   "summary": "<=50 words, key strengths and weaknesses",
   "recommendation": "PASS|NEEDS_REVISION|REJECT"

@@ -3,31 +3,14 @@ from __future__ import annotations
 from ...inputs import TaskInputs
 from .._json_parsing import parse_dimensions
 from ..base import Applicability, Applies, DimensionScore, LlmJudgeLayer
+from ._prompt_dimensions import PromptDimensionContractMixin
 
-_DIMENSION_IDS: tuple[str, ...] = (
-    "ED1_symptom_without_root_cause",
-    "ED2_reproducible_symptom_command",
-    "ED3_bug_is_scientifically_meaningful",
-    "ED4_diagnostic_scope_bounded",
-    "ED5_allowed_disallowed_fixes_specified",
-    "ED6_deliverables_include_patched_code_and_report",
-    "ED7_no_upstream_replacement_shortcut",
-)
-_CRITICAL: frozenset[str] = frozenset({
-    "ED1_symptom_without_root_cause",
-    "ED2_reproducible_symptom_command",
-    "ED3_bug_is_scientifically_meaningful",
-    "ED7_no_upstream_replacement_shortcut",
-})
 
-class ErrorDiagnosisInstructionJudge(LlmJudgeLayer):
+class ErrorDiagnosisInstructionJudge(PromptDimensionContractMixin, LlmJudgeLayer):
     layer_name = "error_diagnosis_instruction"
     stage = "instruction"
     execution_phase = 4
     prompt_filename = "error_diagnosis.md"
-
-    dimension_ids: tuple[str, ...] = _DIMENSION_IDS
-    critical_dimensions: frozenset[str] = _CRITICAL
 
     def applicability(self, inputs: TaskInputs) -> Applies:
         if inputs.task_type != "error_diagnosis":

@@ -7,37 +7,7 @@ from pathlib import Path
 from ...inputs import TaskInputs
 from ...vision import collect_vision_images
 from ..base import Applicability, Applies, DimensionScore, LlmJudgeLayer
-
-_DIMENSION_IDS: tuple[str, ...] = (
-    "SC1_prompt_data_alignment",
-    "SC2_data_integrity",
-    "SC3_data_completeness",
-    "SC4_task_type_fit",
-    "SC5_scientific_framing",
-    "SC6_input_visibility",
-    "SC7_execution_feasibility",
-    "SC8_deliverable_specifications",
-    "SC9_prompt_grader_alignment",
-    "SC10_determinism",
-    "SC11_has_scientific_work",
-    "SC12_no_information_leakage",
-    "SC13_internal_consistency",
-    "SC14_offline_self_containment",
-    "SC15_scientific_novelty",
-    "SC16_deliverable_completeness",
-    "SC17_source_accessibility",
-    "SC19_science_dominates_compliance",
-    "SC20_figure_vs_image_consistency",
-    "SC21_scope_vs_requirements",
-)
-_CRITICAL: frozenset[str] = frozenset({
-    "SC1_prompt_data_alignment", "SC2_data_integrity", "SC3_data_completeness",
-    "SC5_scientific_framing", "SC6_input_visibility", "SC7_execution_feasibility",
-    "SC8_deliverable_specifications", "SC10_determinism",
-    "SC13_internal_consistency", "SC14_offline_self_containment",
-    "SC17_source_accessibility",
-    "SC20_figure_vs_image_consistency", "SC21_scope_vs_requirements",
-})
+from ._prompt_dimensions import PromptDimensionContractMixin
 
 # Inventory budgets — keep prompt bounded.
 _PDF_TEXT_CAP_CHARS = 200_000
@@ -135,14 +105,11 @@ def _build_data_inventory(task_dir: Path, data_inventory: tuple[str, ...]) -> st
 
     return "".join(lines)
 
-class InstructionQc(LlmJudgeLayer):
+class InstructionQc(PromptDimensionContractMixin, LlmJudgeLayer):
     layer_name = "instruction_qc"
     stage = "instruction"
     execution_phase = 4
     prompt_filename = "instruction_qc.md"
-
-    dimension_ids: tuple[str, ...] = _DIMENSION_IDS
-    critical_dimensions: frozenset[str] = _CRITICAL
 
     def applicability(self, inputs: TaskInputs) -> Applies:
         if inputs.instruction_text is None:

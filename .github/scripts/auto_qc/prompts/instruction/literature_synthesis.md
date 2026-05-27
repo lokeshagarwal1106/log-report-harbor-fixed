@@ -13,15 +13,7 @@ The instruction must force all three. If a task can be solved with a per-paper s
 
 # Scoring model
 
-All 7 dimensions are scored on a **1–10 anchor scale**, anchored at 1, 5, 7, 8, and 10:
-
-  10 — exemplary
-   8 — reviewer-grade (what an expert reviewer would write)
-   7 — tasker-acceptable (meets the ship bar; minor flaws OK)
-   5 — borderline (noticeable flaw; below ship bar)
-   1 — severely broken
-
-For each dimension write `feedback` first (specific, citing instruction.md sections / browsing_sources.md lines / task.toml fields), then `score`. **Tie-break toward the lower score** when uncertain.
+All 12 dimensions are scored on a **1–10 anchor scale** at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. For each dimension include concise `feedback` citing specific `instruction.md` sections / `browsing_sources.md` lines / `task.toml` fields / mounted source inventory. **Tie-break toward the lower score.**
 
 **Critical dimensions** are marked. A score ≤ 5 on any critical dimension forces a `REJECT` recommendation regardless of total.
 
@@ -99,15 +91,72 @@ The task does NOT ask the agent to **empirically validate** the supplied papers'
 - **5** — Validation is required as a deliverable but no validation evidence is mounted; agent forced to fabricate or to write apologetic prose.
 - **1** — Task demands empirical validation of paper claims with no validation data at all; entire pipeline is hallucination by design.
 
+## LS8 source_boundaries_and_citation_grounding
+
+`instruction.md` names the required source corpus with source IDs, titles, local paths under `/home/agent/data/`, and DOI/arXiv/URL where available. It tells the agent to cite required sources for factual claims, and it clearly separates any allowed supplemental internet sources from the required corpus.
+
+- **10** — Every required paper has a source ID, title, local path, and identifier/URL when available; citation/source-grounding rules and supplemental-source boundaries are explicit.
+- **8** — Source list and grounding rules are clear; one identifier or supplemental-source detail is implicit.
+- **7** — Required sources are identifiable and mostly bounded, but citation rules or supplemental-source handling are thin.
+- **5** — Source identities or paths are incomplete enough that the agent may guess which papers count, or outside-source boundaries are unclear.
+- **1** — Important source identities are hidden or vague; the task invites arbitrary citation, paper discovery, or unsupported claims.
+
+## LS9 figures_have_synthesis_value
+
+Required figures, if any, summarize evidence rather than decorate the report. Good figures include evidence maps, assumption-transfer matrices, methodology comparison charts, disagreement maps, and validation-gap maps. Figures should be generated from structured extraction data where practical.
+
+- **10** — Required figures have clear synthesis value and are tied to structured source evidence; or the task gives a justified no-figure variant.
+- **8** — Figures are relevant to synthesis; one figure's value or data source is implicit.
+- **7** — Figures are required and plausibly useful, but their source-evidence connection is loose.
+- **5** — Figure requirements are generic, decorative, redundant, or not tied to extracted evidence.
+- **1** — Figures are absent without justification where the canonical deliverables require them, or required figures are purely decorative/irrelevant.
+
+## LS10 code_and_artifact_contract
+
+Deliverables include enough reproducible artifact support for a literature synthesis task: `/home/agent/results/report.md`, `/home/agent/results/answer.json`, synthesis figures when required, and `/home/agent/results/code/` for generating structured extraction tables, figures, or report artifacts. The code requirement should support reproducibility, not turn the task into a code-generation exercise.
+
+- **10** — Report, answer.json, required figures, and supporting code are all required with concrete paths and roles.
+- **8** — Core artifacts are required; one path or code/figure role is implicit but clear.
+- **7** — Report + answer.json are required; figures/code are present but underspecified.
+- **5** — Artifact contract is incomplete or prose-only; reproducible support for structured extraction/figures is vague.
+- **1** — Only a narrative report or only final prose is required; no coherent structured artifact contract.
+
+## LS11 no_answer_leakage_or_synthesis_key  [CRITICAL]
+
+The prompt provides the source corpus, synthesis questions, and output schema, but does NOT hand the agent the final synthesis: no expected cross-source conclusion, answer-key claim labels, pre-resolved disagreements, final assumption audit, golden reasoning path, or completed extraction table. `browsing_sources.md` may explain why sources were selected, but should not reveal the final integrated answer.
+
+- **10** — Prompt gives sources, context, and questions without revealing the synthesis answer or golden reasoning.
+- **8** — Mostly clean; a small illustrative example is present but does not determine the task's answer.
+- **7** — Some expected synthesis hints appear, but the agent still must extract and integrate evidence from the papers.
+- **5** — Prompt gives a near-complete synthesis outline, expected conclusion, or enough prefilled labels that the task is mostly transcription.
+- **1** — Prompt discloses the final synthesis, golden assumption audit, completed extraction table, or hidden answer key; agent can pass without genuine source synthesis.
+
+## LS12 task_type_fit  [CRITICAL]
+
+Score this rubric as **10 or 1 only**. The task is truly `literature_synthesis` only when the central work is reading multiple scientific sources, extracting source-grounded claims, comparing them across papers, resolving agreements/disagreements/gaps, and auditing assumptions or extrapolations.
+
+Score **1** if the task is actually another type:
+- One-paper summary or generic related-work writing: the task lacks multi-source synthesis pressure.
+- Citation-finding: the main work is finding papers or citations, not synthesizing a provided corpus.
+- `result_interpretation`: the main work is explaining provided result artifacts/tables/figures, not comparing papers.
+- `hypothesis_validation`: the main work is testing a provided claim with experiments, metrics, or validation data.
+- `code_generation`: the main product is reusable scientific code/API, not a source-grounded synthesis.
+- `tool_orchestration`: success mainly depends on choosing, sequencing, parameterizing, and validating external tools/APIs.
+- `error_diagnosis`: the main work is reproducing a failure, finding root cause, patching broken code, and verifying the fix.
+- End-to-end analysis: the main work is a broad data-to-conclusion pipeline rather than literature-grounded synthesis.
+
+- **10** — Central objective is clearly Literature Synthesis: bounded source corpus, cross-source questions, structured extraction, source-grounded integration, assumption audit, and gaps/validation needs.
+- **1** — Central objective fits another task type or generic literature-summary/citation task better than Literature Synthesis.
+
 # Decision rule
 
-- **REJECT** if any critical dimension (LS1, LS2, LS3) scores ≤ 5.
-- **NEEDS_REVISION** if total score < 50 OR any non-critical dimension scores ≤ 4.
+- **REJECT** if any critical dimension (LS1, LS2, LS3, LS11, LS12) scores ≤ 5.
+- **NEEDS_REVISION** if total score < 84 OR any non-critical dimension scores ≤ 5.
 - **PASS** otherwise.
 
 # Output format
 
-Return ONLY one JSON object. Use this exact shape:
+Return ONLY one JSON object:
 
 ```json
 {
@@ -118,7 +167,12 @@ Return ONLY one JSON object. Use this exact shape:
     "LS4_structured_extraction_demanded":         {"score": <int 1-10>, "feedback": "..."},
     "LS5_deliverables_match_canonical_sections":  {"score": <int 1-10>, "feedback": "..."},
     "LS6_no_anti_pattern_phrasing":               {"score": <int 1-10>, "feedback": "..."},
-    "LS7_no_unsupported_empirical_validation":    {"score": <int 1-10>, "feedback": "..."}
+    "LS7_no_unsupported_empirical_validation":    {"score": <int 1-10>, "feedback": "..."},
+    "LS8_source_boundaries_and_citation_grounding": {"score": <int 1-10>, "feedback": "..."},
+    "LS9_figures_have_synthesis_value":           {"score": <int 1-10>, "feedback": "..."},
+    "LS10_code_and_artifact_contract":            {"score": <int 1-10>, "feedback": "..."},
+    "LS11_no_answer_leakage_or_synthesis_key":    {"score": <int 1-10>, "feedback": "..."},
+    "LS12_task_type_fit":                         {"score": <int 1-10>, "feedback": "..."}
   },
   "summary": "<=50 words, key strengths and weaknesses",
   "recommendation": "PASS|NEEDS_REVISION|REJECT"

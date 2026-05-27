@@ -3,32 +3,14 @@ from __future__ import annotations
 from ...inputs import TaskInputs
 from .._json_parsing import parse_dimensions
 from ..base import Applicability, Applies, DimensionScore, LlmJudgeLayer
+from ._prompt_dimensions import PromptDimensionContractMixin
 
-_DIMENSION_IDS: tuple[str, ...] = (
-    "HI1_hypothesis_provided_not_invented",
-    "HI2_design_md_required",
-    "HI3_controlled_verdict_vocabulary",
-    "HI4_execution_or_simulation_required",
-    "HI5_bounded_design_freedom",
-    "HI6_evidence_figures_required",
-    "HI7_uncertainty_appropriate_to_task",
-    "HI8_source_grounding_bounded",
-)
-_CRITICAL: frozenset[str] = frozenset({
-    "HI1_hypothesis_provided_not_invented",
-    "HI2_design_md_required",
-    "HI3_controlled_verdict_vocabulary",
-    "HI4_execution_or_simulation_required",
-})
 
-class HypothesisValidationInstructionJudge(LlmJudgeLayer):
+class HypothesisValidationInstructionJudge(PromptDimensionContractMixin, LlmJudgeLayer):
     layer_name = "hypothesis_validation_instruction"
     stage = "instruction"
     execution_phase = 4
     prompt_filename = "hypothesis_validation.md"
-
-    dimension_ids: tuple[str, ...] = _DIMENSION_IDS
-    critical_dimensions: frozenset[str] = _CRITICAL
 
     def applicability(self, inputs: TaskInputs) -> Applies:
         if inputs.task_type != "hypothesis_validation":
