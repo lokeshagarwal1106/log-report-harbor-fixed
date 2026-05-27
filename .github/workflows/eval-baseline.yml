@@ -140,14 +140,27 @@ jobs:
             echo "::error::could not resolve base/head SHA — skipping all tasks"
           else
             git fetch --no-tags origin "$BASE" || true
-            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE" "$HEAD" || echo "")
-            [ -z "$PRIMARY" ] && echo "No primary task selected (no qualifying task changes); skipping."
+            # Single-task selector — inlined so pull_request_target works on PRs whose checkout has no helper.
+            CANDIDATES=$(git diff --name-only "$BASE...$HEAD" \
+              | grep '^tasks/' | grep -v '^tasks/_template/' \
+              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u || true)
+            BEST_SCORE=0
+            for TASK in $CANDIDATES; do
+              SCORE=$(git diff --numstat "$BASE...$HEAD" -- "$TASK" \
+                | awk 'BEGIN{FS="\t"}
+                       $3 ~ /\/(eval|tests\/synth|tests\/synth_v2)\// {next}
+                       $3 ~ /\/tests\/rubric\.refined\.json$/ {next}
+                       {a=($1=="-"?0:$1); d=($2=="-"?0:$2); s+=a+d}
+                       END{print s+0}')
+              if [ "$SCORE" -gt "$BEST_SCORE" ]; then PRIMARY="$TASK"; BEST_SCORE="$SCORE"; fi
+            done
+            [ -n "$PRIMARY" ] && echo "selected primary task: $PRIMARY (score=$BEST_SCORE)"
+            [ -z "$PRIMARY" ] && echo "No primary task selected; skipping."
           fi
 
-          # Apply gates only if a primary candidate exists. Each failed gate
-          # clears PRIMARY so the outputs land as empty/false.
+          # Gates: docker built, eval-affecting inputs changed OR missing model, runnable preflight.
+          # Any failed gate clears PRIMARY so the final output is empty/false.
           if [ -n "$PRIMARY" ]; then
-            # Gate 1: docker built (from Auto QC phase-2 artifacts).
             DOCKER_OK="unknown"
             for P2 in $(find /tmp/autoqc-phase2 -name 'phase-2.json' 2>/dev/null); do
               MATCH=$(jq -r --arg D "$PRIMARY" '
@@ -166,10 +179,7 @@ jobs:
           fi
 
           if [ -n "$PRIMARY" ]; then
-            # Gate 2: changed eval-affecting inputs OR no prior eval for at
-            # least one model. Eval-affecting paths: agent-visible inputs only
-            # (instruction.md, task.toml, environment/, data/). solution/ and
-            # tests/ are not agent-visible.
+            # Eval-affecting paths = agent-visible inputs (instruction.md, task.toml, environment/, data/).
             HAS_INPUT_CHANGE="false"
             if git diff --name-only "$BASE...$HEAD" -- "$PRIMARY" \
                 | grep -E '/(instruction\.md|task\.toml|environment/|data/)' \
@@ -184,13 +194,12 @@ jobs:
               fi
             done
             if [ "$HAS_INPUT_CHANGE" = "false" ] && [ "$MISSING_ANY_MODEL" = "false" ]; then
-              echo "skip $PRIMARY: eval already exists for all models and no eval-affecting inputs changed"
+              echo "skip $PRIMARY: eval exists for all models and no eval-affecting inputs changed"
               PRIMARY=""
             fi
           fi
 
           if [ -n "$PRIMARY" ]; then
-            # Belt-and-suspenders preflight (sanity check Auto QC didn't drift).
             if ! bash .github/scripts/eval_baseline/validate_runnable.sh "$PRIMARY"; then
               echo "::warning::$PRIMARY failed runnable preflight; skipping"
               PRIMARY=""
@@ -213,7 +222,9 @@ jobs:
             echo "base_sha=${{ steps.ctx.outputs.base_sha }}"
             echo "pr_number=${{ steps.ctx.outputs.pr_number }}"
           } >> "$GITHUB_OUTPUT"
-          echo "Eligible tasks: $TASKS_JSON"
+          echo "base_sha=${{ steps.ctx.outputs.base_sha }}" >> "$GITHUB_OUTPUT"
+          echo "pr_number=${{ steps.ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
+          echo "Eligible tasks: $JSON"
 
   baseline:
     name: Baseline ${{ matrix.task }} (${{ matrix.agent.model }})

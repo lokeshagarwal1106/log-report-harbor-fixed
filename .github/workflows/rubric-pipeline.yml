@@ -122,9 +122,6 @@ jobs:
             exit 1
           fi
 
-          # Resolve the PR's base SHA so the find step can scope to PR's
-          # changes only (3-dot diff). Without this, find walks every task
-          # on the branch and rubric runs for tasks unrelated to the PR.
           BASE_SHA=""
           if [ -n "$PR_NUM" ] && [ "$PR_NUM" != "0" ]; then
             BASE_SHA=$(gh pr view "$PR_NUM" --repo "$BASE_REPO" \
@@ -154,12 +151,24 @@ jobs:
             PRIMARY="${{ github.event.inputs.task_path }}"
           elif [ -n "$BASE_SHA" ]; then
             git fetch --no-tags origin "$BASE_SHA" || true
-            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE_SHA" "$HEAD_SHA" || echo "")
+            # Single-task selector — inlined so pull_request_target works on PRs whose checkout has no helper.
+            CANDIDATES=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" \
+              | grep '^tasks/' | grep -v '^tasks/_template/' \
+              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u || true)
+            BEST_SCORE=0
+            for TASK in $CANDIDATES; do
+              SCORE=$(git diff --numstat "$BASE_SHA...$HEAD_SHA" -- "$TASK" \
+                | awk 'BEGIN{FS="\t"}
+                       $3 ~ /\/(eval|tests\/synth|tests\/synth_v2)\// {next}
+                       $3 ~ /\/tests\/rubric\.refined\.json$/ {next}
+                       {a=($1=="-"?0:$1); d=($2=="-"?0:$2); s+=a+d}
+                       END{print s+0}')
+              if [ "$SCORE" -gt "$BEST_SCORE" ]; then PRIMARY="$TASK"; BEST_SCORE="$SCORE"; fi
+            done
+            [ -n "$PRIMARY" ] && echo "selected primary task: $PRIMARY (score=$BEST_SCORE)"
           else
             echo "::warning::base_sha unresolved; cannot scope rubric refinement"
           fi
-          # Trajectory presence is required: rubric refinement reads the eval
-          # trajectory, so no trajectory means nothing to refine.
           if [ -n "$PRIMARY" ]; then
             if ! find "$PRIMARY/eval" \( -path '*/run/trajectory.json' -o -path '*/run/trajectory.json.gz' \) -print -quit 2>/dev/null | grep -q .; then
               echo "skip $PRIMARY: no eval trajectory present"
@@ -167,10 +176,10 @@ jobs:
             fi
           fi
           if [ -n "$PRIMARY" ]; then
-            TASKS_JSON=$(jq -nc --arg t "$PRIMARY" '[$t]')
-            echo "has_tasks=true"  >> "$GITHUB_OUTPUT"
+            echo "tasks=$(jq -nc --arg t "$PRIMARY" '[$t]')" >> "$GITHUB_OUTPUT"
+            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
           else
-            TASKS_JSON='[]'
+            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
           fi
           echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"

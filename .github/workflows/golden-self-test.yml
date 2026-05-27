@@ -72,16 +72,29 @@ jobs:
             BASE="${{ github.event.pull_request.base.sha }}"
             HEAD="${{ github.event.pull_request.head.sha }}"
             git fetch --no-tags origin "$BASE" || true
-            PRIMARY=$(.github/scripts/select_primary_task.sh "$BASE" "$HEAD" || echo "")
+            # Single-task selector — inlined so pull_request_target works on PRs whose checkout has no helper.
+            CANDIDATES=$(git diff --name-only "$BASE...$HEAD" \
+              | grep '^tasks/' | grep -v '^tasks/_template/' \
+              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u || true)
+            BEST_SCORE=0
+            for TASK in $CANDIDATES; do
+              SCORE=$(git diff --numstat "$BASE...$HEAD" -- "$TASK" \
+                | awk 'BEGIN{FS="\t"}
+                       $3 ~ /\/(eval|tests\/synth|tests\/synth_v2)\// {next}
+                       $3 ~ /\/tests\/rubric\.refined\.json$/ {next}
+                       {a=($1=="-"?0:$1); d=($2=="-"?0:$2); s+=a+d}
+                       END{print s+0}')
+              if [ "$SCORE" -gt "$BEST_SCORE" ]; then PRIMARY="$TASK"; BEST_SCORE="$SCORE"; fi
+            done
+            [ -n "$PRIMARY" ] && echo "selected primary task: $PRIMARY (score=$BEST_SCORE)"
           fi
           if [ -n "$PRIMARY" ]; then
-            TASKS_JSON=$(jq -nc --arg t "$PRIMARY" '[$t]')
-            echo "has_tasks=true"  >> "$GITHUB_OUTPUT"
+            echo "tasks=$(jq -nc --arg t "$PRIMARY" '[$t]')" >> "$GITHUB_OUTPUT"
+            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
           else
-            TASKS_JSON='[]'
+            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
 
   golden:
     name: Golden self-test ${{ matrix.task }}
