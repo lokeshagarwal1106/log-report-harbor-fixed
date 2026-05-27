@@ -328,7 +328,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH:   ${{ needs.detect-eligible.outputs.head_ref }}
-          THIS_RUN_ID: ${{ github.run_id }}
+          OUR_HEAD_SHA: ${{ needs.detect-eligible.outputs.head_sha }}
         run: |
           set -uo pipefail
           if [ -z "$BRANCH" ]; then
@@ -336,17 +336,32 @@ jobs:
             exit 1
           fi
 
-          # Staleness check: if a newer non-cancelled Eval Baseline run exists
-          # for this branch, our matrix output is obsolete. Skip commit-back
-          # to avoid clobbering the newer run's results.
-          NEWEST=$(gh api -X GET \
-            "repos/${{ github.repository }}/actions/workflows/eval-baseline.yml/runs" \
-            -f branch="$BRANCH" -f per_page=20 \
-            --jq '[.workflow_runs[] | select(.conclusion != "cancelled") | .id] | max // 0' \
-            2>/dev/null || echo "$THIS_RUN_ID")
-          if [ -n "$NEWEST" ] && [ "$NEWEST" -gt "$THIS_RUN_ID" ]; then
-            echo "::warning::run $NEWEST is newer than us ($THIS_RUN_ID) — skipping commit-back; our baseline is obsolete"
-            exit 0
+          # Staleness gate piggybacks on auto-qc: eval-baseline runs have
+          # head_branch="main" (workflow_run resets it) so they can't be branch-
+          # filtered. Auto-qc IS branch-filterable (pull_request_target, 1st-hop).
+          # If a newer auto-qc has fired for this branch on a different SHA,
+          # a newer eval-baseline is coming and ours is obsolete.
+          LATEST_AUTOQC_JSON=$(gh api -X GET \
+            "repos/${{ github.repository }}/actions/workflows/auto-qc.yml/runs" \
+            -f branch="$BRANCH" -f per_page=10 \
+            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")] | sort_by(.id) | last' \
+            2>/dev/null || echo "{}")
+          LATEST_AUTOQC_SHA=$(echo "$LATEST_AUTOQC_JSON" | jq -r '.head_sha // empty')
+          if [ -n "$LATEST_AUTOQC_SHA" ] && [ "$LATEST_AUTOQC_SHA" != "$OUR_HEAD_SHA" ]; then
+            # On 4xx, gh api leaks the error JSON to stdout (bypassing --jq) —
+            # without an ISO validation the next compare would treat "{...}"
+            # as lexicographically newer than a real date and skip wrongly.
+            LATEST_DATE=$(gh api "repos/${{ github.repository }}/commits/$LATEST_AUTOQC_SHA" \
+              --jq '.commit.committer.date' 2>/dev/null || echo "")
+            OUR_DATE=$(gh api "repos/${{ github.repository }}/commits/$OUR_HEAD_SHA" \
+              --jq '.commit.committer.date' 2>/dev/null || echo "")
+            [[ "$LATEST_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || LATEST_DATE=""
+            [[ "$OUR_DATE"    =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || OUR_DATE=""
+            if [ -n "$LATEST_DATE" ] && [ -n "$OUR_DATE" ] \
+                && [ "$LATEST_DATE" \> "$OUR_DATE" ]; then
+              echo "::warning::newer auto-qc fired for $LATEST_AUTOQC_SHA ($LATEST_DATE) — our $OUR_HEAD_SHA ($OUR_DATE) is stale; skipping commit-back"
+              exit 0
+            fi
           fi
 
           git config user.name  "github-actions[bot]"
@@ -459,22 +474,34 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH:   ${{ needs.detect-eligible.outputs.head_ref }}
           PR_NUM:   ${{ needs.detect-eligible.outputs.pr_number }}
+          PRE_SHA:  ${{ needs.detect-eligible.outputs.head_sha }}
         run: |
           set -euo pipefail
-          # head_ref came from detect-eligible (the PR's head branch). Look up
-          # the branch's current tip via the API — this includes any baseline
-          # commit the matrix just pushed.
-          if [ -n "$PR_NUM" ]; then
+          # Prefer the latest bot commit so a racing human push doesn't land us
+          # on a SHA without eval/ outputs. Filter by email — the bot's login
+          # `github-actions[bot]` does NOT work as the `author` value; only the
+          # email does.
+          BOT_SHA=$(gh api -X GET \
+            "repos/${{ github.repository }}/commits" \
+            -f sha="$BRANCH" \
+            -f "author=41898282+github-actions[bot]@users.noreply.github.com" \
+            -f per_page=1 \
+            --jq '.[0].sha // empty' 2>/dev/null || echo "")
+          if [ -n "$BOT_SHA" ]; then
+            HEAD_SHA="$BOT_SHA"
+          elif [ -n "$PR_NUM" ]; then
             HEAD_SHA=$(gh pr view "$PR_NUM" --repo "${{ github.repository }}" \
-              --json headRefOid --jq '.headRefOid')
+              --json headRefOid --jq '.headRefOid' 2>/dev/null || echo "")
           else
             HEAD_SHA=$(gh api "repos/${{ github.repository }}/branches/$BRANCH" \
               --jq '.commit.sha' 2>/dev/null || echo "")
           fi
-          # Fall back to the pre-commit SHA if the lookup fails for any reason
-          # (e.g. branch was deleted). Downstream will still attempt checkout.
+          # gh leaks 4xx error bodies to stdout (bypassing --jq). Without this
+          # validation a deleted/renamed branch would propagate the error JSON
+          # as HEAD_SHA into pr-context.json and break downstream checkout.
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]] || HEAD_SHA=""
           if [ -z "$HEAD_SHA" ]; then
-            HEAD_SHA="${{ needs.detect-eligible.outputs.head_sha }}"
+            HEAD_SHA="$PRE_SHA"
           fi
           echo "head_sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 

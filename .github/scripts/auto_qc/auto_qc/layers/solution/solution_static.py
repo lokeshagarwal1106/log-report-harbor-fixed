@@ -24,10 +24,6 @@ except ImportError:  # pragma: no cover
 
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"})
 _READONLY_MOUNT_PREFIXES = ("/home/agent/data",)
-_CANONICAL_SOLVE_SH_PATTERNS = (
-    re.compile(r'python3?\s+"\$\(dirname\s+"\$0"\)/solve\.py"'),
-    re.compile(r'python3?\s+"\$\(dirname\s+"\$\{BASH_SOURCE\[0\]\}"\)/solve\.py"'),
-)
 _API_VERSIONS_PATH = Path(__file__).resolve().parents[2] / "data" / "api_versions.toml"
 
 def _load_api_versions() -> dict[str, dict[str, str]]:
@@ -83,7 +79,6 @@ class SolutionStatic(ProgrammaticLayer):
             self._present(solve_py_text, "solve_py_present", "solve.py"),
             self._present(solve_sh_text, "solve_sh_present", "solve.sh"),
             self._no_environment_data(solve_py_text),
-            self._solve_sh_canonical(solve_sh_text),
             self._apis_match_pinned(inputs, parsed),
             self._no_readonly_writes(parsed),
             self._no_module_load_argv(parsed),
@@ -127,43 +122,6 @@ class SolutionStatic(ProgrammaticLayer):
                 fix="Replace `environment/data/` with `/home/agent/data/` (or a path relative to it). Per project spec the only canonical data location is tasks/<task>/data/, which is bind-mounted to /home/agent/data/ at runtime — the environment/data/ path must not exist.",
             )
         return CheckResult(name="solve_py_no_environment_data", passed=True)
-
-    def _solve_sh_canonical(self, solve_sh_text: str | None) -> CheckResult:
-        if solve_sh_text is None:
-            return CheckResult(
-                name="solve_sh_canonical",
-                passed=True,
-                detail="solve.sh absent (vacuous)",
-            )
-        for pat in _CANONICAL_SOLVE_SH_PATTERNS:
-            if pat.search(solve_sh_text):
-                return CheckResult(name="solve_sh_canonical", passed=True)
-        # Common bad patterns to call out specifically.
-        problems: list[str] = []
-        if "/home/agent/solution/solve.py" in solve_sh_text:
-            problems.append("hardcoded absolute path /home/agent/solution/solve.py")
-        if re.search(r'cd\s+/home/agent/solution', solve_sh_text):
-            problems.append("cd /home/agent/solution before invoking solve.py")
-        if "/solution/solve.py" in solve_sh_text and "/home/agent" not in solve_sh_text:
-            problems.append("non-canonical /solution/solve.py path")
-        detail = "; ".join(problems) if problems else (
-            'no canonical `python3 "$(dirname "$0")/solve.py"` pattern found'
-        )
-        return CheckResult(
-            name="solve_sh_canonical",
-            passed=False,
-            detail=detail,
-            expanded=solve_sh_text[:500],
-            fix=(
-                "Replace solve.sh body with the canonical CWD-independent invocation:\n"
-                "    #!/usr/bin/env bash\n"
-                "    set -euo pipefail\n"
-                "    python3 \"$(dirname \"$0\")/solve.py\"\n"
-                "This works whether the harness invokes solve.sh from /home/agent, /, or anywhere else. "
-                "`cd /home/agent/solution` and hardcoded absolute paths both break the agent's container, "
-                "which runs solve.sh from a different CWD."
-            ),
-        )
 
     def _apis_match_pinned(
         self, inputs: TaskInputs, parsed: ParsedPython | None

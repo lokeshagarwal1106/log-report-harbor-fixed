@@ -141,13 +141,32 @@ jobs:
             ["rubric-pipeline.yml"]="rubric-pipeline-pr-${PR_NUM}-"
           )
 
-          # ANCHOR_SHA = current commit's chain origin (latest Auto QC
-          # head_sha). Current-SHA artifacts are preferred; fall back to the
-          # latest stale artifact when a commit gate-skipped a cohabit workflow.
-          ANCHOR_SHA=$(gh api -X GET \
+          # Anchor on the branch tip if Auto QC has a run for it; else pick the
+          # run whose SHA has the latest commit-time. "Latest run by id" mis-anchors
+          # when a force-push leaves a stale-SHA run as the most recent.
+          BRANCH_TIP=$(gh api "repos/${{ github.repository }}/branches/$HEAD_BRANCH" \
+            --jq '.commit.sha' 2>/dev/null || echo "")
+          RUN_SHAS=$(gh api -X GET \
             "repos/${{ github.repository }}/actions/workflows/auto-qc.yml/runs" \
-            -f branch="$HEAD_BRANCH" -f per_page=1 \
-            --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || echo "")
+            -f branch="$HEAD_BRANCH" -f per_page=10 \
+            --jq '.workflow_runs[].head_sha' 2>/dev/null || echo "")
+          ANCHOR_SHA=""
+          if [ -n "$BRANCH_TIP" ] && echo "$RUN_SHAS" | grep -qx "$BRANCH_TIP"; then
+            ANCHOR_SHA="$BRANCH_TIP"
+          else
+            BEST_DATE=""
+            for SHA in $(echo "$RUN_SHAS" | sort -u); do
+              [ -z "$SHA" ] && continue
+              DATE=$(gh api "repos/${{ github.repository }}/commits/$SHA" \
+                --jq '.commit.committer.date' 2>/dev/null || echo "")
+              # gh leaks 4xx error JSON to stdout; require ISO prefix or skip.
+              [[ "$DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || continue
+              if [ -z "$BEST_DATE" ] || [ "$DATE" \> "$BEST_DATE" ]; then
+                BEST_DATE="$DATE"
+                ANCHOR_SHA="$SHA"
+              fi
+            done
+          fi
           if [ -z "$ANCHOR_SHA" ]; then
             ANCHOR_SHA="${{ steps.ctx.outputs.head_sha }}"
           fi
@@ -344,19 +363,27 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Don't clobber a fresher comment posted by a concurrent run racing
-          # ahead of ours. Compare API status ∈ {identical, ahead, behind,
-          # diverged}; ahead/diverged means existing is newer or unrelated.
+          # Refuse only when the existing comment's SHA is chronologically newer.
+          # Topological status (diverged/ahead) misfires on force-pushed-away SHAs.
           if [ -s /tmp/qc/prev_body.md ] && [ -n "${OUR_SHA:-}" ]; then
             EXISTING_SHA=$(grep -oE 'QC Aggregate[^·]*· *`[a-f0-9]{7,40}`' /tmp/qc/prev_body.md \
               | head -1 | grep -oE '[a-f0-9]{7,40}' || echo "")
             if [ -n "$EXISTING_SHA" ] && [ "$EXISTING_SHA" != "$OUR_SHA" ] \
                 && ! echo "$OUR_SHA" | grep -q "^${EXISTING_SHA}"; then
-              CMP_STATUS=$(gh api \
-                "repos/${{ github.repository }}/compare/${OUR_SHA}...${EXISTING_SHA}" \
-                --jq '.status' 2>/dev/null || echo "")
-              if [ "$CMP_STATUS" = "ahead" ] || [ "$CMP_STATUS" = "diverged" ]; then
-                echo "::warning::existing sticky comment is for $EXISTING_SHA which is $CMP_STATUS of our $OUR_SHA — refusing to overwrite a fresher comment."
+              EXISTING_DATE=$(gh api \
+                "repos/${{ github.repository }}/commits/${EXISTING_SHA}" \
+                --jq '.commit.committer.date' 2>/dev/null || echo "")
+              OUR_DATE=$(gh api \
+                "repos/${{ github.repository }}/commits/${OUR_SHA}" \
+                --jq '.commit.committer.date' 2>/dev/null || echo "")
+              # gh leaks 4xx error JSON to stdout (bypassing --jq) — without
+              # an ISO check, "{...}" lexicographically beats a real date and
+              # would falsely refuse to overwrite. Lookup failure → overwrite.
+              [[ "$EXISTING_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || EXISTING_DATE=""
+              [[ "$OUR_DATE"      =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || OUR_DATE=""
+              if [ -n "$EXISTING_DATE" ] && [ -n "$OUR_DATE" ] \
+                  && [ "$EXISTING_DATE" \> "$OUR_DATE" ]; then
+                echo "::warning::existing sticky comment is for $EXISTING_SHA ($EXISTING_DATE) which is newer than our $OUR_SHA ($OUR_DATE) — refusing to overwrite a fresher comment."
                 exit 0
               fi
             fi
