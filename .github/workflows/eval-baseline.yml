@@ -224,7 +224,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "base_sha=${{ steps.ctx.outputs.base_sha }}" >> "$GITHUB_OUTPUT"
           echo "pr_number=${{ steps.ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
-          echo "Eligible tasks: $JSON"
+          echo "Eligible tasks: $TASKS_JSON"
 
   baseline:
     name: Baseline ${{ matrix.task }} (${{ matrix.agent.model }})
