@@ -182,7 +182,6 @@ jobs:
             echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
 
   refine-rubric:
     needs: detect-tasks

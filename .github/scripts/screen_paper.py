@@ -21,6 +21,7 @@ Usage:
 """
 
 import argparse
+import base64
 import json
 import sys
 from pathlib import Path
@@ -42,31 +43,6 @@ except ImportError:
 # PDF EXTRACTION
 # =============================================================================
 
-def extract_pdf_text(pdf_path: Path, max_pages: int = 25) -> str:
-    """
-    Extract text content from a PDF file.
-    
-    Args:
-        pdf_path: Path to PDF file
-        max_pages: Maximum pages to extract (to manage context length)
-    
-    Returns:
-        Extracted text with page markers
-    """
-    doc = fitz.open(pdf_path)
-    text_parts = []
-    
-    for i, page in enumerate(doc):
-        if i >= max_pages:
-            remaining = len(doc) - max_pages
-            text_parts.append(f"\n\n[... {remaining} additional pages not shown ...]")
-            break
-        text_parts.append(f"=== PAGE {i + 1} ===\n{page.get_text()}")
-    
-    doc.close()
-    return "\n\n".join(text_parts)
-
-
 def extract_pdf_metadata(pdf_path: Path) -> dict:
     """Extract metadata from PDF (title, authors, etc.)."""
     doc = fitz.open(pdf_path)
@@ -76,50 +52,66 @@ def extract_pdf_metadata(pdf_path: Path) -> dict:
     return metadata
 
 
-def extract_task_literature(task_dir: Path, max_total_chars: int = 120000) -> tuple[str, list[dict]]:
-    """
-    Extract and combine all PDFs from a task's data/ folder into one literature body.
-    
-    Args:
-        task_dir: Path to task directory (must contain data/ subfolder with PDFs)
-        max_total_chars: Maximum total characters across all PDFs
-    
-    Returns:
-        Tuple of (combined_text, list_of_pdf_metadata)
-    """
+def _render_page_png_b64(page, dpi: int = 150) -> str:
+    """Render a PDF page to base64-encoded PNG bytes for OpenAI vision input.
+    Explicit RGB + alpha=False + annots=False keeps the bitmap deterministic
+    across pymupdf patch versions and ignores reader annotations (highlights,
+    comments) that aren't part of the paper's authored content."""
+    zoom = dpi / 72.0
+    pix = page.get_pixmap(
+        matrix=fitz.Matrix(zoom, zoom),
+        colorspace=fitz.csRGB,
+        alpha=False,
+        annots=False,
+    )
+    return base64.b64encode(pix.tobytes("png")).decode("ascii")
+
+
+def extract_pdf_parts(pdf_path: Path, max_pages: int = 25,
+                       include_images: bool = True, dpi: int = 150) -> list[dict]:
+    """Per-page text (always) + rendered page image (when include_images).
+    Image rendering is skipped on the cheap text-only pass."""
+    doc = fitz.open(pdf_path)
+    n_total = len(doc)
+    n_shown = min(n_total, max_pages)
+    parts: list[dict] = [{
+        "type": "text",
+        "text": f"\n{'=' * 60}\nPAPER: {pdf_path.name} ({n_total} pages, showing first {n_shown})\n{'=' * 60}\n",
+    }]
+    for i, page in enumerate(doc):
+        if i >= max_pages:
+            parts.append({"type": "text",
+                          "text": f"\n[... {n_total - max_pages} additional pages not shown ...]\n"})
+            break
+        parts.append({"type": "text",
+                      "text": f"\n--- {pdf_path.name} PAGE {i + 1} (extracted text) ---\n{page.get_text()}\n"})
+        if include_images:
+            parts.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/png;base64,{_render_page_png_b64(page, dpi=dpi)}",
+                    "detail": "high",
+                },
+            })
+    doc.close()
+    return parts
+
+
+def extract_task_literature_parts(task_dir: Path, include_images: bool = True) -> tuple[list[dict], list[dict]]:
+    """Build chat message content parts for all PDFs in data/."""
     data_dir = task_dir / "data"
     if not data_dir.is_dir():
         raise FileNotFoundError(f"No data/ directory found in {task_dir}")
-    
     pdf_files = sorted(data_dir.glob("*.pdf"))
     if not pdf_files:
         raise FileNotFoundError(f"No PDF files found in {data_dir}")
-    
-    combined_parts = []
-    all_metadata = []
-    total_chars = 0
-    
+    all_parts: list[dict] = []
+    all_metadata: list[dict] = []
     for pdf_path in pdf_files:
         metadata = extract_pdf_metadata(pdf_path)
         all_metadata.append({"file": pdf_path.name, **metadata})
-        
-        header = f"\n{'=' * 60}\nPAPER: {pdf_path.name}\n{'=' * 60}\n"
-        combined_parts.append(header)
-        
-        remaining_budget = max_total_chars - total_chars
-        if remaining_budget <= 0:
-            combined_parts.append("[... remaining papers omitted due to length ...]")
-            break
-        
-        text = extract_pdf_text(pdf_path)
-        if len(text) > remaining_budget:
-            text = text[:remaining_budget] + "\n\n[... truncated for length ...]"
-        
-        combined_parts.append(text)
-        total_chars += len(text)
-    
-    combined_text = "\n".join(combined_parts)
-    return combined_text, all_metadata
+        all_parts.extend(extract_pdf_parts(pdf_path, include_images=include_images))
+    return all_parts, all_metadata
 
 
 # =============================================================================
@@ -331,101 +323,129 @@ def screen_task_literature(task_dir: Path, client: OpenAI, model: str) -> dict:
         Screening result dictionary for the task
     """
     task_name = task_dir.name
-    print(f"  Extracting literature from {task_dir}/data/...")
-    
-    combined_text, pdf_metadata_list = extract_task_literature(task_dir)
-    total_pages = sum(m.get("page_count", 0) for m in pdf_metadata_list)
-    pdf_names = [m["file"] for m in pdf_metadata_list]
-    
-    print(f"  Combined {len(pdf_names)} PDF(s): {', '.join(pdf_names)}")
-    print(f"  Total: {len(combined_text):,} chars from {total_pages} pages")
-    print(f"  Sending to {model} for evaluation...")
-    
-    prompt = SCREENING_PROMPT.format(
-        task_name=task_name,
-        pdf_content=combined_text
-    )
-    
-    response = client.chat.completions.create(
-        model=model,
-        max_completion_tokens=4096,
-        messages=[{"role": "user", "content": prompt}]
-    )
-    
-    response_text = response.choices[0].message.content
-    
-    # Parse JSON from response
-    try:
-        start = response_text.find("{")
-        end = response_text.rfind("}") + 1
-        if start >= 0 and end > start:
-            result = json.loads(response_text[start:end])
-        else:
-            raise ValueError("No JSON found in response")
-    except (json.JSONDecodeError, ValueError) as e:
-        result = {
-            "error": f"Failed to parse response: {e}",
-            "raw_response": response_text[:2000]
-        }
-    
-    # Add metadata
-    result["_meta"] = {
+
+    # Pass 1: cheap text-only.
+    print(f"  Pass 1 (text-only) on {task_dir}/data/…")
+    text_parts, pdf_metadata = extract_task_literature_parts(task_dir, include_images=False)
+    text_result = _call_screener(client, model, task_name, text_parts)
+    text_result = _apply_hard_requirements_safety_net(text_result, pdf_metadata)
+
+    # Pass 2 only when text-only result is uncertain AND vision can reasonably help.
+    promote, reason = _should_promote_to_vision(text_result)
+    total_pages = sum(m.get("page_count", 0) for m in pdf_metadata)
+    pdf_names = [m["file"] for m in pdf_metadata]
+    base_meta = {
         "task_name": task_name,
         "task_dir": str(task_dir),
         "pdf_files": pdf_names,
         "total_pages": total_pages,
-        "model_used": model
+        "model_used": model,
     }
-    
-    # Enforce hard requirements as a safety net (in case the model's own verdict misses one).
+
+    if not promote:
+        print(f"  Pass 2 skipped: {reason}")
+        text_result["_meta"] = {**base_meta, "passes": ["text"], "vision_skipped_reason": reason}
+        return text_result
+
+    print(f"  Pass 2 (vision): {reason}")
+    vision_parts, _ = extract_task_literature_parts(task_dir, include_images=True)
+    vision_result = _call_screener(client, model, task_name, vision_parts)
+    vision_result = _apply_hard_requirements_safety_net(vision_result, pdf_metadata)
+    vision_result["_meta"] = {
+        **base_meta,
+        "passes": ["text", "vision"],
+        "vision_triggered_because": reason,
+        "text_pass_verdict": text_result.get("overall_verdict"),
+        "image_count": sum(1 for p in vision_parts if p.get("type") == "image_url"),
+    }
+    return vision_result
+
+
+def _call_screener(client: OpenAI, model: str, task_name: str, pdf_parts: list[dict]) -> dict:
+    """Single LLM round trip: assemble the message, call, parse JSON. No safety-net."""
+    # Split SCREENING_PROMPT at {pdf_content} so we can interleave text + images.
+    # .replace() not .format() — the footer has literal { } in JSON examples.
+    prompt_header, prompt_footer = SCREENING_PROMPT.split("{pdf_content}", 1)
+    prompt_header = prompt_header.replace("{task_name}", task_name)
+
+    content_parts: list[dict] = [{"type": "text", "text": prompt_header}]
+    content_parts.extend(pdf_parts)
+    content_parts.append({"type": "text", "text": prompt_footer})
+
+    response = client.chat.completions.create(
+        model=model,
+        max_completion_tokens=4096,
+        messages=[{"role": "user", "content": content_parts}],
+        response_format={"type": "json_object"},
+        temperature=0,
+    )
+    response_text = response.choices[0].message.content
+
+    try:
+        start = response_text.find("{")
+        end = response_text.rfind("}") + 1
+        if start >= 0 and end > start:
+            return json.loads(response_text[start:end])
+        raise ValueError("No JSON found in response")
+    except (json.JSONDecodeError, ValueError) as e:
+        return {"error": f"Failed to parse response: {e}", "raw_response": response_text[:2000]}
+
+
+def _resolve_primary_paper(papers: list[dict], pdf_metadata: list[dict]) -> dict | None:
+    """Deterministic primary-paper picker.
+
+    1. If exactly one paper is marked is_primary → that paper.
+    2. Else tie-break among primaries (or all papers if none marked):
+       longest by page_count first, alphabetical by file as final tiebreaker.
+       This makes the verdict independent of LLM-supplied papers[] order.
+    """
+    if not papers:
+        return None
+    primaries = [p for p in papers if p.get("is_primary")]
+    candidates = primaries if primaries else papers
+    if len(candidates) == 1:
+        return candidates[0]
+
+    def sort_key(p: dict) -> tuple[int, str]:
+        file = p.get("file") or ""
+        meta = next((m for m in pdf_metadata if m.get("file") == file), {})
+        pages = meta.get("page_count") or 0
+        return (-pages, file)  # most pages first, then alphabetical
+
+    return sorted(candidates, key=sort_key)[0]
+
+
+def _apply_hard_requirements_safety_net(result: dict, pdf_metadata: list[dict]) -> dict:
+    """Promote model verdict to REJECT if any hard requirement is explicitly false."""
+    if "error" in result:
+        return result
     lit_info = result.get("literature_info", {})
     hard = result.get("hard_requirements", {})
     papers = result.get("papers", []) or []
 
-    # If only one paper was provided, treat it as the primary by default
-    # (covers the case where the model forgot to mark is_primary).
     if len(papers) == 1:
         papers[0].setdefault("is_primary", True)
         lit_info.setdefault("primary_paper_file", papers[0].get("file"))
 
     rejection_reasons = []
 
-    # R1: primary paper must be published after Aug 31, 2025.
-    # Fall back through multiple sources so a partial response is still enforceable.
+    # R1: primary paper published after Aug 31, 2025 — fall back through sources.
     primary_after_aug = lit_info.get("primary_paper_after_aug_2025")
     if primary_after_aug is None:
         primary_after_aug = hard.get("primary_after_aug_2025", {}).get("satisfied")
     if primary_after_aug is None:
-        primary_paper = next(
-            (p for p in papers if p.get("is_primary")),
-            papers[0] if len(papers) == 1 else None,
-        )
+        primary_paper = _resolve_primary_paper(papers, pdf_metadata)
         if primary_paper is not None:
             primary_after_aug = primary_paper.get("published_after_aug_2025")
     if primary_after_aug is False:
-        rejection_reasons.append(
-            "primary paper was published on or before August 31, 2025"
-        )
+        rejection_reasons.append("primary paper was published on or before August 31, 2025")
 
-    # R2: must contribute a novel computational method
     if hard.get("novel_computational_method", {}).get("satisfied") is False:
-        rejection_reasons.append(
-            "primary paper does not contribute a novel computational method"
-        )
-
-    # R3: implementable in clean Python (or R for bioinformatics/data science)
+        rejection_reasons.append("primary paper does not contribute a novel computational method")
     if hard.get("language_implementable", {}).get("satisfied") is False:
-        rejection_reasons.append(
-            "method is not cleanly implementable in Python (or R for bioinformatics/data science)"
-        )
-
-    # R4: well-defined inputs and outputs
+        rejection_reasons.append("method is not cleanly implementable in Python (or R for bioinformatics/data science)")
     if hard.get("well_defined_io", {}).get("satisfied") is False:
-        rejection_reasons.append(
-            "inputs and outputs are not well-defined enough for deterministic tests"
-        )
-
-    # R5: not a survey / review / meta-analysis / pure theory / scale-up NN result
+        rejection_reasons.append("inputs and outputs are not well-defined enough for deterministic tests")
     not_excluded = hard.get("not_excluded_type", {})
     if not_excluded.get("satisfied") is False:
         ptype = not_excluded.get("paper_type", "excluded type")
@@ -437,8 +457,44 @@ def screen_task_literature(task_dir: Path, client: OpenAI, model: str) -> dict:
             f"REJECTED: {'; '.join(rejection_reasons)}. "
             f"Original reasoning: {result.get('reasoning', '')}"
         )
-
     return result
+
+
+# Hard requirements vision CAN reasonably help with (method details often live in
+# equations, algorithm boxes, figures). The others are textual facts.
+_VISION_HELPS_REQS = frozenset({
+    "novel_computational_method",   # R2 — algorithm boxes / figures often define novelty
+    "language_implementable",       # R3 — pseudocode + numerical detail often in figures
+    "well_defined_io",              # R4 — figure axes, schematics define IO contracts
+})
+_TEXTUAL_ONLY_REQS = frozenset({
+    "primary_after_aug_2025",   # R1 — date is text
+    "not_excluded_type",        # R5 — paper type (survey/review) is identifiable from text
+})
+
+
+def _should_promote_to_vision(result: dict) -> tuple[bool, str]:
+    """Decide whether to re-screen with images. Returns (promote, reason)."""
+    if "error" in result:
+        return True, "text pass had parse/API error"
+    verdict = (result.get("overall_verdict") or "").upper()
+    if verdict == "APPROVE":
+        return False, "text APPROVE — vision adds no information"
+    if verdict == "NEEDS_REVIEW":
+        return True, "text NEEDS_REVIEW — vision may clarify"
+    if verdict == "REJECT":
+        hard = result.get("hard_requirements", {})
+        failing = {
+            k for k, v in hard.items()
+            if isinstance(v, dict) and v.get("satisfied") is False
+        }
+        if failing & _VISION_HELPS_REQS:
+            return True, f"text REJECT on {sorted(failing & _VISION_HELPS_REQS)} — vision may revise"
+        if failing and failing <= _TEXTUAL_ONLY_REQS:
+            return False, f"text REJECT on {sorted(failing)} (textual-only fact) — vision can't change verdict"
+        # REJECT with no hard-req signal (model's own subjective call) — promote to vision.
+        return True, "text REJECT without clear hard-req cause — vision may clarify"
+    return True, f"unknown verdict {verdict!r} — trying vision"
 
 
 # =============================================================================

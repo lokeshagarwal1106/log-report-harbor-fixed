@@ -75,7 +75,6 @@ jobs:
             echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
             echo "has_tasks=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "tasks=$TASKS_JSON" >> "$GITHUB_OUTPUT"
 
   phase-1-static:
     needs: detect-tasks
