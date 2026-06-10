@@ -180,6 +180,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/qceval/render_report.py /tmp/qc "$TASK" \
+            --head-sha "${{ github.event.pull_request.head.sha || github.sha }}" \
             --pending eval,rubric --expect static,llm,docker > /tmp/summary.md
           cat /tmp/summary.md >> "$GITHUB_STEP_SUMMARY"
           WORST=$(sed -n 's/^<!-- worst:\(.*\) -->$/\1/p' /tmp/summary.md)

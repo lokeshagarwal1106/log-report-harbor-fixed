@@ -142,6 +142,40 @@ jobs:
           fi
           ls -R /tmp/qc || true
 
+      - name: Collect pipeline run statuses
+        if: steps.pr.outputs.has_pr == 'true'
+        # The triggering run is authoritative for its own pipeline's row (it belongs to
+        # this PR by construction). For the other pipeline we only accept a branch-scoped
+        # match; chained runs record head_branch=main, so a repo-wide "latest" lookup
+        # could surface ANOTHER PR's run — better to render "—" than the wrong link.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+          T_CONCL: ${{ github.event.workflow_run.conclusion }}
+          T_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          echo "[" > /tmp/runs.json
+          FIRST=1
+          for WF in "Eval Baseline" "Rubric Pipeline"; do
+            if [ "$WF" = "$TRIGGER" ]; then
+              ROW=$(jq -nc --arg c "$T_CONCL" --arg u "$T_URL" \
+                      '{status: "completed", conclusion: $c, url: $u}')
+            else
+              ROW=$(gh run list --repo "$REPO" --workflow "$WF" --branch "$BRANCH" --limit 1 \
+                      --json status,conclusion,url --jq '.[0] // empty' 2>/dev/null || true)
+            fi
+            if [ -n "$ROW" ]; then
+              [ "$FIRST" = 1 ] || echo "," >> /tmp/runs.json
+              FIRST=0
+              echo "$ROW" | jq --arg n "$WF" '. + {name: $n}' >> /tmp/runs.json
+            fi
+          done
+          echo "]" >> /tmp/runs.json
+          cat /tmp/runs.json
+
       - name: Render and post the sticky comment
         if: steps.pr.outputs.has_pr == 'true'
         env:
@@ -152,7 +186,8 @@ jobs:
           PENDING: ${{ steps.meta.outputs.pending }}
         run: |
           set -euo pipefail
-          ARGS=(/tmp/qc "$TASK")
+          HEAD_SHA=$(git rev-parse HEAD)
+          ARGS=(/tmp/qc "$TASK" --head-sha "$HEAD_SHA" --runs /tmp/runs.json)
           [ -n "$PENDING" ] && ARGS+=(--pending "$PENDING")
           python3 .github/scripts/qceval/render_report.py "${ARGS[@]}" > /tmp/summary.md
           cat /tmp/summary.md
