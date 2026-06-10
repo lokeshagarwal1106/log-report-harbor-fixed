@@ -1,0 +1,40 @@
+name = "scicode"
+
+# the project's own checks; the qceval engine runs whatever these register
+layer_modules = ["projects.scicode.layers"]
+
+target_models = ["gpt-5", "claude-sonnet-4-6"]
+runs_per_cell = 1
+eval_run_subdirs = [""]   # scicode cell = evals/<task>/<model>/ (no run-N subdir)
+tolerance = 0.05
+calibration_band = [0.35, 0.65]
+agent_timeout_sec = 7200
+
+mount_paths = { data = "/home/agent/data", results = "/home/agent/results", tests = "/tests", solution = "/home/agent/solution" }
+
+# Reviewer-only files: must never be COPY'd into the agent image. Mirrors the
+# template's reviewer-only set (browsing_sources.md, source_dataset.md, golden_*).
+secret_files = [
+  "golden_solution.md", "golden_trajectory.json", "golden_answer.json",
+  "browsing_sources.md", "source_dataset.md", "solution/**", "tests/**",
+  "*_statement.md", "requirements.json", "golden_*.json",
+]
+
+rubric_taxonomy = [
+  "Scientific Correctness", "Source Grounding", "Execution & Validation",
+  "Communication", "Completeness",
+]
+task_types = [
+  "end_to_end", "code_generation", "literature_synthesis", "tool_orchestration",
+  "result_interpretation", "error_diagnosis", "hypothesis_validation",
+]
+# harness/internal author tells only. Generic model names (gpt/claude/gemini) are
+# excluded: scicode tasks legitimately discuss those models in their science prose.
+attribution_terms = ["terminus", "atif.ai", "__swegen"]
+
+# engine.extra (read by build_reproducible + scicode layers)
+build_archs = ["linux/arm64", "linux/amd64"]
+base_images = ["python:3.11-slim"]
+require_anthropic_in_image = true
+# figures are conditional for code_generation and error_diagnosis per the per-type specs
+figures_required_except = ["code_generation", "error_diagnosis"]

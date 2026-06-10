@@ -1,0 +1,60 @@
+"""Aggregate layer results into a gate decision and render it."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from .registry import LayerDef, registered
+from .result import LayerResult, Verdict
+
+_GLYPH = {"APPROVE": "✓", "NEEDS_REVIEW": "•", "REJECT": "✗",
+          "ERROR": "⚠", "SKIPPED": "–"}
+_RANK = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
+
+
+@dataclass
+class GateDecision:
+    verdict: Verdict
+    blocking_failures: list[LayerResult] = field(default_factory=list)
+    advisory_findings: list[LayerResult] = field(default_factory=list)
+    results: list[LayerResult] = field(default_factory=list)
+
+
+def _blocking_map() -> dict[str, bool]:
+    return {ld.name: ld.blocking for ld in registered()}
+
+
+def aggregate(results: list[LayerResult]) -> GateDecision:
+    blocking = _blocking_map()
+    worst: Verdict = "APPROVE"
+    bfail, advisory = [], []
+    for r in results:
+        is_blocking = blocking.get(r.layer_name, True)
+        if r.verdict in ("REJECT", "ERROR", "NEEDS_REVIEW"):
+            if is_blocking:
+                bfail.append(r)
+                if _RANK[r.verdict] > _RANK[worst]:
+                    worst = r.verdict
+            else:
+                advisory.append(r)
+    return GateDecision(verdict=worst, blocking_failures=bfail,
+                        advisory_findings=advisory, results=results)
+
+
+def to_markdown(decision: GateDecision) -> str:
+    lines = [f"## QC gate: **{decision.verdict}**", ""]
+    for r in decision.results:
+        g = _GLYPH.get(r.verdict, "?")
+        note = r.notes or (r.error or "")
+        lines.append(f"- {g} `{r.layer_name}` [{r.phase}] **{r.verdict}**" + (f"  {note}" if note else ""))
+        for c in r.checks:
+            if not c.passed:
+                lines.append(f"    - ✗ {c.name}: {c.detail}" + (f"  _fix:_ {c.fix}" if c.fix else ""))
+    return "\n".join(lines)
+
+
+def to_json(decision: GateDecision) -> str:
+    return json.dumps({
+        "verdict": decision.verdict,
+        "results": [r.to_dict() for r in decision.results],
+    }, indent=2)

@@ -53,48 +53,15 @@ deps:
 clean-venv:
     rm -rf {{venv}}
 
-# --- task-qc workflow ---------------------------------------------------------
+# --- QC (qceval) -------------------------------------------------------------
 
-# Validate one task's directory structure (mirrors task-qc.yml validate-structure job).
-validate task:
-    bash {{scripts}}/task_qc/validate_task_structure.sh {{repo}}/tasks/{{task}}
-
-# Run the full harbor eval against one task locally. Needs Docker + API keys
-# (OPENAI_API_KEY for codex, ANTHROPIC_API_KEY for claude-code).
-eval task agent="codex" model="gpt-5":
-    bash {{scripts}}/task_qc/run_harbor_eval.sh {{repo}}/tasks/{{task}} {{agent}} {{model}}
-
-# Dry-run the score combination logic against two result JSONs.
-verify-scores prog llm:
-    python3 {{scripts}}/task_qc/verifier/combine_reward_scores.py \
-        --programmatic {{prog}} --llm {{llm}}
-
-# --- prompt QC (instruction_qc) ----------------------------------------------
-
-# Run the 3× GPT-5.5 prompt-QC pipeline against one task.
-# Needs OPENAI_API_KEY in .env (auto-loaded). Default log: instruction_qc_runs.jsonl.
-qc-prompt task *args:
-    python3 {{scripts}}/instruction_qc/judge.py {{task}} {{args}}
-
-# Build the user message the judge will send (instruction + task.toml + data
-# inventory + browsing_sources) WITHOUT making any LLM calls. Use this to
-# iterate on the rubric prompt against real task content.
-qc-prompt-dry-run task:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    python3 - <<PY
-    import sys
-    sys.path.insert(0, "{{scripts}}/instruction_qc")
-    import judge
-    td = judge.resolve_task("{{task}}")
-    msg, meta, images = judge.build_user_message(td)
-    print(f"# task_dir: {td}", file=sys.stderr)
-    print(f"# user_message: {meta['user_message_chars']} chars, "
-          f"{len(meta['data_inventory']['files'])} data files, "
-          f"{meta['images_sent']} image(s) attached as vision input "
-          f"(of {len(meta['images'])} found)", file=sys.stderr)
-    print(msg)
-    PY
+# Run the qceval QC layers against one task. phase = static | llm | docker.
+# Needs OPENAI_API_KEY in .env (auto-loaded) for the llm phase, Docker for docker.
+#   just qc spin_mint_algorithm            # static
+#   just qc spin_mint_algorithm llm
+qc task phase="static":
+    cd {{scripts}}/qceval && python3 -m qceval run --project scicode \
+        --task {{repo}}/tasks/{{task}} --phase {{phase}}
 
 # --- eval-baseline workflow --------------------------------------------------
 
@@ -142,23 +109,6 @@ baseline-check task:
 # Does NOT invoke harbor — useful for inspecting the wrapped Dockerfile.
 baseline-wrap task:
     bash {{scripts}}/eval_baseline/wrap_task.sh {{repo}}/tasks/{{task}}
-
-# --- paper-screening workflow -------------------------------------------------
-
-# Run data screening (paper/dataset/github/expert) on one task. Needs OPENAI_API_KEY.
-# Stages the task into a temp root first (same layout CI uses).
-screen task:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    stage="$(mktemp -d -t scicode-screen-XXXX)"
-    trap 'rm -rf "$stage"' EXIT
-    STAGE_ROOT="$stage" bash {{scripts}}/screening/stage_screening_tasks.sh {{repo}}/tasks/{{task}}
-    python3 {{scripts}}/screening/run_data_screeners.py \
-        --root "$stage" \
-        --output /tmp/screening_report.md \
-        --json-output /tmp/screening_report.json
-    echo ""
-    echo "Report: /tmp/screening_report.md"
 
 # --- lint --------------------------------------------------------------------
 

@@ -1,170 +1,90 @@
 # Task pipeline workflow chain
 
-The task-quality workflows run as an explicit 3-stage chain. Each stage's
-success triggers the next via `workflow_run`. A failure at any stage blocks
-everything downstream and shows a red check on the PR.
+Task workflows run as a chain. Each stage triggers the next via `workflow_run`
+on success, so a failure blocks everything downstream and shows a red check on
+the PR.
 
 ```
   pull_request_target (touches tasks/**)
             │
             ▼
   ┌─────────────────────────────────────┐
-  │  Validate Task Structure            │  validate-task-structure.yml
+  │  Auto QC                            │  auto-qc.yml  (qceval engine)
   │  ─────────────────────────────      │
-  │  per changed task:                  │
-  │    .github/scripts/eval_baseline/   │
-  │    validate_runnable.sh             │
-  │                                     │
-  │  Fails if any task is missing:      │
-  │    instruction.md (≥ 50 words)      │
-  │    task.toml [task].name            │
-  │    environment/Dockerfile           │
-  │    tests/test.sh (non-empty)        │
-  │    data/ with at least one file     │
+  │  detect changed task, then per      │
+  │  phase (parallel):                  │
+  │    static  — files, leaks, env,     │
+  │              per-task-type contract │
+  │    llm     — instruction / source / │
+  │              verifier / novelty     │
+  │    docker  — build, bidirectional   │
+  │              oracle, determinism    │
+  │  report aggregates the phase JSON,  │
+  │  comments the verdict, and gates    │
+  │  the PR on blocking failures.       │
   └────────────┬────────────────────────┘
                │ workflow_run: success
                ▼
   ┌─────────────────────────────────────┐
   │  Eval Baseline                      │  eval-baseline.yml
-  │  ─────────────────────────────      │
-  │  per (task × model) matrix:         │
-  │    harbor run codex/gpt-5           │
-  │    harbor run claude-code/sonnet    │
-  │                                     │
-  │  Commits eval/<model>/ back to PR.  │
-  │  Re-runs preflight as a safety net  │
-  │  (fails loud if structure drifted). │
+  │  per (task × model): harbor run,    │
+  │  commits eval/<model>/ back to PR.  │
   └────────────┬────────────────────────┘
                │ workflow_run: success
                ▼
   ┌─────────────────────────────────────┐
-  │  Rubric Synth                       │  rubric-synth.yml
-  │  ─────────────────────────────      │
-  │  per task w/ fresh trajectory:      │
-  │    generate_rubrics.py (codex)      │
-  │    eval_rubrics.py    (codex)       │
-  │                                     │
-  │  Commits tests/rubric.json +        │
-  │  tests/rubric_eval.json back to PR. │
+  │  Rubric Pipeline                    │  rubric-pipeline.yml
+  │  generates tests/synth rubric       │
+  │  artifacts from fresh trajectories. │
   └─────────────────────────────────────┘
 ```
 
-## Bot-owned paths
+Auto QC is the `qceval` engine vendored at `.github/scripts/qceval/`. It replaces
+the previous per-concern QC workflows (paper screening, instruction QC, verifier
+QC, validate-task-structure, golden self-test, determinism check, qc-aggregate),
+which are now layers inside it. See `.github/scripts/qceval/projects/scicode/` for
+the layer set and `scicode-qc-layer-reference.md` in the QC repo for per-layer
+detail.
 
-Experts MUST NOT edit these by hand — the pipeline regenerates them and
-any manual edits get overwritten on the next eval-affecting change.
+## Auto QC phases
 
-```
-tasks/<label>/eval/<model>/                 — owned by Eval Baseline
-tasks/<label>/tests/synth/rubric.json       — owned by Rubric Synth
-tasks/<label>/tests/synth/rubric_eval.json  — owned by Rubric Synth
-```
+Each phase is a check group in the engine; the `report` job consumes all three.
 
-The expert's own rubric stays at `tasks/<label>/tests/rubric.json` (top
-level). The workflow stashes it across generation so the bot's output
-never collides with it.
+- **static** — no services: assets open, Unix line endings, instruction present,
+  environment buildable, no answer leak, data mounted, solution sound, provenance,
+  base image + judge dependency, and the per-task-type contract (one layer per type).
+- **llm** — gpt-5.4 judges: instruction quality, source suitability, verifier respects
+  the task type, reference-trajectory match, and instruction targets the paper's novelty.
+- **docker** — build reproducibly, bidirectional oracle (golden 1.0 / no-op 0.0),
+  deterministic reruns.
 
-To change what the bot produces, edit one of the *trigger* inputs
-(`instruction.md`, `task.toml`, `data/`, `environment/`, `solution/`,
-`tests/check_*.py`, `tests/llm_judge.py`, `tests/rubric.json` (expert),
-`browsing_sources.md`, `golden_*.json`) and let the chain regenerate.
+Blocking failures (`REJECT`/`ERROR`) fail the check; `NEEDS_REVIEW` is advisory.
 
 ## Trigger paths
 
-`pull_request_target` fires the first stage when any of these paths change
-inside a `tasks/<label>/` dir:
-
-- `instruction.md`, `task.toml`, `browsing_sources.md`
-- `data/**`, `environment/**`, `solution/**`
-- `tests/check_*.py`, `tests/llm_judge.py`, `tests/test.sh`
-- `golden_answer.json`, `golden_trajectory.json`
-
-**Excluded** (so bot commits don't loop):
-- `tasks/**/eval/**`
-- `tasks/**/tests/synth/**`
+`pull_request_target` fires Auto QC when a `tasks/<label>/` file changes, excluding
+`tasks/_template/**` and `tasks/**/eval/**` (bot output).
 
 ## Manual dispatch
 
-Each stage supports `workflow_dispatch` with a `task_path` input for ad-hoc
-runs:
-
 ```sh
-gh workflow run "Validate Task Structure" -f task_path=tasks/my_task
-gh workflow run "Eval Baseline"           -f task_path=tasks/my_task
-gh workflow run "Rubric Synth"            -f task_path=tasks/my_task
+gh workflow run "Auto QC"        -f task_path=tasks/my_task
+gh workflow run "Eval Baseline"  -f task_path=tasks/my_task
+gh workflow run "Rubric Pipeline" -f task_path=tasks/my_task
 ```
 
-When dispatching manually, downstream stages do NOT auto-fire (workflow_run
-only triggers from real `pull_request_target` events). Dispatch each stage
-explicitly if you want to walk the full chain on a single task.
+Downstream stages do not auto-fire from a manual dispatch (`workflow_run` only
+chains from real `pull_request_target` events).
 
 ## Required secrets (org-level on `mercor-code-envs`)
 
-- `AWS_ROLE_ARN` — assume-role for Secrets Manager (already in use)
-- `code-envs-llm-api-keys` secret in Secrets Manager with keys:
-  - `CODE_ENVS_OPENAI_API_KEY`
-  - `CODE_ENVS_ANTHROPIC_API_KEY`
+- `AWS_ROLE_ARN` — assume-role for Secrets Manager.
+- `code-envs-llm-api-keys` in Secrets Manager with `CODE_ENVS_OPENAI_API_KEY`
+  (and `CODE_ENVS_ANTHROPIC_API_KEY`).
 
-## Adjacent (non-chain) workflows
+## Other workflows
 
-These run in parallel with the chain — they catch concerns the chain doesn't
-address. None gate `Eval Baseline` directly; they fail their own PR check
-when problems are found, and reviewers / branch protection rules decide
-whether to block merge.
-
-### Verifier / golden / determinism — the validity layer
-
-- **`verifier-qc.yml`** — LLM-as-judge (10 dimensions) on `tests/check_*.py`
-  + `tests/test.sh` + (optionally) `tests/llm_judge.py`. Catches over-tight
-  tolerances, missing coverage of instruction-mandated outputs, spurious
-  checks, and "the golden would fail its own verifier". Emits
-  `::warning::`/`::error::` annotations inline on the PR diff plus a
-  per-dimension table in the PR summary.
-
-- **`golden-self-test.yml`** — Runs the actual verifier (`tests/test.sh`)
-  against `solution/` (treating the expert's solution as the agent's
-  output). Hard fail if reward < 0.9. Triggers on changes to verifier code,
-  rubric, solution, environment, or `golden_answer.json` — so a rubric edit
-  alone fires this check **even when eval-baseline doesn't need to rerun**.
-
-- **`determinism-check.yml`** — Runs `solution/solve.sh` twice in the task's
-  docker image, diffs `answer.json` against `task.toml [eval_config].programmatic_tolerance`.
-  Hard fail on diverging fields. Triggers on changes to solution, environment,
-  or data — anywhere non-determinism could enter.
-
-### Existing surrounding workflows
-
-- `instruction-qc.yml` — LLM-as-judge on instruction quality, advisory.
-  No longer posts its own PR comment; its feedback is rolled into the
-  single aggregate comment by `qc-aggregate.yml`.
-- `bootstrap-task.yml` — creates a new task scaffold from `_template`.
-- `paper-screening.yml` — screens the input paper. (Still posts its own
-  rejection comment; can be folded into the aggregate when needed.)
+- `bootstrap-task.yml` — scaffolds a new task from `_template`.
 - `sync-forks.yml` — keeps writer forks aligned with template main.
-
-### Disabled workflows
-
-These remain in `.github/workflows/` with a `.disabled` suffix so GitHub
-Actions does not pick them up. Their content is preserved; rename back to
-`.yml` to re-enable.
-
-- `task-qc.yml.disabled` — superseded by the new chain (`validate-task-structure.yml`
-  does the structure gate; `eval-baseline.yml` runs harbor; the aggregator
-  surfaces the verdict).
-- `central-qc-review.yml.disabled` — disabled per project decision.
-
-## Which check fires on which path
-
-| You changed... | Validate | Eval | Synth | Verifier-QC | Golden | Determinism |
-|---|---|---|---|---|---|---|
-| `instruction.md` | ✅ | ✅ | ✅ | ✅ | — | — |
-| `task.toml` | ✅ | ✅ | ✅ | ✅ | — | — |
-| `data/**` | ✅ | ✅ | ✅ | — | — | ✅ |
-| `environment/**` | ✅ | ✅ | ✅ | — | ✅ | ✅ |
-| `solution/**` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `tests/check_*.py` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| `tests/test.sh` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| `tests/llm_judge.py` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
-| `tests/rubric.json` (expert) | ✅ | ✅ | ✅ | — | ✅ | — |
-| `tests/synth/**` (bot output) | — | — | — | — | — | — |
-| `eval/**` (bot output) | — | — | — | — | — | — |
+- `rubric-synth*.yml.disabled`, `rubric-refinement.yml.disabled` — earlier rubric
+  generation experiments, disabled.

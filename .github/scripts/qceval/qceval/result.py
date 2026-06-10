@@ -1,0 +1,106 @@
+"""Verdicts and the result helpers layers use.
+
+A layer returns a LayerResult, built via check() / checks() / skip(). The engine
+fills layer_name / stage / phase afterward from the registration metadata.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
+
+Verdict = Literal["APPROVE", "NEEDS_REVIEW", "REJECT", "ERROR", "SKIPPED"]
+Severity = Literal["critical", "major", "minor"]
+Stage = Literal["pre", "post"]
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    name: str
+    passed: bool
+    severity: Severity = "major"
+    detail: str = ""
+    fix: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class LayerResult:
+    # layer_name / stage / phase are stamped by the engine after the layer runs.
+    layer_name: str = ""
+    stage: Stage = "pre"
+    phase: str = "static"
+    verdict: Verdict = "ERROR"
+    checks: list[CheckResult] = field(default_factory=list)
+    notes: str = ""
+    error: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        out = asdict(self)
+        out["checks"] = [c.to_dict() for c in self.checks]
+        return out
+
+
+def compute_verdict(items: list[CheckResult]) -> Verdict:
+    if not items:
+        return "ERROR"
+    if any((not c.passed) and c.severity == "critical" for c in items):
+        return "REJECT"
+    if all(c.passed for c in items):
+        return "APPROVE"
+    return "NEEDS_REVIEW"
+
+
+def check(
+    name: str,
+    passed: bool,
+    *,
+    critical: bool = False,
+    detail: str = "",
+    fix: str = "",
+    extra: dict[str, Any] | None = None,
+) -> LayerResult:
+    cr = CheckResult(
+        name=name,
+        passed=passed,
+        severity="critical" if critical else "major",
+        detail=detail,
+        fix=fix,
+    )
+    return LayerResult(verdict=compute_verdict([cr]), checks=[cr], extra=extra or {})
+
+
+def checks(
+    items: list[CheckResult],
+    *,
+    notes: str = "",
+    extra: dict[str, Any] | None = None,
+) -> LayerResult:
+    return LayerResult(
+        verdict=compute_verdict(items),
+        checks=list(items),
+        notes=notes,
+        extra=extra or {},
+    )
+
+
+def ok(name: str, detail: str = "") -> CheckResult:
+    return CheckResult(name=name, passed=True, detail=detail)
+
+
+def fail(name: str, *, fix: str, critical: bool = False, detail: str = "") -> CheckResult:
+    return CheckResult(
+        name=name, passed=False,
+        severity="critical" if critical else "major",
+        detail=detail, fix=fix,
+    )
+
+
+def skip(reason: str) -> LayerResult:
+    return LayerResult(verdict="SKIPPED", notes=reason)
+
+
+def error(message: str) -> LayerResult:
+    return LayerResult(verdict="ERROR", error=message)

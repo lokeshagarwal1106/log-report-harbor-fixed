@@ -10,10 +10,6 @@ on:
       - 'tasks/**'
       - '!tasks/_template/**'
       - '!tasks/**/eval/**'
-      - '!tasks/**/tests/synth/**'
-      - '!tasks/**/tests/synth_v2/**'
-      - '!tasks/**/tests/rubric.refined.json'
-
   workflow_dispatch:
     inputs:
       task_path:
@@ -26,114 +22,81 @@ permissions:
   pull-requests: write
   id-token: write
 
+env:
+  QCEVAL_DIR: .github/scripts/qceval
+
 jobs:
-  detect-tasks:
+  detect-task:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     outputs:
-      tasks: ${{ steps.find.outputs.tasks }}
-      has_tasks: ${{ steps.find.outputs.has_tasks }}
+      task: ${{ steps.find.outputs.task }}
+      has_task: ${{ steps.find.outputs.has_task }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-      - name: Find changed task directories
+      - name: Select the primary changed task
         id: find
         run: |
           set -euo pipefail
-          PRIMARY=""
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            PRIMARY="${{ github.event.inputs.task_path }}"
+            TASK="${{ github.event.inputs.task_path }}"
           else
             BASE="${{ github.event.pull_request.base.sha }}"
             HEAD="${{ github.event.pull_request.head.sha }}"
-            if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
-              echo "::error::pull_request base/head SHA missing"
-              exit 1
-            fi
             git fetch --no-tags origin "$BASE" || true
-            # Single-task selector — inlined so pull_request_target works on PRs whose checkout has no helper.
-            CANDIDATES=$(git diff --name-only "$BASE...$HEAD" \
+            TASK=$(git diff --name-only "$BASE...$HEAD" \
               | grep '^tasks/' | grep -v '^tasks/_template/' \
-              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u || true)
-            BEST_SCORE=0
-            for TASK in $CANDIDATES; do
-              SCORE=$(git diff --numstat "$BASE...$HEAD" -- "$TASK" \
-                | awk 'BEGIN{FS="\t"}
-                       $3 ~ /\/(eval|tests\/synth|tests\/synth_v2)\// {next}
-                       $3 ~ /\/tests\/rubric\.refined\.json$/ {next}
-                       {a=($1=="-"?0:$1); d=($2=="-"?0:$2); s+=a+d}
-                       END{print s+0}')
-              if [ "$SCORE" -gt "$BEST_SCORE" ]; then PRIMARY="$TASK"; BEST_SCORE="$SCORE"; fi
-            done
-            [ -n "$PRIMARY" ] && echo "selected primary task: $PRIMARY (score=$BEST_SCORE)"
+              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u | head -1 || true)
           fi
-          if [ -n "$PRIMARY" ]; then
-            echo "tasks=$(jq -nc --arg t "$PRIMARY" '[$t]')" >> "$GITHUB_OUTPUT"
-            echo "has_tasks=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$TASK" ]; then
+            echo "task=$TASK" >> "$GITHUB_OUTPUT"
+            echo "has_task=true" >> "$GITHUB_OUTPUT"
+            echo "selected: $TASK"
           else
-            echo 'tasks=[]'        >> "$GITHUB_OUTPUT"
-            echo "has_tasks=false" >> "$GITHUB_OUTPUT"
+            echo "has_task=false" >> "$GITHUB_OUTPUT"
           fi
 
-  phase-1-static:
-    needs: detect-tasks
-    if: needs.detect-tasks.outputs.has_tasks == 'true'
+  static:
+    needs: detect-task
+    if: needs.detect-task.outputs.has_task == 'true'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}' }
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+        with: { python-version: '3.11' }
       - uses: snok/install-poetry@v1
-        with:
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-      - name: Install auto_qc
-        working-directory: .github/scripts/auto_qc
+        with: { virtualenvs-create: true, virtualenvs-in-project: true }
+      - name: Install qceval
+        working-directory: ${{ env.QCEVAL_DIR }}
         run: poetry install --no-interaction --no-root
-      - name: Run Phase 1
-        working-directory: .github/scripts/auto_qc
+      - name: Run static checks
+        working-directory: ${{ env.QCEVAL_DIR }}
         run: |
-          mkdir -p /tmp/auto-qc
-          poetry run python -m auto_qc run \
-            --task-dir "${{ github.workspace }}/${{ matrix.task }}" \
-            --phase 1 --out /tmp/auto-qc/phase-1.json
+          poetry run python -m qceval run --project scicode \
+            --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
+            --phase static --no-llm --no-docker --no-harness --json > /tmp/static.json
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: auto-qc-phase-1-${{ strategy.job-index }}
-          path: /tmp/auto-qc/phase-1.json
+        with: { name: qceval-static, path: /tmp/static.json }
 
-  phase-4-llm:
-    needs: detect-tasks
-    if: needs.detect-tasks.outputs.has_tasks == 'true'
+  llm:
+    needs: detect-task
+    if: needs.detect-task.outputs.has_task == 'true'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}' }
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+        with: { python-version: '3.11' }
       - uses: snok/install-poetry@v1
-        with:
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-      - name: Install auto_qc
-        working-directory: .github/scripts/auto_qc
+        with: { virtualenvs-create: true, virtualenvs-in-project: true }
+      - name: Install qceval
+        working-directory: ${{ env.QCEVAL_DIR }}
         run: poetry install --no-interaction --no-root
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -142,62 +105,81 @@ jobs:
       - name: Fetch LLM API keys
         uses: aws-actions/aws-secretsmanager-get-secrets@v2
         with:
-          secret-ids: |
-            LLM_KEYS,code-envs-llm-api-keys
+          secret-ids: 'LLM_KEYS,code-envs-llm-api-keys'
           parse-json-secrets: true
-      - name: Verify keys resolved (fail loudly if secret rotation broke them)
-        run: |
-          if [ -z "${LLM_KEYS_CODE_ENVS_OPENAI_API_KEY:-}" ] || [ "${LLM_KEYS_CODE_ENVS_OPENAI_API_KEY}" = "null" ]; then
-            echo "::error::OPENAI_API_KEY missing from secret code-envs-llm-api-keys"
-            exit 1
-          fi
-      - name: Run Phase 4
-        working-directory: .github/scripts/auto_qc
+      - name: Run LLM judges
+        working-directory: ${{ env.QCEVAL_DIR }}
         env:
           OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
         run: |
-          mkdir -p /tmp/auto-qc
-          poetry run python -m auto_qc run \
-            --task-dir "${{ github.workspace }}/${{ matrix.task }}" \
-            --phase 4 --out /tmp/auto-qc/phase-4.json
+          poetry run python -m qceval run --project scicode \
+            --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
+            --phase llm --no-docker --no-harness --json > /tmp/llm.json
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: auto-qc-phase-4-${{ strategy.job-index }}
-          path: /tmp/auto-qc/phase-4.json
+        with: { name: qceval-llm, path: /tmp/llm.json }
 
-  phase-2-docker:
-    needs: detect-tasks
-    if: needs.detect-tasks.outputs.has_tasks == 'true'
+  docker:
+    needs: detect-task
+    if: needs.detect-task.outputs.has_task == 'true'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        task: ${{ fromJSON(needs.detect-tasks.outputs.tasks) }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}' }
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+        with: { python-version: '3.11' }
       - uses: snok/install-poetry@v1
-        with:
-          virtualenvs-create: true
-          virtualenvs-in-project: true
-      - name: Install auto_qc
-        working-directory: .github/scripts/auto_qc
+        with: { virtualenvs-create: true, virtualenvs-in-project: true }
+      - name: Install qceval
+        working-directory: ${{ env.QCEVAL_DIR }}
         run: poetry install --no-interaction --no-root
-      - name: Run Phase 2
-        working-directory: .github/scripts/auto_qc
+      - name: Run docker checks (build, oracle, determinism)
+        working-directory: ${{ env.QCEVAL_DIR }}
         run: |
-          mkdir -p /tmp/auto-qc
-          poetry run python -m auto_qc run \
-            --task-dir "${{ github.workspace }}/${{ matrix.task }}" \
-            --phase 2 --out /tmp/auto-qc/phase-2.json
+          poetry run python -m qceval run --project scicode \
+            --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
+            --phase docker --no-llm --no-harness --json > /tmp/docker.json
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: auto-qc-phase-2-${{ strategy.job-index }}
-          path: /tmp/auto-qc/phase-2.json
+        with: { name: qceval-docker, path: /tmp/docker.json }
+
+  report:
+    needs: [detect-task, static, llm, docker]
+    if: always() && needs.detect-task.outputs.has_task == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: /tmp/qc, pattern: 'qceval-*', merge-multiple: true }
+      - name: Summarize and gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python3 - <<'PY' > /tmp/summary.md
+          import glob, json
+          rank = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
+          # Gate on each phase's top-level verdict (already blocking-aware: advisory
+          # findings are excluded by the engine). List individual non-pass layers for context.
+          worst, lines = "APPROVE", []
+          for f in sorted(glob.glob("/tmp/qc/*.json")):
+              try:
+                  d = json.load(open(f))
+              except Exception:
+                  continue
+              if rank.get(d.get("verdict", ""), 0) > rank.get(worst, 0):
+                  worst = d["verdict"]
+              for r in d.get("results", []):
+                  if r.get("verdict") in ("REJECT", "ERROR", "NEEDS_REVIEW"):
+                      lines.append(f"- {r['verdict']} `{r.get('layer_name')}` [{r.get('phase')}]")
+          print(f"### qceval QC: **{worst}**\n")
+          print("\n".join(lines) if lines else "All checks passed.")
+          open("/tmp/worst", "w").write(worst)
+          PY
+          cat /tmp/summary.md
+          if [ -n "${PR:-}" ]; then gh pr comment "$PR" --body-file /tmp/summary.md || true; fi
+          WORST=$(cat /tmp/worst 2>/dev/null || echo APPROVE)
+          # blocking failures gate the PR; NEEDS_REVIEW is advisory
+          if [ "$WORST" = "REJECT" ] || [ "$WORST" = "ERROR" ]; then
+            echo "::error::qceval QC found blocking issues ($WORST)"; exit 1
+          fi

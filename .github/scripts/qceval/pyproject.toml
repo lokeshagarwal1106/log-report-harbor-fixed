@@ -1,0 +1,16 @@
+[tool.poetry]
+name = "qceval"
+version = "0.1.0"
+description = "Project-agnostic QC engine; the SciCode checks live in projects/scicode."
+authors = ["Code Envs"]
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+openai = ">=1.40"
+anthropic = ">=0.40"
+pillow = ">=10.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
