@@ -17,9 +17,9 @@ on:
         required: true
         type: string
 
+# pull-requests: write is not needed: qc-aggregate.yml owns the PR comment.
 permissions:
   contents: read
-  pull-requests: write
   id-token: write
 
 env:
@@ -76,9 +76,11 @@ jobs:
       - name: Run static checks
         working-directory: ${{ env.QCEVAL_DIR }}
         run: |
+          # `|| true`: a non-APPROVE verdict exits non-zero by design; the phase job
+          # only captures results, the report job is the single gate.
           poetry run python -m qceval run --project scicode \
             --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
-            --phase static --no-llm --no-docker --no-harness --json > /tmp/static.json
+            --phase static --no-llm --no-docker --no-harness --json > /tmp/static.json || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: qceval-static, path: /tmp/static.json }
@@ -114,7 +116,7 @@ jobs:
         run: |
           poetry run python -m qceval run --project scicode \
             --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
-            --phase llm --no-docker --no-harness --json > /tmp/llm.json
+            --phase llm --no-docker --no-harness --json > /tmp/llm.json || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: qceval-llm, path: /tmp/llm.json }
@@ -129,17 +131,32 @@ jobs:
         with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}' }
       - uses: actions/setup-python@v5
         with: { python-version: '3.11' }
+      - uses: docker/setup-buildx-action@v3
       - uses: snok/install-poetry@v1
         with: { virtualenvs-create: true, virtualenvs-in-project: true }
       - name: Install qceval
         working-directory: ${{ env.QCEVAL_DIR }}
         run: poetry install --no-interaction --no-root
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Fetch LLM API keys
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: 'LLM_KEYS,code-envs-llm-api-keys'
+          parse-json-secrets: true
       - name: Run docker checks (build, oracle, determinism)
         working-directory: ${{ env.QCEVAL_DIR }}
+        # The oracle runs the real verifier (test.sh -> llm_judge.py) inside the image,
+        # which needs the judge keys; qceval forwards them into the container.
+        env:
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
         run: |
           poetry run python -m qceval run --project scicode \
             --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
-            --phase docker --no-llm --no-harness --json > /tmp/docker.json
+            --phase docker --no-llm --no-harness --json > /tmp/docker.json || true
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: qceval-docker, path: /tmp/docker.json }
@@ -149,36 +166,26 @@ jobs:
     if: always() && needs.detect-task.outputs.has_task == 'true'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}' }
       - uses: actions/download-artifact@v4
         with: { path: /tmp/qc, pattern: 'qceval-*', merge-multiple: true }
-      - name: Summarize and gate
+      - name: Gate on blocking verdicts
+        # The sticky PR comment is owned by qc-aggregate.yml (it re-renders after each
+        # downstream stage); this job only writes the run summary and gates the chain.
+        # --expect makes a crashed phase (missing/unparseable artifact) gate as ERROR
+        # instead of silently dropping out of the aggregation.
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          TASK: ${{ needs.detect-task.outputs.task }}
         run: |
-          python3 - <<'PY' > /tmp/summary.md
-          import glob, json
-          rank = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
-          # Gate on each phase's top-level verdict (already blocking-aware: advisory
-          # findings are excluded by the engine). List individual non-pass layers for context.
-          worst, lines = "APPROVE", []
-          for f in sorted(glob.glob("/tmp/qc/*.json")):
-              try:
-                  d = json.load(open(f))
-              except Exception:
-                  continue
-              if rank.get(d.get("verdict", ""), 0) > rank.get(worst, 0):
-                  worst = d["verdict"]
-              for r in d.get("results", []):
-                  if r.get("verdict") in ("REJECT", "ERROR", "NEEDS_REVIEW"):
-                      lines.append(f"- {r['verdict']} `{r.get('layer_name')}` [{r.get('phase')}]")
-          print(f"### qceval QC: **{worst}**\n")
-          print("\n".join(lines) if lines else "All checks passed.")
-          open("/tmp/worst", "w").write(worst)
-          PY
-          cat /tmp/summary.md
-          if [ -n "${PR:-}" ]; then gh pr comment "$PR" --body-file /tmp/summary.md || true; fi
-          WORST=$(cat /tmp/worst 2>/dev/null || echo APPROVE)
+          set -euo pipefail
+          python3 .github/scripts/qceval/render_report.py /tmp/qc "$TASK" \
+            --pending eval,rubric --expect static,llm,docker > /tmp/summary.md
+          cat /tmp/summary.md >> "$GITHUB_STEP_SUMMARY"
+          WORST=$(sed -n 's/^<!-- worst:\(.*\) -->$/\1/p' /tmp/summary.md)
+          if [ -z "$WORST" ]; then
+            echo "::error::renderer produced no verdict marker"; exit 1
+          fi
           # blocking failures gate the PR; NEEDS_REVIEW is advisory
           if [ "$WORST" = "REJECT" ] || [ "$WORST" = "ERROR" ]; then
             echo "::error::qceval QC found blocking issues ($WORST)"; exit 1

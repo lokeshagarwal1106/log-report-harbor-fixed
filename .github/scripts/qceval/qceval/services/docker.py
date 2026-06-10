@@ -54,10 +54,15 @@ class DockerService:
         return self._run(cmd)
 
     def run(self, tag: str, command: str, *, mounts: list[str] | None = None,
-            workdir: str | None = None, network: bool = True) -> CmdResult:
+            workdir: str | None = None, network: bool = True,
+            env: list[str] | None = None) -> CmdResult:
         cmd = ["docker", "run", "--rm"]
         for m in mounts or []:
             cmd += ["-v", m]
+        # `-e KEY` (no value) forwards the host env var into the container. The
+        # in-container verifier (test.sh -> llm_judge.py) needs ANTHROPIC/OPENAI keys.
+        for k in env or []:
+            cmd += ["-e", k]
         if workdir:
             cmd += ["-w", workdir]
         if not network:

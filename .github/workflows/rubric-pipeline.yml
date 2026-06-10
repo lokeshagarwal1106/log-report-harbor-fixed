@@ -10,6 +10,13 @@ on:
         description: 'Path to a single task directory (e.g. tasks/my_task)'
         required: true
         type: string
+  # External tasking platform: POST /repos/<owner>/<repo>/dispatches with
+  # {"event_type": "rubric-pipeline", "client_payload": {...}}. The payload carries
+  # the task content inline (or by url) instead of pointing at committed files —
+  # schema documented in .github/scripts/rubric_pipeline/payload_to_task.py.
+  # Handled by the from-payload job below; the PR-chain jobs skip on this event.
+  repository_dispatch:
+    types: [rubric-pipeline]
 
 permissions:
   contents: write
@@ -342,3 +349,115 @@ jobs:
             ${{ matrix.task }}/tests/synth_v2/calibrate_analysis.json
             ${{ matrix.task }}/tests/synth_v2/run.log
             ${{ matrix.task }}/tests/synth_v2/writer_feedback.md
+
+  # External-platform entrypoint: repository_dispatch with a JSON client_payload
+  # instead of committed task files. Materializes the payload into the task layout,
+  # runs the same pipeline, returns results as an artifact and (optionally) a
+  # callback POST. The PR-chain jobs above skip on this event.
+  from-payload:
+    if: github.event_name == 'repository_dispatch'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 60
+    # Least privilege: this job handles an externally-supplied payload. It never
+    # pushes or comments, so drop the workflow-level contents/pull-requests write.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Materialize the payload into a task dir
+        id: mat
+        env:
+          PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PAYLOAD" > /tmp/payload.json
+          TASK_DIR=$(python3 .github/scripts/rubric_pipeline/payload_to_task.py /tmp/payload.json /tmp/ext)
+          echo "task_dir=$TASK_DIR" >> "$GITHUB_OUTPUT"
+          # validated id for the artifact name (raw payload task_id may not be
+          # artifact-name-safe, and this step may have failed before validating)
+          echo "task_id=$(basename "$TASK_DIR")" >> "$GITHUB_OUTPUT"
+          echo "materialized: $TASK_DIR"
+          find /tmp/ext -type f | head -40
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: snok/install-poetry@v1
+        with:
+          virtualenvs-create: true
+          virtualenvs-in-project: true
+      - name: Install rubric_pipeline + pdf extra
+        working-directory: .github/scripts/rubric_pipeline
+        run: poetry install --no-interaction --no-root --with pdf
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Fetch LLM API keys
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            LLM_KEYS,code-envs-llm-api-keys
+          parse-json-secrets: true
+      - name: Export ANTHROPIC_API_KEY (fail loudly if secret rotation broke it)
+        run: |
+          if [ -z "${LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY:-}" ] || [ "${LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY}" = "null" ]; then
+            echo "::error::ANTHROPIC_API_KEY missing from secret code-envs-llm-api-keys"
+            exit 1
+          fi
+          echo "ANTHROPIC_API_KEY=$LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY" >> "$GITHUB_ENV"
+
+      - name: Run rubric_pipeline
+        id: run
+        working-directory: .github/scripts/rubric_pipeline
+        env:
+          TASK_DIR: ${{ steps.mat.outputs.task_dir }}
+          STOP_AFTER: ${{ github.event.client_payload.stop_after }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ext/out
+          ARGS=("$TASK_DIR" --out /tmp/ext/out)
+          [ -n "${STOP_AFTER:-}" ] && ARGS+=(--stop-after "$STOP_AFTER")
+          poetry run python -m rubric_pipeline "${ARGS[@]}"
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rubric-payload-${{ steps.mat.outputs.task_id || 'invalid' }}-${{ github.run_id }}
+          path: /tmp/ext/out/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Callback (optional)
+        if: always() && github.event.client_payload.callback_url != ''
+        env:
+          CALLBACK_URL: ${{ github.event.client_payload.callback_url }}
+          TASK_ID: ${{ github.event.client_payload.task_id }}
+          OUTCOME: ${{ steps.run.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          out = {
+              "task_id": os.environ.get("TASK_ID", ""),
+              "status": os.environ.get("OUTCOME", "unknown"),
+              "run_url": os.environ.get("RUN_URL", ""),
+          }
+          for name in ("rubric.final.json", "calibrate_analysis.json"):
+              p = f"/tmp/ext/out/{name}"
+              try:
+                  out[name.replace(".json", "").replace(".", "_")] = json.load(open(p))
+              except Exception:
+                  pass
+          req = urllib.request.Request(
+              os.environ["CALLBACK_URL"],
+              data=json.dumps(out).encode(),
+              headers={"Content-Type": "application/json"},
+              method="POST")
+          urllib.request.urlopen(req, timeout=60)
+          print("callback delivered")
+          PY

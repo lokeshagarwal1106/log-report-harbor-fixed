@@ -19,25 +19,43 @@ def _prompt(ctx: Context, *candidates: str) -> str | None:
     return None
 
 
+# The full instruction-QC rubric (19 SC dimensions) lives in prompts/instruction/default.md.
+# Critical here is a conservative blocking core: the rest score and surface as advisory
+# (the old standalone instruction-QC was advisory-only). figure_vs_image is excluded
+# because we do not attach solution images to the judge.
+_INSTRUCTION_DIMS = [
+    "prompt_data_alignment", "data_integrity", "data_completeness", "task_type_fit",
+    "scientific_framing", "input_visibility", "execution_feasibility",
+    "deliverable_specifications", "prompt_grader_alignment", "determinism",
+    "has_scientific_work", "no_information_leakage", "internal_consistency",
+    "offline_self_containment", "scientific_novelty", "deliverable_completeness",
+    "source_accessibility", "science_dominates_compliance", "scope_vs_requirements",
+]
+_INSTRUCTION_CRITICAL = {
+    "scientific_framing", "deliverable_specifications", "execution_feasibility",
+    "internal_consistency", "scope_vs_requirements",
+}
+
+
 @layer(phase="llm", blocking=True)
 def instruction_quality(ctx: Context) -> LayerResult:
-    """Instruction is clear, self-contained, sound, and matches the data. We do not
-    judge it against task.toml (generator-owned); type-appropriateness is covered by
-    the deterministic per-type layers in tasktype.py."""
-    tt = ctx.task.task_type or "default"
-    prompt = _prompt(ctx, f"instruction/{tt}.md", "instruction/default.md")
+    """Full instruction QC: the 19-dimension SciCode rubric (data alignment, framing,
+    deliverable contract, leakage, determinism, consistency, scope, novelty, ...),
+    grounded in instruction.md + task.toml + browsing_sources + the data inventory."""
+    prompt = _prompt(ctx, "instruction/default.md")
     if prompt is None:
-        return skip("no instruction prompt for this project/type")
+        return skip("no instruction prompt")
     return llm_judge(
         ctx,
         prompt=prompt,
         targets={
             "instruction": ctx.task.instruction,
+            "task_toml": ctx.task.toml_text,
+            "browsing_sources": ctx.task.text("browsing_sources.md"),
             "data_inventory": ctx.task.data_inventory(),
         },
-        dimensions=["clarity", "self_containment", "scientific_soundness",
-                    "data_consistency"],
-        critical={"scientific_soundness", "data_consistency"},
+        dimensions=_INSTRUCTION_DIMS,
+        critical=_INSTRUCTION_CRITICAL,
         pass_at=7,
     )
 
@@ -69,14 +87,29 @@ def source_suitability(ctx: Context) -> LayerResult:
     )
 
 
+# Full verifier-QC rubric (10 dimensions A-J) in prompts/verifier/default.md. Critical
+# dimensions (a score below pass_at=7 rejects) are A, C, G, J per the rubric.
+_VERIFIER_DIMS = [
+    "A_coverage_of_required_outputs", "B_no_duplicate_checks", "C_tolerance_reasonableness",
+    "D_critical_checks_load_bearing", "E_calibrated_to_complexity", "F_within_task_scope",
+    "G_golden_solution_passes", "H_determinism", "I_discriminating_power",
+    "J_anchored_to_real_schema",
+]
+_VERIFIER_CRITICAL = {
+    "A_coverage_of_required_outputs", "C_tolerance_reasonableness",
+    "G_golden_solution_passes", "J_anchored_to_real_schema",
+}
+
+
 @layer(phase="llm", blocking=True)
 def tasktype_verifier(ctx: Context) -> LayerResult:
-    """The verifier respects the task type's policy (e.g. lit-synth prog ≤ cap;
-    error-diag executes the patch + has a hidden case). Prompt is per task type."""
-    tt = ctx.task.task_type or "default"
-    prompt = _prompt(ctx, f"verifier/{tt}.md", "verifier/default.md")
+    """Full verifier QC: the 10-dimension rubric (coverage, tolerances, load-bearing
+    critical checks, scope, golden-passes, determinism, discriminating power, schema
+    anchoring), grounded in the tests + rubric + instruction + golden material (the
+    golden writeup and answer.json ground the golden-passes dimension)."""
+    prompt = _prompt(ctx, "verifier/default.md")
     if prompt is None:
-        return skip("no verifier prompt for this project/type")
+        return skip("no verifier prompt")
     tests = {p.name: p.read_text(encoding="utf-8", errors="ignore")[:8000]
              for p in ctx.task.files("tests/*.py", "tests/*.sh")}
     return llm_judge(
@@ -84,11 +117,14 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
         prompt=prompt,
         targets={
             "instruction": ctx.task.instruction,
+            "task_toml": ctx.task.toml_text,
+            "golden_solution": (ctx.task.text("golden_solution.md") or "")[:8000] or None,
+            "answer_json": ctx.task.text("solution/answer.json"),
             "tests": tests,
             "rubric": ctx.task.rubric,
         },
-        dimensions=["coverage", "no_overfit", "type_policy_respected", "discriminating"],
-        critical={"type_policy_respected"},
+        dimensions=_VERIFIER_DIMS,
+        critical=_VERIFIER_CRITICAL,
         pass_at=7,
     )
 
@@ -131,6 +167,17 @@ def instruction_captures_novelty(ctx: Context) -> LayerResult:
     reviewer-only provenance (browsing_sources.md + golden_solution.md). Restricted to
     task types where reproducing the paper's method is the goal."""
     t = ctx.task
+    # Novelty only applies to paper/repo-sourced tasks. Expert-designed synthetic
+    # benchmarks (dataset/expert sources) have no source paper whose "central novelty"
+    # to reproduce, so the concept does not apply and we skip rather than false-REJECT.
+    stype = None
+    if ctx.adapter is not None and hasattr(ctx.adapter, "classify_source_type"):
+        try:
+            stype = ctx.adapter.classify_source_type(t)
+        except Exception:
+            stype = None
+    if stype in ("dataset", "expert"):
+        return skip(f"source type {stype!r} has no source paper; novelty not applicable")
     bs = t.text("browsing_sources.md")
     gs = t.text("golden_solution.md")
     if not (bs or gs):

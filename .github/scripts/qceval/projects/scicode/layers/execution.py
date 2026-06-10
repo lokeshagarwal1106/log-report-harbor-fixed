@@ -70,7 +70,9 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
         data = base / "environment" / "data"
         if data.is_dir():
             mounts.append(f"{data}:{mp.get('data', '/home/agent/data')}:ro")
-        ctx.docker.run(tag, f"bash {tests_c}/test.sh", mounts=mounts)
+        # The canonical test.sh runs llm_judge.py in-container, which needs the keys.
+        ctx.docker.run(tag, f"bash {tests_c}/test.sh", mounts=mounts,
+                       env=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
         rt = logs / "reward.txt"
         if rt.exists():
             try:
@@ -83,26 +85,28 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
 # --------------------------------------------------------------------------- #
 @layer(phase="docker", blocking=True)
 def build_reproducible(ctx: Context) -> LayerResult:
-    """Image builds standalone from a clean context, on each arch, with no network."""
+    """The task image builds from environment/. SciCode Dockerfiles pip-install at
+    build time, so the build needs network; we build on the host arch by default.
+    Set manifest extra.build_archs to a list to force specific platforms (needs buildx)."""
     t = ctx.task
     cdir = _ctx_dir(t)
     if not (cdir / "Dockerfile").exists():
         return skip("no Dockerfile")
-    archs = ctx.manifest.extra.get("build_archs", ["linux/arm64", "linux/amd64"])
+    archs = ctx.manifest.extra.get("build_archs") or [None]  # None = host platform
     items: list[CheckResult] = []
     last_ok_tag = None
     for arch in archs:
-        tag = safe_tag(f"qceval-{t.dir.name}-{arch.split('/')[-1]}")
-        res = ctx.docker.build(cdir, tag=tag, platform=arch, network=False)
+        suffix = arch.split("/")[-1] if arch else "host"
+        tag = safe_tag(f"qceval-{t.dir.name}-{suffix}")
+        res = ctx.docker.build(cdir, tag=tag, platform=arch)
         if res.ok:
             last_ok_tag = tag
         items.append(CheckResult(
-            f"builds_{arch}", res.ok, severity="critical",
-            detail=(res.stderr or res.stdout)[-300:] if not res.ok else "ok",
-            fix="image must build standalone, no network, on this arch",
+            f"builds_{suffix}", res.ok, severity="critical",
+            detail=(res.stderr or res.stdout)[-400:] if not res.ok else "ok",
+            fix="image must build from environment/ on this platform",
         ))
-    # share a built image with the downstream docker layers (avoids rebuild + the
-    # old guessed-tag coupling)
+    # share a built image with the downstream docker layers (avoids rebuild)
     if last_ok_tag is not None:
         ctx.cache[("image", t.dir.name)] = last_ok_tag
     return checks(items)
@@ -146,30 +150,36 @@ def solution_docker(ctx: Context) -> LayerResult:
 
 @layer(phase="docker", blocking=True)
 def oracle_bidirectional(ctx: Context) -> LayerResult:
-    """Golden solution → reward 1.0 AND a broken/no-op solution → reward 0.0,
-    run in the image with prod-equivalent mounts. The keystone layer."""
+    """The golden scores high (>= golden_min) AND a no-op scores low (<= broken_max),
+    run in the image with prod-equivalent mounts and the canonical test.sh. SciCode
+    rewards are weighted (0.30 programmatic + 0.70 judge), so the golden is not expected
+    to hit exactly 1.0; the bar is the same >= 0.9 the old golden self-test used."""
     t = ctx.task
     if not (t.dir / "solution").is_dir():
         return skip("no solution/ to validate")
     tag = _image(ctx, t)
     if tag is None:
         return skip("image did not build")
+    gmin = float(ctx.manifest.extra.get("golden_min_reward", 0.9))
+    bmax = float(ctx.manifest.extra.get("broken_max_reward", 0.3))
 
     golden = _run_verifier(ctx, tag, t, t.dir / "solution")
-    items = [CheckResult("golden_scores_1", golden == 1.0, severity="critical",
-                         detail=f"golden reward={golden}",
-                         fix="golden must pass its own verifier (reward 1.0)")]
+    items = [CheckResult("golden_passes", golden is not None and golden >= gmin,
+                         severity="critical",
+                         detail=f"golden reward={golden} (need >= {gmin})",
+                         fix="golden must pass its own verifier; check tolerances, rubric, and that the in-container judge keys are set")]
 
     # broken direction needs a project adapter to make a no-op/reverted variant
     if ctx.adapter is not None and hasattr(ctx.adapter, "mutate_solution"):
         try:
             broken_dir = Path(ctx.adapter.mutate_solution(t.dir))
             broken = _run_verifier(ctx, tag, t, broken_dir)
-            items.append(CheckResult("broken_scores_0", broken == 0.0, severity="critical",
-                                     detail=f"broken reward={broken}",
-                                     fix="a no-op solution must score 0 (verifier must discriminate)"))
+            items.append(CheckResult("broken_fails", broken is not None and broken <= bmax,
+                                     severity="critical",
+                                     detail=f"broken reward={broken} (need <= {bmax})",
+                                     fix="a no-op solution must score low (verifier must discriminate)"))
         except Exception as e:
-            items.append(CheckResult("broken_scores_0", False,
+            items.append(CheckResult("broken_fails", False,
                                      detail=f"mutate_solution failed: {e}",
                                      fix="adapter.mutate_solution must yield a broken variant dir"))
     else:

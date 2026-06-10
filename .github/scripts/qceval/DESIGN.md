@@ -60,7 +60,7 @@ layers review the expert-authored task design and behavior.
 ```
 
 The full per-layer catalog (what each check does, what it catches, why) lives in
-`scicode-qc-layer-reference.md`.
+`scicode-qc-layer-reference.md` in the QC working repo (not vendored here).
 
 ---
 
@@ -141,10 +141,10 @@ LLM layers are thin wrappers over `helpers.llm_judge`:
 ```python
 return llm_judge(
     ctx,
-    prompt=ctx.prompt("instruction/end_to_end.md"),
+    prompt=ctx.prompt("instruction/default.md"),
     targets={"instruction": ctx.task.instruction, "data_inventory": ctx.task.data_inventory()},
-    dimensions=["clarity", "scientific_soundness", "data_consistency"],
-    critical={"scientific_soundness", "data_consistency"},
+    dimensions=["scientific_framing", "internal_consistency", ...],   # see llm_judges.py
+    critical={"scientific_framing", "internal_consistency"},
     pass_at=7,
 )
 ```
@@ -223,7 +223,7 @@ an `adapter.py` if you need hooks, a `layers/` package, and `prompts/`. Run with
 Optional project hooks the engine calls if present:
 - `classify_source_type(task) -> str` selects which `sourcing/<type>.md` prompt to use.
 - `mutate_solution(task_dir) -> Path` builds the degraded no-op variant for the bidirectional
-  oracle (must score 0.0).
+  oracle (must score <= broken_max_reward, default 0.3; the golden bar is >= 0.9).
 
 ---
 
@@ -261,9 +261,11 @@ One workflow, named **Auto QC**, with these jobs:
 - **llm**: assumes the AWS role, pulls `code-envs-llm-api-keys` from Secrets Manager, sets
   `OPENAI_API_KEY`, then `qceval run --phase llm`.
 - **docker**: `qceval run --phase docker` (the runner has Docker).
-- **report**: downloads the three phase JSON artifacts, aggregates the top-level verdict,
-  posts/updates a PR comment, and **exits 1 on a blocking verdict** (REJECT/ERROR). This is
-  the gate; NEEDS_REVIEW is advisory.
+- **report**: downloads the three phase JSON artifacts, aggregates the top-level verdict
+  into the run summary, and **exits 1 on a blocking verdict** (REJECT/ERROR). This is the
+  gate; NEEDS_REVIEW is advisory. The sticky PR comment is owned by `qc-aggregate.yml`,
+  which re-renders after Auto QC, Eval Baseline, and Rubric Pipeline complete (folding in
+  eval rewards and rubric state from the PR head).
 
 Each phase job is `continue-on-error: true` (so one phase failing does not cancel the others);
 `report` is the single gate.
@@ -313,7 +315,7 @@ jobs:
 runs `--phase docker`. Each file becomes its own PR check, so reviewers see static/llm/docker
 status separately.
 
-Trade-off: you lose the single aggregated PR comment and the single pass/fail gate. If you
+Trade-off: you lose the single pass/fail gate (the sticky comment already lives in qc-aggregate.yml, which would keep working). If you
 want them back, keep a small `report` workflow that triggers on `workflow_run` of the three
 phase workflows and aggregates their artifacts.
 

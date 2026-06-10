@@ -32,9 +32,14 @@ task_types = [
 # excluded: scicode tasks legitimately discuss those models in their science prose.
 attribution_terms = ["terminus", "atif.ai", "__swegen"]
 
-# engine.extra (read by build_reproducible + scicode layers)
-build_archs = ["linux/arm64", "linux/amd64"]
+# engine.extra (read by build_reproducible + scicode layers).
+# build_archs intentionally unset: build on the host arch. Cross-arch builds need
+# QEMU on the runner; opt in by setting e.g. build_archs = ["linux/amd64"].
 base_images = ["python:3.11-slim"]
+# oracle thresholds: scicode rewards are 0.30*programmatic + 0.70*judge, so the
+# golden lands near but not at 1.0 (same >=0.9 bar the old golden self-test used).
+golden_min_reward = 0.9
+broken_max_reward = 0.3
 require_anthropic_in_image = true
 # figures are conditional for code_generation and error_diagnosis per the per-type specs
 figures_required_except = ["code_generation", "error_diagnosis"]

@@ -1,0 +1,168 @@
+name: QC Aggregate
+
+# One sticky PR comment per task PR, re-rendered after each pipeline stage:
+#   Auto QC        -> autoqc verdicts; eval + rubric marked re-run pending
+#   Eval Baseline  -> fresh eval rewards folded in; rubric marked pending
+#   Rubric Pipeline-> everything fresh
+# The renderer (.github/scripts/qceval/render_report.py) reads the Auto QC phase
+# artifacts plus the eval/ and tests/ state committed on the PR head.
+
+# Per-run group: 2nd/3rd-hop triggers report head_branch="main", so a branch-keyed
+# group would collide across PRs. Updates are idempotent (PATCH the same comment),
+# so concurrent runs are safe; last writer wins.
+concurrency:
+  group: qc-aggregate-${{ github.run_id }}
+  cancel-in-progress: false
+
+on:
+  workflow_run:
+    workflows: ["Auto QC", "Eval Baseline", "Rubric Pipeline"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+
+jobs:
+  aggregate:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Resolve PR for this run
+        id: pr
+        # workflow_run context degrades down the chain: for Eval Baseline (2nd hop)
+        # and Rubric Pipeline (3rd hop) triggers, head_sha/head_branch point at main,
+        # not the PR (see rubric-pipeline.yml detect-tasks). Recovery, in order:
+        #   1. Auto QC trigger: head_sha is the PR head -> commits/<sha>/pulls.
+        #   2. Eval Baseline trigger: its pr-context artifact carries pr_number/head_ref.
+        #   3. Rubric Pipeline trigger: its artifact names embed the PR number
+        #      (rubric-pipeline-pr-<N>-...).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          EVENT_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          PR="" BRANCH=""
+          if [ "$TRIGGER" = "Auto QC" ]; then
+            PR=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+                   --jq '[.[] | select(.state=="open")][0].number' 2>/dev/null || true)
+            BRANCH="$EVENT_BRANCH"
+          elif [ "$TRIGGER" = "Eval Baseline" ]; then
+            mkdir -p /tmp/prctx
+            if gh run download "$RUN_ID" --repo "$REPO" --name pr-context --dir /tmp/prctx 2>/dev/null; then
+              PR=$(jq -r '.pr_number // empty' /tmp/prctx/pr-context.json)
+              BRANCH=$(jq -r '.head_ref // empty' /tmp/prctx/pr-context.json)
+            fi
+          else  # Rubric Pipeline
+            PR=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
+                   --jq '.artifacts[].name' 2>/dev/null \
+                 | sed -n 's/^rubric-pipeline-pr-\([0-9][0-9]*\)-.*/\1/p' | head -1 || true)
+          fi
+          if [ -z "$PR" ] || [ "$PR" = "null" ] || [ "$PR" = "0" ]; then
+            echo "no PR resolvable for $TRIGGER run $RUN_ID; nothing to render"
+            echo "has_pr=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Fill the branch from the PR when the trigger didn't carry it, and
+          # confirm the PR is still open (skip merged/closed).
+          STATE=$(gh pr view "$PR" --repo "$REPO" --json state,headRefName \
+                    --jq '.state + " " + .headRefName' 2>/dev/null || echo "")
+          if [ "${STATE%% *}" != "OPEN" ]; then
+            echo "PR #$PR is not open; nothing to render"
+            echo "has_pr=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ -z "$BRANCH" ] && BRANCH="${STATE#* }"
+          echo "has_pr=true"      >> "$GITHUB_OUTPUT"
+          echo "number=$PR"       >> "$GITHUB_OUTPUT"
+          echo "branch=$BRANCH"   >> "$GITHUB_OUTPUT"
+          echo "resolved PR #$PR (branch=$BRANCH, trigger=$TRIGGER)"
+
+      - uses: actions/checkout@v4
+        if: steps.pr.outputs.has_pr == 'true'
+
+      - name: Check out the PR's current head (includes eval/rubric bot commits)
+        if: steps.pr.outputs.has_pr == 'true'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          set -euo pipefail
+          git fetch origin "pull/$PR/head:prhead"
+          git checkout prhead
+
+      - name: Detect the task and pending stages
+        if: steps.pr.outputs.has_pr == 'true'
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.pr.outputs.number }}
+          TRIGGER: ${{ github.event.workflow_run.name }}
+          CONCL: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          TASK=$(gh pr diff "$PR" --repo "$REPO" --name-only \
+            | grep '^tasks/' | grep -v '^tasks/_template/' \
+            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u | head -1 || true)
+          echo "task=$TASK" >> "$GITHUB_OUTPUT"
+          # Which downstream stages are still expected to (re)run for this change:
+          # the chain is Auto QC -> Eval Baseline -> Rubric Pipeline, so a successful
+          # earlier stage means the later ones will fire and their on-disk state is stale.
+          PENDING=""
+          if [ "$TRIGGER" = "Auto QC" ] && [ "$CONCL" = "success" ]; then PENDING="eval,rubric"; fi
+          if [ "$TRIGGER" = "Eval Baseline" ] && [ "$CONCL" = "success" ]; then PENDING="rubric"; fi
+          echo "pending=$PENDING" >> "$GITHUB_OUTPUT"
+          echo "task=$TASK pending=$PENDING (trigger=$TRIGGER/$CONCL)"
+
+      - name: Download the latest Auto QC artifacts for this branch
+        if: steps.pr.outputs.has_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ steps.pr.outputs.branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/qc
+          RUN_ID=""
+          if [ "${{ github.event.workflow_run.name }}" = "Auto QC" ]; then
+            RUN_ID="${{ github.event.workflow_run.id }}"
+          else
+            RUN_ID=$(gh run list --repo "$REPO" --workflow "Auto QC" --branch "$BRANCH" \
+                       --limit 1 --json databaseId --jq '.[0].databaseId' || true)
+          fi
+          if [ -n "$RUN_ID" ]; then
+            gh run download "$RUN_ID" --repo "$REPO" -p 'qceval-*' -D /tmp/qc \
+              || echo "::warning::no qceval artifacts on Auto QC run $RUN_ID"
+          else
+            echo "::warning::no Auto QC run found for branch $BRANCH"
+          fi
+          ls -R /tmp/qc || true
+
+      - name: Render and post the sticky comment
+        if: steps.pr.outputs.has_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.pr.outputs.number }}
+          TASK: ${{ steps.meta.outputs.task }}
+          PENDING: ${{ steps.meta.outputs.pending }}
+        run: |
+          set -euo pipefail
+          ARGS=(/tmp/qc "$TASK")
+          [ -n "$PENDING" ] && ARGS+=(--pending "$PENDING")
+          python3 .github/scripts/qceval/render_report.py "${ARGS[@]}" > /tmp/summary.md
+          cat /tmp/summary.md
+          MARK='<!-- qc-aggregate-sticky -->'
+          CID=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+                  --jq ".[] | select(.body | contains(\"$MARK\")) | .id" | head -1 || true)
+          if [ -n "$CID" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$CID" -F body=@/tmp/summary.md > /dev/null
+            echo "updated sticky comment $CID"
+          else
+            gh pr comment "$PR" --repo "$REPO" --body-file /tmp/summary.md
+            echo "created sticky comment"
+          fi
