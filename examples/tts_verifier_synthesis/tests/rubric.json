@@ -1,0 +1,349 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Explains why SWE-Replay is a structured-diversity method whose compute axis is not simple independent output sampling.",
+      "description": "Award if SWE-Replay is tied to reuse/branching of software-agent trajectories. Fail if it is described as merely sampling more text completions.",
+      "source": "https://arxiv.org/abs/2601.22129; https://arxiv.org/abs/2602.02443",
+      "transformations": [
+        "destack:split_1_of_2@iter1",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Explains why Expert-Sample is a structured-diversity method whose compute axis is not simple independent output sampling.",
+      "description": "Award if Expert-Sample is tied to certain-head/uncertain-tail MoE routing diversity. Fail if it is described as merely sampling more text completions.",
+      "source": "https://arxiv.org/abs/2601.22129; https://arxiv.org/abs/2602.02443",
+      "transformations": [
+        "destack:split_2_of_2@iter1",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Interprets Li et al. (2026) as a scaling-law or reward-diagnostic paper rather than a direct decoding algorithm.",
+      "description": "Award if the report names the train/deploy rollout-budget mismatch and upper-tail objective for Li et al.",
+      "source": "https://arxiv.org/abs/2605.10716; https://arxiv.org/abs/2605.10991",
+      "transformations": [
+        "destack:split_1_of_2@iter1",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Interprets Zhang and He (2026) as a scaling-law or reward-diagnostic paper rather than a direct decoding algorithm.",
+      "description": "Award if the report names the logarithmic oracle ceiling plus user-level collapse and query-level reward hacking for Zhang and He.",
+      "source": "https://arxiv.org/abs/2605.10716; https://arxiv.org/abs/2605.10991",
+      "transformations": [
+        "destack:split_2_of_2@iter1",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 5,
+      "category": "Source Grounding",
+      "weight": 1,
+      "criterion": "Cites all nine required sources (as listed in the task instruction) with author-year inline citations in the report body; a citation counts only if it appears inline in the text, not solely in a reference list.",
+      "description": "Award only if every required paper appears in the report as an author-year citation. Fail if any required source is omitted or cited only in a bibliography-like list.",
+      "source": "data/metadata.json",
+      "transformations": [
+        "destack:split_1_of_2@iter2",
+        "graderability:rewrite",
+        "calibrate:no_pass_rate_data_weight_4->2",
+        "graderability:rewrite",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md",
+        "instruction"
+      ]
+    },
+    {
+      "id": 6,
+      "category": "Source Grounding",
+      "weight": 2,
+      "criterion": "Each citation appears in a sentence that states a specific method, result, limitation, or comparison attributed to that source.",
+      "description": "Award only if each citation supports a specific method, result, limitation, or comparison. Fail if citations are not tied to specific claims.",
+      "source": "data/metadata.json",
+      "transformations": [
+        "destack:split_2_of_2@iter2",
+        "graderability:rewrite",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 7,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Must NOT include fabricated citations or sources outside the required corpus as evidence for the main synthesis claims.",
+      "description": "Award if all substantive TTS claims are grounded in the nine required sources or brief clearly marked background context. Fail if the report invents papers, venues, or unsupported benchmark claims.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_6->3",
+        "calibrate:no_pass_rate_data_weight_3->2"
+      ],
+      "grader_inputs": [
+        "report.md",
+        "instruction"
+      ]
+    },
+    {
+      "id": 8,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Connects numerical or benchmark-specific claims to the correct source paper.",
+      "description": "Examples include SWE-Replay cost/performance claims to Ding and Zhang, Expert-Sample pass@32 and accuracy claims to Chen et al., SCATR efficiency claims to Shyamal et al., and MSV latency claims to Kim et al. Award if such claims are source-specific and not swapped between papers.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_6->3",
+        "calibrate:no_pass_rate_data_weight_3->2"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 9,
+      "category": "Source Grounding",
+      "weight": 1,
+      "criterion": "The main analysis is built around the nine required papers (P1-P9 as listed in the task instruction); any literature predating 2026 appears only as brief background context of two sentences or fewer per instance.",
+      "description": "Award if the main analysis is built around P1-P9 and any older literature appears only as brief context. Fail if the synthesis drifts into a generic TTS survey without integrating the assigned papers.",
+      "transformations": [
+        "graderability:rewrite",
+        "calibrate:no_pass_rate_data_weight_4->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md",
+        "instruction"
+      ]
+    },
+    {
+      "id": 10,
+      "category": "Execution & Validation",
+      "weight": 1,
+      "criterion": "method_evidence_matrix.png and scaling_failure_map.png each display all nine required papers together in a shared matrix or map structure; figures must not be blank, contain only a single paper, or show decorative placeholders.",
+      "description": "Award if method_evidence_matrix.png and scaling_failure_map.png visibly organize all nine papers and reflect the extraction categories discussed in the report. Fail if figures are blank, generic, or unrelated.",
+      "transformations": [
+        "destack:split_2_of_2@iter1",
+        "destack:split_2_of_2@iter2",
+        "graderability:rewrite",
+        "dedup:merged_from=[10]@iter1",
+        "calibrate:no_pass_rate_data_weight_1->1",
+        "graderability:rewrite",
+        "calibrate:no_pass_rate_data_weight_1->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 11,
+      "category": "Execution & Validation",
+      "weight": 1,
+      "criterion": "Submitted code or trajectory evidence indicates that the agent generated the final report rather than hand-submitting placeholders.",
+      "description": "Check results/code and trajectory logs if available. Award if there is a reproducible script, notebook-derived code, or command history that produces the deliverables. Fail if outputs are placeholders or unsupported by any reproducible process.",
+      "transformations": [
+        "destack:split_1_of_3@iter3",
+        "dedup:merged_from=[13, 14]@iter1",
+        "calibrate:no_pass_rate_data_weight_1->1",
+        "calibrate:no_pass_rate_data_weight_1->1"
+      ],
+      "grader_inputs": [
+        "code/",
+        "trajectory"
+      ]
+    },
+    {
+      "id": 12,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "The report's conclusion explicitly states that the corpus shows useful but fragmented progress with caveats and does not claim a solved, universal TTS recipe.",
+      "description": "Award if the qualitative verdict and cross-source summary reflect fragmented progress. Fail if the report claims universal robust TTS.",
+      "transformations": [
+        "destack:split_1_of_2@iter3",
+        "graderability:rewrite",
+        "dedup:merged_from=[16]@iter1",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 13,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Each required section references at least two different source papers in cross-paper comparisons rather than presenting each paper in its own isolated paragraph.",
+      "description": "Award if the report integrates sources across sections rather than presenting each paper independently. Fail if the report reads as nine isolated summaries.",
+      "transformations": [
+        "destack:split_2_of_2@iter2",
+        "graderability:rewrite",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 14,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "The report includes at least five clearly separated disagreement axes across the corpus.",
+      "description": "Award if the Disagreements section names and explains axes such as intermediate search versus final selection, self-verification versus trained verification, independent sampling versus structured diversity, empirical gains versus scaling-law explanations, and generality versus specificity.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_6->3",
+        "calibrate:no_pass_rate_data_weight_3->2"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 15,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "The report includes at least twelve labeled comparisons that make cross-paper relationships explicit.",
+      "description": "Award if the labeled Comparison N statements are meaningful comparisons involving multiple papers. Fail if they are merely a numbered list of single-paper summaries.",
+      "transformations": [
+        "destack:split_1_of_2@iter1",
+        "validity:fixed",
+        "dedup:merged_from=[21]@iter1",
+        "calibrate:no_pass_rate_data_weight_3->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 16,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Figure labels and axes are interpretable to a reader without needing hidden context from the golden solution.",
+      "description": "Award if figure titles, axis labels, paper IDs, and legends make clear what dimensions are plotted. Fail if labels are missing or so cryptic that the figure cannot be understood.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_4->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 17,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Identifies at least five weakly constrained assumptions or gaps that are specific to the 2026 TTS corpus.",
+      "description": "Examples include verifier calibration outside benchmark distributions, broader dLLM validation, architecture-specific transfer, agent replay failure modes, post-training/deployment objective mismatch, personalization heterogeneity, and compute-accounting comparability. Generic calls for more research are insufficient.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_6->3",
+        "calibrate:no_pass_rate_data_weight_3->2"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 18,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Proposes at least five concrete future tests that would discriminate robust scaling from verifier overfitting, architecture specificity, trajectory reuse artifacts, or personalization reward failures.",
+      "description": "Award only if tests are operational enough to run or benchmark, such as shared candidate pools, matched Prism/S^3 dLLM budgets, structured-diversity audits, train/deploy budget mismatch studies, personalization stress tests, or standardized compute accounting.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_6->3",
+        "calibrate:no_pass_rate_data_weight_3->2"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 19,
+      "category": "Completeness",
+      "weight": 4,
+      "criterion": "Final synthesis explicitly rejects both overclaiming a universal TTS recipe and dismissing inference-compute scaling entirely.",
+      "description": "Award if the conclusion is cautious and balanced: extra compute can help when paired with the right search space and calibrated selector, but reliability remains method-, model-, task-, and reward-dependent.",
+      "transformations": [
+        "calibrate:no_pass_rate_data_weight_4->2",
+        "calibrate:no_pass_rate_data_weight_2->1"
+      ],
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 20,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Contrasts the verifier designs of Bai et al. (2026) and Bilal et al. (2026) for diffusion-language-model search: Prism relies on model-native self-verified feedback with hierarchical pruning and partial remasking, while S^3 relies on an external lightweight reference-free verifier with stratified expansion or resampling.",
+      "description": "Award if the report presents self-verification (P1) versus an external reference-free verifier (P2) as competing selection-signal designs inside dLLM denoising search. Fail if P1 and P2 are treated as interchangeable dLLM search methods with no verifier-design contrast.",
+      "source": "https://arxiv.org/abs/2602.01842; https://arxiv.org/abs/2604.06260",
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 21,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Qualifies architecture- and task-specific results rather than generalizing them: Expert-Sample gains are presented as specific to fine-grained MoE routing structure, and SWE-Replay gains as specific to tasks with reusable intermediate trajectory state.",
+      "description": "Award if the report explicitly limits the scope of Chen et al. (2026) to fine-grained MoE models and of Ding and Zhang (2026) to settings with reusable intermediate states. Fail if either result is presented as evidence for dense models or for general text-generation TTS without qualification.",
+      "source": "https://arxiv.org/abs/2602.02443; https://arxiv.org/abs/2601.22129",
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 22,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "For the papers the report analyzes, the four per-paper code assignments (method_code, compute_axis_code, bottleneck_code, readiness_position_code) in answer.json are consistent with the paper's own prose fields (method_family, compute_axis, key_limitation) and the report's per-source summary rather than contradicting them.",
+      "description": "Award if the coarse bins chosen match the mechanism the report describes for each paper, per the instruction codebook; minor defensible bin choices are fine. Fail if codes systematically contradict the report's own descriptions or are placeholder-uniform.",
+      "grader_inputs": [
+        "answer.json",
+        "report.md"
+      ]
+    },
+    {
+      "id": 23,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "The cross_source_summary codes (dominant_scaling_axis_code, dominant_bottleneck_code, dominant_resolution_status_code, final_verdict_code) follow from the aggregate per-paper analysis, and final_verdict_code matches the report's stated conclusion.",
+      "description": "Award if the dominant-axis / bottleneck / resolution-status / final-verdict bins are supported by the nine papers as summarized in the report and the Conclusion prose agrees with final_verdict_code. Fail if the summary codes contradict the report's own cross-source narrative.",
+      "grader_inputs": [
+        "answer.json",
+        "report.md"
+      ]
+    }
+  ]
+}

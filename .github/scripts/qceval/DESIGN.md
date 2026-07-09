@@ -236,7 +236,7 @@ Optional project hooks the engine calls if present:
 | `mount_paths` | leak/mount/docker layers | container paths for data/results/tests/solution |
 | `base_images` (extra) | scicode_environment | allowlisted Dockerfile bases |
 | `require_anthropic_in_image` (extra) | scicode_environment | require the in-container judge dep |
-| `figures_required_except` (extra) | golden_figures_present | types that do not need figures |
+| `figures_expected` / `figures_soft_max` (extra) | golden_figures_present | advisory: types that warn if the golden has no figures; soft cap above which any task warns |
 | `task_types` | per-type dispatch | the valid task types |
 | `attribution_terms` | provenance_scrub | harness author tells to flag |
 | `tolerance` | determinism | numeric tolerance for reruns |
@@ -246,8 +246,8 @@ Optional project hooks the engine calls if present:
 | `canonical_test_sh` | oracle | a test.sh to inject before running the verifier |
 
 `_KNOWN` manifest fields are derived from the dataclass; anything else in the TOML lands in
-`manifest.extra` (that is where `base_images`, `build_archs`, `figures_required_except`,
-`require_anthropic_in_image` live).
+`manifest.extra` (that is where `base_images`, `build_archs`, `figures_expected`,
+`figures_soft_max`, `require_anthropic_in_image` live).
 
 ---
 

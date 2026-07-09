@@ -15,8 +15,8 @@ PATTERN_FILE = Path(os.environ.get("EVAL_BASELINE_BLOCKLIST", "/etc/eval-baselin
 
 BODY = (
     b"ACCESS DENIED: web search is disabled for baseline eval runs.\n"
-    b"Use only the files mounted at /home/agent/data/ and any URLs explicitly\n"
-    b"listed in /home/agent/data/browsing_sources.md. Do not retry this request.\n"
+    b"Search-engine hosts are blocked; other hosts are reachable directly.\n"
+    b"Do not retry this request.\n"
 )
 
 

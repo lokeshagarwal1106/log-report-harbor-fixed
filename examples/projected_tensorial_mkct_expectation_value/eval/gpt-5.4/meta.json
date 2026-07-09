@@ -1,0 +1,17 @@
+{
+  "task": "projected_tensorial_mkct_expectation_value",
+  "model": "gpt-5.4",
+  "agent": "codex",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-09T11:17:41Z",
+  "exit_code": 0,
+  "final_reward": 0.2329,
+  "found": {
+    "trajectory": "2026-07-09__11-11-47/eval_baseline_stage_ETXIOi__sNmqcHo/agent/trajectory.json",
+    "reward_details": "2026-07-09__11-11-47/eval_baseline_stage_ETXIOi__sNmqcHo/verifier/reward_details.json",
+    "reward_txt": "2026-07-09__11-11-47/eval_baseline_stage_ETXIOi__sNmqcHo/verifier/reward.txt",
+    "agent_log": "2026-07-09__11-11-47/eval_baseline_stage_ETXIOi__sNmqcHo/agent/codex.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_projected_tensorial_mkct_expectation_value__gpt-5.4.log",
+    "results_src": "2026-07-09__11-11-47/eval_baseline_stage_ETXIOi__sNmqcHo/artifacts/home/agent/results"
+  }
+}

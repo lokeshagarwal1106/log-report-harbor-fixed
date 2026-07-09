@@ -1,0 +1,67 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI02-CODE-2026-468"
+domain = "SCI-02"
+domain_name = "Scientific Computation"
+tags = [
+  "COG-01",
+  "COG-02",
+  "COG-06",
+  "TOOL-02",
+  "DATA-04",
+  "INT-05",
+  "TSK-01",
+  "TSK-06",
+]
+task_type = "code_generation"
+
+[task]
+name = "sciagent/projected_tensorial_mkct_expectation_value"
+description = "Implement the projected tensorial MKCT pipeline for a two-operator open-quantum-system basis, spectrally stabilize the truncated auxiliary generator, propagate the matrix GQME, and report the final-time observable."
+
+[input_data]
+description = "Two anchor papers providing the tensorial MKCT formalism and spectral-projection stabilization for non-Markovian open-system dynamics, mounted at /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "2603.01458v1.pdf", size_mb = 0.8, format = "pdf", description = "Primary anchor paper on the tensorial memory-kernel coupling theory (MKCT) hierarchy and spectral-projection stabilization for matrix GQME propagation." },
+  { name = "2602.10629v1.pdf", size_mb = 0.7, format = "pdf", description = "Supporting paper providing additional formalism for the projected tensorial MKCT pipeline and auxiliary generator construction." },
+]
+
+[expected_output]
+description = "Reference implementation of the five-stage projected tensorial MKCT pipeline, self-tests, a structured report, and answer.json with six numeric outputs."
+
+[expected_output.schema]
+answer_json_keys = [
+  "K1_0",
+  "K2_0",
+  "n_stable_modes",
+  "K1_final",
+  "C_final",
+  "Q",
+]
+code_files = [
+  "code/pipeline.py",
+]
+figures = []
+report_sections = [
+  "Context",
+  "Methods",
+  "Results",
+  "Discussion",
+]
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+# Element-wise 5% relative tolerance for the matrix-valued answer keys (see
+# instruction.md Section 4). The scalar Q is checked at a tighter 1% (Q_RTOL in
+# tests/check_programmatic.py) and n_stable_modes must match exactly.
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

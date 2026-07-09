@@ -33,8 +33,8 @@ from pathlib import Path
 
 MARKER = "<!-- qc-aggregate-sticky -->"
 
-VERDICT_ICON = {"APPROVE": "✅", "NEEDS_REVIEW": "🔧", "REJECT": "❌",
-                "SKIPPED": "⏸", "ERROR": "⚠️"}
+VERDICT_ICON = {"APPROVE": "✅", "NEEDS_REVIEW": "⚠️", "REJECT": "❌",
+                "SKIPPED": "⏸", "ERROR": "🚫"}
 RANK = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
 
 STAGE_ORDER = ("sourcing", "instruction", "environment", "solution", "tests", "integration")
@@ -49,7 +49,8 @@ LAYER_STAGE = {
     "build_reproducible": "environment",
     "solution_static": "solution", "solution_docker": "solution",
     "solution_trajectory_match": "solution", "golden_figures_present": "solution",
-    "tasktype_verifier": "tests", "code_generation_static": "tests",
+    "tasktype_verifier": "tests", "rubric_quality": "tests",
+    "code_generation_static": "tests",
     "literature_synthesis_static": "tests", "error_diagnosis_static": "tests",
     "result_interpretation_static": "tests", "hypothesis_validation_static": "tests",
     "tool_orchestration_static": "tests",
@@ -143,10 +144,9 @@ def _findings_block(r: dict) -> str:
         crit = " **[CRITICAL]**" if c.get("severity") == "critical" else ""
         if dim:
             score, rationale = dim
-            icon = "🔧" if score >= 6 else "❌"
-            parts.append(f"- {icon} `{c['name']}` ({score}){crit} — {_inline(rationale)}")
+            parts.append(f"- `{c['name']}` ({score}){crit} — {_inline(rationale)}")
         else:
-            line = f"- ❌ `{c['name']}`{crit}"
+            line = f"- `{c['name']}`{crit}"
             if c.get("detail"):
                 line += f" — {_inline(str(c['detail']))}"
             parts.append(line)

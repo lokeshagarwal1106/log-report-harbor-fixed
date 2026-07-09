@@ -1,0 +1,671 @@
+                                            Projection-Based Memory Kernel Coupling Theory for Quantum Dynamics:
+                                            A Stable Framework for Non-Markovian Simulations
+                                                     Wei Liu,1 Rui-Hao Bi,1 Yu Su,2 Limin Xu,3 Zhennan Zhou,3 Yao Wang,2 and Wenjie Dou1, 4, 5, a)
+                                                     1)
+                                                        Department of Chemistry, School of Science and Research Center for Industries of the Future, Westlake University,
+                                                     Hangzhou, Zhejiang 310030, China
+                                                     2)
+                                                        Hefei National Research Center for Physical Sciences at the Microscale, University of Science and Technology of
+                                                     China, Hefei, Anhui 230026, China
+                                                     3)
+                                                        Institute for Theoretical Sciences, Westlake University, Hangzhou, 310030, China
+                                                     4)
+                                                        Institute of Natural Sciences, Westlake Institute for Advanced Study, Hangzhou, Zhejiang 310024,
+                                                     China
+                                                     5)
+                                                        Key Laboratory for Quantum Materials of Zhejiang Province, Department of Physics,
+                                                     School of Science and Research Center for Industries of the Future, Westlake University, Hangzhou, Zhejiang 310030,
+                                                     China
+                                                     (Dated: 12 February 2026)
+arXiv:2602.10629v1 [quant-ph] 11 Feb 2026
+
+
+
+
+                                                     We present a projection-based, stability-preserving methodology for computing time correlation functions
+                                                     in open quantum systems governed by generalized quantum master equations with non-Markovian effects.
+                                                     Building upon the memory kernel coupling theory framework, our approach transforms the memory kernel
+                                                     hierarchy into a system of coupled linear differential equations through Mori-Zwanzig projection, followed by
+                                                     spectral projection onto stable eigenmodes to ensure numerical stability. By systematically eliminating un-
+                                                     stable modes while preserving the physically relevant dynamics, our method guaranties long-time convergence
+                                                     without introducing artificial damping or ad hoc modifications. The theoretical framework maintains math-
+                                                     ematical rigor through orthogonal projection operators and spectral decomposition. Benchmark calculations
+                                                     on the spin-boson model show excellent agreement with exact hierarchical equations of motion results while
+                                                     achieving significant computational efficiency. This approach provides a versatile and reliable framework for
+                                                     simulating non-Markovian dynamics in complex systems.
+
+
+                                            I.   INTRODUCTION                                               turbative master equations22–24 and mixed quantum-
+                                                                                                            classical schemes25–29 —often achieve favorable scaling
+                                               The simulation of open quantum systems—quantum               by sacrificing accuracy, especially in non-perturbative
+                                            subsystems interacting with complex, macroscopic                regimes, or by violating fundamental physical principles
+                                            environments—represents a significant challenge in mod-         such as detailed balance and positivity.
+                                            ern theoretical chemistry, condensed matter physics, and           Projection operator techniques30–32 offer an elegant
+                                            quantum information science1,2 . Such systems govern            theoretical framework to tackle this difficulty. By for-
+                                            a diverse variety of phenomena, from ultrafast exci-            mally partitioning the full dynamics into relevant and
+                                            tonic energy transfer in photosynthetic complexes3 to           irrelevant parts, these methods recast the exact dynam-
+                                            quantum transport and decoherence in nanoscale elec-            ics into a generalized quantum master equation (GQME)
+                                            tronic devices4,5 , where non-Markovian memory effects          for the reduced density matrix33 . The memory kernel
+                                            and system-environment correlations often play essen-           K(t) within the GQME encodes all non-Markovian ef-
+                                            tial roles6–9 . At the heart of these processes lies the        fects and typically decays faster than the reduced sys-
+                                            time correlation function, a fundamental quantity that          tem’s observables, providing a potential avenue for com-
+                                            directly links microscopic quantum dynamics to experi-          putational leverage5,34 . However, practical computation
+                                            mentally accessible spectroscopic observables, transport        of K(t) remains formidable, as it requires propagating
+                                            coefficients, and thermalization rates10–18 .                   dynamics in the formally exact orthogonal subspace.
+                                               Despite significant methodological advances, there is a         Recent advances in memory kernel coupling theory
+                                            long-standing dilemma between accuracy and computa-             (MKCT)35,36 have introduced a promising reformulation.
+                                            tional tractability in quantum dynamics simulations. On         MKCT expresses the memory kernel dynamics through
+                                            the one hand, numerically exact approaches, such as the         a hierarchy of coupled equations of motion, driven by
+                                            hierarchical equations of motion (HEOM)2 , the dissipa-         static moments. Such a transformation from a dynam-
+                                            ton equation of motion (DEOM)19 and real-time path              ical evolution into a static one offers significant concep-
+                                            integral techniques20,21 , suffer from high computational       tual and potential computational advantages. Neverthe-
+                                            scaling with system size or memory time, limiting their         less, practical implementations of MKCT are plagued by
+                                            application to relatively small systems. On the other           severe numerical instabilities upon truncation of the hi-
+                                            hand, widely used approximate methods—including per-            erarchy37–39 . Current stabilization strategies rely on em-
+                                                                                                            pirically tuned methods, such as Padé approximants36
+                                                                                                            or dynamical mode decomposition (DMD)35,40 , which do
+                                                                                                            not always guarantee convergence.
+                                            a) Electronic mail: douwenjie@westlake.edu.cn
+                                                                                                               In this work, we introduce the projection-based mem-
+                                                                                                                                 2
+
+ory kernel coupling theory (PMKCT)—a mathematically             nth-order moment:
+rigorous stabilization framework that guarantees numeri-
+cal stability while intrinsically preserving necessary phys-                        Ωn ≡ ⟨(iL)n ÂÂ⟩ / ⟨ÂÂ⟩ ,                (2)
+ical constraints for the memory kernel. The core innova-
+                                                                and the nth-order auxiliary kernel:
+tion of PMKCT lies in a spectral decomposition of the
+MKCT generator matrix, segregating its dynamics into                 Kn (t) ≡ ⟨(iL)n fˆ(t)Â⟩ / ⟨ÂÂ⟩ ,   fˆ(t) = eitQL QiLA,
+stable and unstable subspaces. A subsequent projection                                                                       (3)
+step systematically removes the unstable modes respon-          the following hierarchy emerges35 :
+sible for numerical divergence, transforming an ad hoc
+numerical problem into a principled linear algebraic op-              K̇n (t) = Kn+1 (t) − Ωn K1 (t),      n = 1, . . . , N,   (4a)
+eration with only the stable modes. Our approach com-                 Kn (0) = Ωn+1 − Ωn Ω1 .                                  (4b)
+pletely eliminates empirical parameter tuning and fully
+retains the computational advantages and formal struc-             The above equations form a semi-infinite chain that
+ture of the original MKCT formalism.                            resembles HEOM. In practice, proper truncation has to
+   The remainder of this paper is organized as follows. In      be introduced. In the following, we set KN +1 (t) = 0.
+Section II, we develop the complete PMKCT framework,            Note that this formulation elegantly separates static mo-
+detailing the spectral analysis of the MKCT generator           ment computation (Ωn ) from time evolution, with the
+and the projection-based stabilization procedure. Sec-          latter governed by a linear system. In matrix form with
+tion III presents comprehensive numerical benchmarks            K(t) = [K1 (t), . . . , KN (t)]⊤ :
+on the widely studied spin-boson model, comparing
+PMKCT against established exact methods. Finally, we                                     K̇(t) = M K(t),                        (5)
+conclude in Section IV by summarizing our key contribu-         with the initial condition K(0) = [Ω2 − Ω21 , Ω3 −
+tions and discussing the broader implications of PMKCT          Ω2 Ω1 , . . . , ΩN +1 −ΩN Ω1 ]⊤ , and M has the specific struc-
+for the future simulation of complex open quantum sys-          ture
+tems.
+                                                                                      Mij = δi+1,j − Ωi δj,1 ,                  (6)
+
+II.   THEORETICAL FRAMEWORK                                     explicitly:
+                                                                                   −Ω1           1 0 ··· 0
+                                                                                                              
+A.    Generalized Quantum Master Equation
+                                                                                  −Ω2           0 1 · · · 0
+                                                                                 
+                                                                              M =   ..          .. . . . . ..         .       (7)
+   Our framework builds upon the Mori-Zwanzig projec-                                .           .    . . .  
+                                                                                 −Ω             0 · · · 0 1
+tion formalism32 , which provides an exact representation                                 N −1
+of open quantum system dynamics. For an observable Â,                                  −ΩN      0 ··· 0 0       N ×N
+the GQME reads:
+                              Z t                                 The formal solution is K(t) = exp(M t)K(0), with
+                                                                K1 (t) corresponding to the physical memory kernel in
+    ĊÂÂ (t) = ΩCÂÂ (t) +     dτ K(t − τ )CÂÂ (τ ), (1)   Eq. (1).
+                             0
+
+where CÂÂ (t) = ⟨Â(t)Â(0)⟩ is the correlation function,
+Ω = ⟨iLÂÂ⟩ / ⟨ÂÂ⟩ is the frequency parameter, and           C.     Stability Challenge and Projection-Based Solution
+K(t) = ⟨iLeitQL QiLÂÂ⟩ / ⟨ÂÂ⟩ is the memory kernel.
+The Liouville operator L acts as LX̂ = [Ĥ, X̂]/iℏ, and            While Eq. (5) provides an exact representation for in-
+Q = I − P is the complement of the projection opera-            finite N , truncation to finite N introduces eigenvalues
+tor P X̂ = ⟨X̂ Â⟩ Â/ ⟨ÂÂ⟩. The inner product is given by    with positive real parts, causing exponential divergence.
+                                                                This numerical instability represents a fundamental lim-
+⟨Ô1 Ô2 ⟩ ≡ Tr(Ô1 Ô2 ρss ), where ρss is the steady state.
+                                                                itation of practical MKCT implementations. In previous
+   The memory kernel K(t) encodes the non-Markovian
+                                                                study, we have used DMD35 or Padé36 to remove the di-
+influence of the environment and typically decays faster
+                                                                vergence. In the following, we introduce the projection
+than CÂÂ (t) itself, offering computational advantages.
+                                                                based method.
+However, computing K(t) remains challenging as it in-
+                                                                   Our projection-based approach addresses this by sys-
+volves the projected propagator eitQL in the orthogonal
+                                                                tematically decomposing the dynamics into stable and
+subspace.
+                                                                unstable components. Consider the spectral decomposi-
+                                                                tion M = V ΛV −1 with eigenvalues λi . We classify:
+B.    Memory Kernel Coupling Theory
+                                                                         S = {λi : ℜ(λi ) < 0}               (stable),          (8)
+                                                                         N = {λi : ℜ(λi ) = 0}              (neutral),          (9)
+  MKCT35 provides a systematic approach for comput-
+ing K(t) by introducing auxiliary kernels. Defining the                  U = {λi : ℜ(λi ) > 0}             (unstable).         (10)
+                                                                                                                               3
+
+  Let VS contain eigenvectors for S ∪ N . The orthogonal            2.     Power-Law Scaling Scheme
+projection onto VS = span(VS ) is41,42 :
+                                                                         For K̃n (t) = Kn (t)/Λn−1 , we obtain:
+                       PS = VS (VS† VS )−1 VS† .             (11)                                             Ωn
+                                                                                     K̃˙ n (t) = ΛK̃n+1 (t) − n−1 K̃1 (t),   (16)
+                                                                                                             Λ
+     Applying this projection yields the stabilized system:
+                                                                    with K̃N +1 (t) = 0. The corresponding matrix M̃ (2) has
+                          K̇(t) = MS K(t),                  (12a)   elements:
+                           MS = PS M PS ,                   (12b)                     (2)             Ωi
+                                                                                    M̃ij = Λδi+1,j − i−1 δj,1 .         (17)
+                                                                                                     Λ
+with solution K(t) = exp(MS t)K(0).
+   For the projected system, σ(MS ) ⊆ {λ ∈ C : ℜ(λ) ≤               3.     Projection Framework Compatibility
+0}, and any eigenvalues with ℜ(λ) = 0 are semisim-
+ple. MS acts invariantly on VS with spectrum σ(MS ) =
+                                                                       The projection stabilization procedure established in
+σ(M ) ∩ (S ∪ N ). The orthogonal projection ensures neu-
+                                                                    Section II C applies directly to both rescaled formula-
+tral eigenvalues are non-defective.
+                                                                    tions. For M̃ (k) ∈ {M̃ (1) , M̃ (2) }, we compute stabilized
+   The reason why one can project out the unstable                  matrices via:
+modes is tied to the breakdown of time-reversal sym-
+metry. For open quantum systems, the time reversibil-                                        (k)        (k)          (k)
+ity is violated. However, such time reversibility is pre-                                  M̃S     = PS M̃ (k) PS ,          (18)
+served in the original MKCT. By removing the unstable                          (k)
+                                                                    where PS denotes the projection operator constructed
+modes, one introduces breakdown of time-reversal sym-
+metry in MKCT. Notice that introducing breakdown of                 from stable eigenvectors of M̃ (k) . This maintains mathe-
+time-reversal symmetry is also essential in DEOM. In                matical consistency across all formulations while improv-
+DEOM, the Wick theorem is used differently for posi-                ing numerical conditioning.
+tive time and negative time.19 Below, we show that this
+projected based method works in practice.
+                                                                    4.     Physical Kernel Extraction
+
+                                                                      A key advantage of both rescaling schemes is the trivial
+D.     Numerical Implementation Considerations                      recovery of the physical memory kernel:
+                                                                                                 K1 (t) = K̃1 (t),           (19)
+  For improved numerical conditioning with large N ,
+particularly when Ωn span multiple orders of magnitude,             since scaling factors cancel precisely for n = 1. No inverse
+we employ variable rescaling43–45 . Two effective schemes           transformation is required, providing direct access to the
+are presented below, each with its distinct matrix repre-           physically meaningful quantity. Higher-order auxiliary
+sentation.                                                          kernels (n > 1) serve exclusively as numerical interme-
+                                                                    diaries to ensure stability; they possess no independent
+                                                                    physical significance and need not be recovered explicitly.
+1.    Factorial Scaling Scheme
+                                                                    III.    RESULTS AND DISCUSSION
+  Define scaled variables K̃n (t) = Kn (t)/(n!Λn−1 ) with
+characteristic frequency Λ. The transformed hierarchy                 We validate our PMKCT framework on the spin-boson
+becomes:                                                            model with Ohmic spectral density, described by the
+                                            Ωn                      Hamiltonian H = HS + HSB + hB = HS + Q̂F̂ + hB ,
+       K̃˙ n (t) = (n + 1)ΛK̃n+1 (t) −           K̃1 (t),    (13)   where HS and hB are the system Hamiltonian and the
+                                          n!Λn−1                    bath Hamiltonian, and HSB is the coupling between the
+                                                                    system and bath. Q̂ is a system operator σx and F̂ is
+with K̃N +1 (t) = 0.            In matrix form with K̃(t) =
+                                                                    an environment operator, which are both Hermitian. We
+[K̃1 (t), . . . , K̃N (t)]⊤ :
+                                                                    have
+                        d                                                                 1
+                           K̃(t) = M̃ (1) K̃(t),             (14)                   HS = ∆σz + ϵσx ,
+                        dt                                                                2
+                                                                                          X1
+                                                                                    hB =       ωj (p̂2j + x̂2j ),
+where the N × N matrix M̃ (1) has elements:                                                  2                        (20)
+                                                                                           j
+                                                                                          X
+                 (1)                          Ωi                                     F̂ =    cj x̂j .
+              M̃ij = (i + 1)Λδi+1,j −              δj,1 .    (15)
+                                            i!Λi−1                                                  j
+                                                                                                                          4
+
+Here, ∆ is the unit energy, which corresponds to the en-          A key observation is that K1 (t) decays significantly
+ergy difference between the two sites. ϵ represents the         faster than Cµ̂µ̂ (t), decaying to near-zero by t ≈ 2, while
+tunneling matrix element, which is assumed to be static.        Cµ̂µ̂ (t) maintains substantial amplitude beyond t = 10.
+And σi corresponds to the ith Pauli matrix. pj , xj , and       This rapid kernel decay is exploited in both PMKCT and
+ωj are the momenta, coordinates, and frequency for the          MKCT frameworks for efficient long-time simulations.
+j th harmonic oscillator, respectively. cj is the coupling
+constant that describes the strength of the interaction
+between the system and the j th oscillator. The initial         C.    Convergence with Truncation Order
+state σ̂0 = |0⟩⟨0|. We compute the dipole autocorrela-
+tion function Cµ̂µ̂ (t) = ⟨σ̂x (t)σ̂x (0)⟩, where the absorp-      In Fig. 3, we investigate the convergence of the
+tion lineshape is obtained via Fourier transform:               PMKCT method as the truncation order N increases.
+                          Z ∞                                   The error of memory kernel decreases with larger N ,
+               I(ω) ∝ ℜ         dt Cµ̂µ̂ (t)eiωt .       (21)   which aligns with the theoretical expectations for con-
+                           0                                    tinued fraction truncation. For this parameter set, an
+  The system-bath interaction is fully characterized by         absolute error within 10−7 is achieved at N = 40.
+the Ohmic spectral density,
+                   J(ω) = 2γωe−|ω|/ωD ,                 (22)    D.    Frequency-Domain Analysis
+
+where γ controls coupling strength and ωD is the cutoff
+frequency. Throughout, we set ℏ = 1.                               In Fig. 4, we present frequency-domain results. The
+                                                                memory kernel spectrum K1 (ω) (Figs. 4a, 4b and 4c)
+                                                                displays a broad distribution centered around ω ≈ ∆ =
+A.   Stability Analysis and Eigenvalue Spectra                  20, with significant weight extending to higher frequen-
+                                                                cies. This broad spectrum reflects the non-Markovian
+                                                                character of the dynamics. Due to the projection opera-
+   In Fig. 1, we demonstrate the stabilization effect of
+                                                                tion, the memory kernel of PMKCT exhibits oscillations
+PMKCT for the spin-boson model. The original matrix
+                                                                in the frequency range of 10–40 (on the x-axis). However,
+M with N = 40 exhibits 21 eigenvalues with positive
+                                                                these oscillations do not affect the peak positions in the
+real parts (Fig. 1a), which would cause exponential di-
+                                                                resulting absorption lineshape.
+vergence in direct integration. After applying our pro-
+                                                                   The absorption lineshape I(ω) (Fig. 4d) shows the
+jection procedure, all eigenvalues of MS reside in the left
+                                                                expected peak structure, with PMKCT accurately re-
+half-plane (Fig. 1b), guaranteeing asymptotic stability.
+                                                                producing the DEOM reference. The slight asymmetry
+   The number of unstable modes increases with trunca-
+                                                                arises from the finite temperature (β = 5) and Ohmic
+tion order N , as shown in Table I. This highlights the
+                                                                bath characteristics.
+importance of stabilization for accurate long-time simu-
+lations.
+
+     TABLE I: Unstable modes in original M versus               IV.   CONCLUSIONS
+                 truncation order N
+                                                                   We have developed a projection-based memory kernel
+          N                    10   20   30      40             coupling theory (PMKCT) that provides a stable, effi-
+                                                                cient framework for simulating non-Markovian quantum
+          Unstable modes 5      10    15   21                   dynamics. Building upon the MKCT formalism, our ap-
+          maxλ∈U ℜ(λ)   0.199 0.202 0.206 0.217
+                                                                proach employs spectral projection techniques to guaran-
+          minλ∈U ℜ(λ)   0.057 0.031 0.026 0.006
+                                                                tee numerical stability by construction while maintaining
+                                                                physical consistency. The principal contributions are: es-
+                                                                tablishing a rigorous mathematical framework based on
+                                                                orthogonal projection operators and spectral theory and
+B.   Memory Kernel and Correlation Function Dynamics            ensuring guaranteed asymptotic stability through sys-
+                                                                tematic elimination of unstable modes.
+   In Fig. 2, we compare PMKCT results with numer-                 PMKCT enables accurate long-time simulations of
+ically exact dissipaton equation of motion (DEOM)19             complex open quantum systems, as demonstrated on the
+calculations. For the memory kernel K1 (t) (Fig. 2a             spin-boson model with linear couplings. The method
+and Fig. 2b), PMKCT achieves excellent agreement with           provides a systematic alternative to empirical truncation
+DEOM across the entire time range.                              schemes like Padé approximants, offering guaranteed con-
+   The correlation function Cµ̂µ̂ (t) (Fig. 2c and Fig. 2d)     vergence without parameter tuning. Future extensions
+exhibits rapid oscillations due to the large energy gap         will target larger systems and more complex interactions,
+(∆ = 20). PMKCT captures these oscillations accu-               with applications spanning quantum materials, chemical
+rately.                                                         dynamics, and biological systems.
+                                                                                                                                                      5
+
+                             (a) Original matrix M                                                   (b) Projected matrix MS
+                                                       Original                                                                          Projected
+         0.2                                           Unstable modes             0.2
+
+
+         0.1                                                                      0.1
+Im( )
+
+
+
+
+                                                                         Im( )
+         0.0                                                                      0.0
+
+
+         0.1                                                                      0.1
+
+
+         0.2                                                                      0.2
+
+               0.3   0.2     0.1      0.0       0.1      0.2       0.3                  0.3   0.2      0.1      0.0      0.1       0.2          0.3
+                                     Re( )                                                                    Re( )
+
+        FIG. 1: Eigenvalue spectra for the spin-boson model with ∆ = 20, γ = 0.5, ωD = 1, β = 5, N = 40. Power-law
+         scaling is used with Λ = 100. (a) Original matrix M shows 21 eigenvalues with ℜ(λ) > 0 (crosses). (b) After
+                                          projection, all eigenvalues satisfy ℜ(λ) ≤ 0.
+
+
+ACKNOWLEDGMENTS                                                                  7 L.
+                                                                                    Han, V. Chernyak, Y.-A. Yan, X. Zheng, and Y. Yan,
+                                                                                “Stochastic representation of non-markovian fermionic quantum
+                                                                                dissipation,” Physical review letters 123, 050601 (2019).
+   We thank Jian-Guo Liu and Xu’an Dou for use-                               8 K. Song, L. Song, and Q. Shi, “An alternative realization of
+
+ful discussions. This work was supported by the Na-                             the exact non-markovian stochastic schrödinger equation,” The
+tional Natural Science Foundation of China (Grant Nos.                          Journal of Chemical Physics 144 (2016).
+                                                                              9 D. Segal, “Thermal conduction in molecular chains:          Non-
+22361142829, 22273075) and the Zhejiang Provincial
+                                                                                markovian effects,” The Journal of chemical physics 128 (2008).
+Natural Science Foundation (Grant No. XHD24B0301).                           10 B. J. Berne and G. Harp, “On the calculation of time correlation
+Computational resources were provided by the Westlake                           functions,” Advances in chemical physics , 63–227 (1970).
+                                                                             11 A. Bednorz, W. Belzig, and A. Nitzan, “Nonclassical time cor-
+University Supercomputer Center.
+                                                                                relation functions in continuous quantum measurement,” New
+                                                                                Journal of Physics 14, 013009 (2012).
+                                                                             12 J. Cao and G. A. Voth, “Semiclassical approximations to quan-
+
+AUTHOR DECLARATIONS                                                             tum dynamical time correlation functions,” The Journal of chem-
+                                                                                ical physics 104, 273–285 (1996).
+                                                                             13 Q. Shi and E. Geva, “A relationship between semiclassical and
+Conflict of Interest                                                            centroid correlation functions,” The Journal of chemical physics
+                                                                                118, 8173–8184 (2003).
+                                                                             14 Y. Wang, Z.-H. Chen, R.-X. Xu, X. Zheng, and Y. Yan, “A
+    The authors have no conflicts to disclose.                                  statistical quasi-particles thermofield theory with gaussian en-
+                                                                                vironments: System–bath entanglement theorem for nonequilib-
+ 1 Y. Wang and Y. Yan, “Quantum mechanics of open systems: Dis-                 rium correlation functions,” The Journal of Chemical Physics
+   sipaton theories,” The Journal of Chemical Physics 157 (2022).               157 (2022).
+ 2 Y. Tanimura, “Numerically “exact” approach to open quantum                15 W. Liu, J. Chen, and W. Dou, “Polaritons under extensive dis-
+
+   dynamics: The hierarchical equations of motion (heom),” The                  ordered gas-phase molecular rotations in a fabry–pérot cavity,”
+   Journal of chemical physics 153 (2020).                                      The Journal of Physical Chemistry C 128, 12544–12550 (2024).
+ 3 T. Renger, V. May, and O. Kühn, “Ultrafast excitation en-                 16 W. Liu, R.-H. Bi, C. Zhao, Y. Wang, and W. Dou, “Absorp-
+
+   ergy transfer dynamics in photosynthetic pigment–protein com-                tion spectra with kernel polynomial neural quantum states,” The
+   plexes,” Physics Reports 343, 137–254 (2001).                                Journal of Physical Chemistry Letters 16, 12216–12222 (2025).
+ 4 J. Chen, W. Liu, V. Mosallanejad, and W. Dou, “Floquet nona-              17 A. Montoya-Castillo and D. R. Reichman, “Approximate but ac-
+
+   diabatic nuclear dynamics with photoinduced lorentz-like force in            curate quantum dynamics from the mori formalism. ii. equilib-
+   quantum transport,” The Journal of Physical Chemistry C 128,                 rium time correlation functions,” The Journal of chemical physics
+   11219–11228 (2024).                                                          146 (2017).
+ 5 W. Liu, J. Chen, and W. Dou, “Enhancement of chiral-induced               18 M. Thoss, H. Wang, and W. H. Miller, “Generalized forward–
+
+   spin selectivity via circularly polarized light,” The Journal of             backward initial value representation for the calculation of cor-
+   Physical Chemistry C 129, 10181–10188 (2025).                                relation functions in complex systems,” The Journal of Chemical
+ 6 X. Li, S.-X. Lyu, Y. Wang, R.-X. Xu, X. Zheng, and Y. Yan,                   Physics 114, 9220–9235 (2001).
+   “Toward quantum simulation of non-markovian open quantum                  19 Y. Yan, J. Jin, R.-X. Xu, and X. Zheng, “Dissipation equation of
+
+   dynamics: A universal and compact theory,” Physical Review A                 motion approach to open quantum systems,” Frontiers of Physics
+   110, 032620 (2024).                                                          11, 110306 (2016).
+                                                                                                                                                                               6
+
+                                       (a) Real part of memory kernel                                                          (b) Imaginary part of memory kernel
+                   1.00                                              PMKCT                                    1.00
+                                                                     DEOM (reference)
+                   0.75                                                                                       0.75
+                   0.50                                                                                       0.50
+ Re[K1(t)/K1(0)]
+
+
+
+
+                                                                                            Im[K1(t)/K1(0)]
+                   0.25                                                                                       0.25
+                   0.00                                                                                       0.00
+                   0.25                                                                                       0.25
+                   0.50                                                                                       0.50
+                   0.75
+                                                                                                              0.75
+                   1.00
+                      0.00   0.25     0.50    0.75    1.00   1.25    1.50   1.75    2.00                         0.00   0.25    0.50   0.75   1.00   1.25   1.50     1.75   2.00
+                                                     Time                                                                                     Time
+                                   (c) Dipole autocorrelation function (real)                                              (d) Dipole autocorrelation function (imag)
+                   1.00                                              PMKCT                                    1.00
+                                                                     DEOM (reference)
+                   0.75                                                                                       0.75
+                   0.50                                                                                       0.50
+Re[C (t)/C (0)]
+
+
+
+
+                   0.25                                                                    Im[C (t)/C (0)]    0.25
+                   0.00                                                                                       0.00
+                   0.25                                                                                       0.25
+                   0.50                                                                                       0.50
+                   0.75                                                                                       0.75
+                   1.00                                                                                       1.00
+                       0.0   2.5       5.0     7.5    10.0   12.5    15.0   17.5    20.0                          0.0   2.5      5.0    7.5   10.0   12.5   15.0     17.5   20.0
+                                                     Time                                                                                     Time
+
+                  FIG. 2: Time evolution for the spin-boson model (parameters as in Fig. 1). Solid lines: PMKCT with N = 40.
+                                                   Dotted lines: Reference DEOM calculation.
+
+
+20 N. Makri, “Numerical path integral techniques for long time dy-                                     28 J. R. Mannouch and J. O. Richardson, “A mapping approach to
+
+   namics of quantum dissipative systems,” Journal of Mathemati-                                          surface hopping,” The Journal of Chemical Physics 158 (2023).
+   cal Physics 36, 2430–2457 (1995).                                                                   29 Y. Wang, R. Bi, W. Liu, J. Han,   and W. Dou, “Mixed quantum-
+21 D. E. Makarov and N. Makri, “Path integrals for dissipative sys-                                       classical approaches to spin current and polarization dynamics in
+   tems by tensor multiplication. condensed phase quantum dynam-                                          chiral molecular junctions,” The Journal of Physical Chemistry
+   ics for arbitrarily long time,” Chemical physics letters 221, 482–                                     Letters (2025).
+   491 (1994).                                                                                         30 S. Nakajima, “On quantum theory of transport phenomena:
+22 A. G. Redfield, “On the theory of relaxation processes,” IBM                                           Steady diffusion,” Progress of Theoretical Physics 20, 948–959
+   Journal of Research and Development 1, 19–31 (1957).                                                   (1958).
+23 M. Tokuyama and H. Mori, “Statistical-mechanical theory of the                                      31 R. Zwanzig, “Ensemble method in the theory of irreversibility,”
+
+   boltzmann equation and fluctuations in µ space,” Progress of                                           The Journal of Chemical Physics 33, 1338–1341 (1960).
+   Theoretical Physics 56, 1073–1092 (1976).                                                           32 H. Mori, “Transport, collective motion, and brownian motion,”
+24 G. Cohen and M. Galperin, “Green’s function methods for single                                         Progress of theoretical physics 33, 423–455 (1965).
+   molecule junctions,” The Journal of chemical physics 152 (2020).                                    33 D. Brian and X. Sun, “Generalized quantum master equation: A
+25 J. C. Tully, “Molecular dynamics with electronic transitions,”                                         tutorial review and recent advances,” Chinese Journal of Chem-
+   The Journal of Chemical Physics 93, 1061–1071 (1990).                                                  ical Physics 34, 497–524 (2021).
+26 C. F. Craig, W. R. Duncan, and O. V. Prezhdo, “Trajectory                                           34 L. Kidon, H. Wang, M. Thoss, and E. Rabani, “On the mem-
+
+   surface hopping in the time-dependent kohn-sham approach for                                           ory kernel and the reduced system propagator,” The Journal of
+   electron-nuclear dynamics,” Physical review letters 95, 163001                                         chemical physics 149 (2018).
+   (2005).                                                                                             35 W. Liu, Y. Su, Y. Wang, and W. Dou, “Memory kernel coupling
+27 L. Wang, A. Akimov, and O. V. Prezhdo, “Recent progress in                                             theory: Obtaining time correlation function from higher-order
+   surface hopping: 2011–2015,” The journal of physical chemistry                                         moments,” Physical Review Letters 135, 148001 (2025).
+   letters 7, 2100–2112 (2016).                                                                        36 R.-H. Bi, W. Liu, and W. Dou, “Universal structure of comput-
+
+                                                                                                          ing moments for exact quantum dynamics: Application to arbi-
+                                                                                                                                                                                                                                                                                        7
+
+                    1e 5
+                                        Real Part                                        1e 5
+                                                                                                          Imaginary Part                                        1e 5
+                                                                                                                                                                                    Real Part                                        1e 5
+                                                                                                                                                                                                                                                      Imaginary Part
+                3                                            PMKCT                   3                                           PMKCT                                                                   PMKCT                                                               PMKCT
+                                                             DEOM                                                                DEOM                                                                    DEOM                    3                                           DEOM
+                2                                                                    2                                                                      2
+                                                                                                                                                                                                                                 2
+                                                                                     1
+                1                                                                                                                                           0                                                                    1
+                                                                                     0
+[K1(t)]
+
+
+
+
+                                                                                                                                            [K1(t)]
+                                                                     [K1(t)]
+
+
+
+
+                                                                                                                                                                                                                 [K1(t)]
+                0                                                                                                                                                                                                                0
+                                                                                     1                                                                      2
+                1                                                                                                                                                                                                                1
+                                                                                     2
+                2                                                                                                                                           4                                                                    2
+                                                                                     3
+                3                                                                                                                                                                                                                3
+                                                                                     4
+                    0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200                               0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200
+                                          Time t                                                              Time t                                                                  Time t                                                              Time t
+                    1e 5
+                                Absolute Error (Real Part)                               1e 5
+                                                                                              Absolute Error (Imaginary Part)                                   1e 5
+                                                                                                                                                                            Absolute Error (Real Part)                               1e 5
+                                                                                                                                                                                                                                          Absolute Error (Imaginary Part)
+                5                                   Mean: 3.83e-06                   5                                     Mean: 6.66e-06                   5                                   Mean: 5.55e-06                   5                                     Mean: 2.58e-06
+                                                    Max: 2.50e-05                                                          Max: 4.92e-05                                                        Max: 3.89e-05                                                          Max: 1.38e-05
+                4                                                                    4                                                                      4                                                                    4
+  [K1DEOM]|
+
+
+
+
+                                                                                                                                              [K1DEOM]|
+                                                                       [K1DEOM]|
+
+
+
+
+                                                                                                                                                                                                                   [K1DEOM]|
+                3                                                      | [K1PMKCT]   3                                                                      3                                                                    3
+
+
+
+
+                                                                                                                                                                                                                   | [K1PMKCT]
+  | [K1PMKCT]
+
+
+
+
+                                                                                                                                              | [K1PMKCT]
+                2                                                                    2                                                                      2                                                                    2
+
+                1                                                                    1                                                                      1                                                                    1
+
+                0                                                                    0                                                                      0                                                                    0
+                    0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200                               0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200
+                                          Time t                                                              Time t                                                                  Time t                                                              Time t
+
+                                                             (a) N = 10                                                                                                                                  (b) N = 20
+
+                    1e 5
+                                        Real Part                                        1e 5
+                                                                                                          Imaginary Part                                        1e 5
+                                                                                                                                                                                    Real Part                                        1e 5
+                                                                                                                                                                                                                                                      Imaginary Part
+                3                                            PMKCT                   3                                           PMKCT                      3                                            PMKCT                   3                                           PMKCT
+                                                             DEOM                    2                                           DEOM                                                                    DEOM                    2                                           DEOM
+                2                                                                                                                                           2
+                1                                                                    1                                                                      1                                                                    1
+[K1(t)]
+
+
+
+
+                                                                                                                                            [K1(t)]
+                                                                     [K1(t)]
+
+
+
+
+                                                                                                                                                                                                                 [K1(t)]
+                0                                                                    0                                                                      0                                                                    0
+                1                                                                    1                                                                      1                                                                    1
+                2                                                                    2                                                                      2                                                                    2
+                3                                                                    3                                                                      3                                                                    3
+                    0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200                               0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200
+                                          Time t                                                              Time t                                                                  Time t                                                              Time t
+                    1e 5
+                                Absolute Error (Real Part)                               1e 5
+                                                                                              Absolute Error (Imaginary Part)                                   1e 5
+                                                                                                                                                                            Absolute Error (Real Part)                               1e 5
+                                                                                                                                                                                                                                          Absolute Error (Imaginary Part)
+                5                                   Mean: 1.49e-06                   5                                     Mean: 2.74e-06                   5                                   Mean: 3.92e-07                   5                                     Mean: 4.24e-07
+                                                    Max: 9.49e-06                                                          Max: 1.47e-05                                                        Max: 9.84e-07                                                          Max: 9.91e-07
+                4                                                                    4                                                                      4                                                                    4
+  [K1DEOM]|
+
+
+
+
+                                                                                                                                              [K1DEOM]|
+                                                                       [K1DEOM]|
+
+
+
+
+                                                                                                                                                                                                                   [K1DEOM]|
+                3                                                                    3                                                                      3                                                                    3
+                                                                       | [K1PMKCT]
+
+
+
+
+                                                                                                                                                                                                                   | [K1PMKCT]
+  | [K1PMKCT]
+
+
+
+
+                                                                                                                                              | [K1PMKCT]
+
+
+
+
+                2                                                                    2                                                                      2                                                                    2
+
+                1                                                                    1                                                                      1                                                                    1
+
+                0                                                                    0                                                                      0                                                                    0
+                    0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200                               0      25    50   75 100 125 150 175 200                             0      25   50    75 100 125 150 175 200
+                                          Time t                                                              Time t                                                                  Time t                                                              Time t
+
+                                                              (c) N = 30                                                                                                                                 (d) N = 40
+
+ FIG. 3: Convergence of K1 (t = 5) with truncation order N in PMKCT for different values: (a) N = 10, (b) N = 20,
+                                              (c) N = 30, (d) N = 40.
+
+
+    trary system–bath couplings,” The Journal of Chemical Physics                                                                                   Chemical Physics 159 (2023).
+    162 (2025).                                                                                                                             41 J. C. A. Barata and M. S. Hussein, “The moore–penrose pseu-
+ 37 A. Akbari, M. J. Hashemi, A. Rubio, R. Nieminen,             and                                                                           doinverse: A tutorial review of the theory,” Brazilian Journal of
+    R. van Leeuwen, “Challenges in truncating the hierarchy of time-                                                                           Physics 42, 146–165 (2012).
+    dependent reduced density matrices equations,” Physical Review                                                                          42 R. MacAusland, “The moore-penrose inverse and least squares,”
+    B—Condensed Matter and Materials Physics 85, 235121 (2012).                                                                                Math 420: Advanced Topics in Linear Algebra , 1–10 (2014).
+ 38 Z. Tang, X. Ouyang, Z. Gong, H. Wang, and J. Wu, “Extended                                                                              43 L. N. Trefethen and D. Bau, Numerical linear algebra (SIAM,
+    hierarchy equation of motion for the spin-boson model,” The                                                                                2022).
+    Journal of Chemical Physics 143 (2015).                                                                                                 44 G. H. Golub and C. F. Van Loan, Matrix computations (JHU
+ 39 S. Bai, S. Zhang, C. Huang, and Q. Shi, “Hierarchical equations
+                                                                                                                                               press, 2013).
+    of motion for quantum chemical dynamics: Recent methodology                                                                             45 J. C. Butcher, Numerical methods for ordinary differential equa-
+    developments and applications,” Accounts of Chemical Research                                                                              tions (John Wiley & Sons, 2016).
+    57, 3151–3160 (2024).
+ 40 W. Liu, Z.-H. Chen, Y. Su, Y. Wang, and W. Dou, “Predicting
+
+    rate kernels via dynamic mode decomposition,” The Journal of
+                                                                                                                                                              8
+
+                                  (a) Memory kernel magnitude                                                        (b) Memory kernel real part
+                                                                    PMKCT                  0.00000
+            0.00175                                                 DEOM
+                                                                                           0.00025
+            0.00150
+                                                                                           0.00050
+            0.00125
+                                                                                           0.00075
+
+
+
+
+                                                                               Re[K1( )]
+            0.00100
+|K1( )|
+
+
+
+
+                                                                                           0.00100
+            0.00075
+                                                                                           0.00125
+            0.00050
+                                                                                           0.00150
+            0.00025                                                                                          PMKCT
+                                                                                           0.00175           DEOM
+            0.00000
+                      100   75     50     25    0     25     50     75   100                           100   75      50       25   0    25       50   75   100
+
+                                 (c) Memory kernel imaginary part                                                     (d) Absorption lineshape
+                                                                                                   6
+                                                                    PMKCT                                                                             PMKCT
+             0.0010                                                 DEOM                                                                              DEOM
+                                                                                                   5
+             0.0005                                                                                4
+Im[K1( )]
+
+
+
+
+             0.0000                                                                                3
+
+
+
+                                                                                            I( )
+                                                                                                   2
+             0.0005
+                                                                                                   1
+             0.0010
+                                                                                                   0
+                      100   75     50     25    0     25     50     75   100                                 4            2        0         2         4
+
+
+  FIG. 4: Frequency-domain results. (a) Memory kernel magnitude. (b) Memory kernel real part. (c) Memory kernel
+                    imaginary part. (d) Absorption lineshape. Parameters as in previous figures.
+

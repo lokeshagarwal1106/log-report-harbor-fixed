@@ -22,7 +22,13 @@ WC=$(wc -w < "$TASK_DIR/instruction.md" | tr -d ' ')
 
 [ -f "$TASK_DIR/task.toml" ] || fail "missing task.toml"
 grep -q '\[task\]' "$TASK_DIR/task.toml" || fail "task.toml missing [task] section"
-grep -q 'name'      "$TASK_DIR/task.toml" || fail "task.toml missing name"
+# harbor contract (no wrap-time injection): [task].name identifies the task and
+# top-level artifacts captures the agent's deliverables. Match the key lines, not
+# a bare 'name' substring (which also hit domain_name / file {name=...}).
+grep -qE '^[[:space:]]*name[[:space:]]*=' "$TASK_DIR/task.toml" \
+  || fail "task.toml missing [task] name (harbor identifies the task by it)"
+grep -qE '^[[:space:]]*artifacts[[:space:]]*=' "$TASK_DIR/task.toml" \
+  || fail "task.toml missing top-level artifacts (harbor deliverable capture)"
 
 [ -d "$TASK_DIR/environment" ] || fail "missing environment/ directory"
 [ -f "$TASK_DIR/environment/Dockerfile" ] \
@@ -33,12 +39,19 @@ grep -q 'name'      "$TASK_DIR/task.toml" || fail "task.toml missing name"
 [ -d "$TASK_DIR/tests" ] || fail "missing tests/ directory"
 [ -s "$TASK_DIR/tests/test.sh" ] || fail "tests/test.sh missing or empty"
 
-[ -d "$TASK_DIR/data" ] || fail "missing data/ directory"
-FILES=$(find "$TASK_DIR/data" -type f \( \
+# New format ships agent data under environment/data/; older tasks used data/.
+if [ -d "$TASK_DIR/environment/data" ]; then
+  DATA_DIR="$TASK_DIR/environment/data"
+elif [ -d "$TASK_DIR/data" ]; then
+  DATA_DIR="$TASK_DIR/data"
+else
+  fail "missing data directory (environment/data/ or data/)"
+fi
+FILES=$(find "$DATA_DIR" -type f \( \
   -name '*.pdf' -o -name '*.md' -o -name '*.csv' -o -name '*.json' \
   -o -name '*.txt' -o -name '*.xml' -o -name '*.yaml' -o -name '*.yml' \
 \) | wc -l | tr -d ' ')
-[ "$FILES" -ge 1 ] || fail "data/ has no data files (pdf/md/csv/json/txt/xml/yaml)"
+[ "$FILES" -ge 1 ] || fail "$DATA_DIR has no data files (pdf/md/csv/json/txt/xml/yaml)"
 
 echo "runnable"
 exit 0

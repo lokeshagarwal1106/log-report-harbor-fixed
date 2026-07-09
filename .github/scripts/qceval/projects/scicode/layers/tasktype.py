@@ -91,17 +91,17 @@ def code_generation_static(ctx: Context) -> LayerResult:
 @layer(phase="static", blocking=True, task_types={"literature_synthesis"})
 def literature_synthesis_static(ctx: Context) -> LayerResult:
     """literature_synthesis: real cross-source pressure needs several papers and a
-    browsing_sources.md a reviewer can use to verify provenance."""
+    README.md task record a reviewer can use to verify provenance."""
     t = ctx.task
     pdfs = _pdfs(t)
-    bs = (t.text("browsing_sources.md") or "").strip()
+    readme = (t.text("README.md") or "").strip()
     return checks([
         _ck("lit_synth_min_source_papers", len(pdfs) >= _MIN_SOURCE_PDFS,
             detail=f"{len(pdfs)} PDF(s) in data/ (need >= {_MIN_SOURCE_PDFS})",
             fix=f"add source PDFs to data/ to reach >= {_MIN_SOURCE_PDFS}; fewer reduces to retrieval"),
-        _ck("lit_synth_browsing_sources_present", len(bs) >= 50,
-            detail=f"browsing_sources.md {len(bs)} chars" if bs else "browsing_sources.md absent",
-            fix="ship browsing_sources.md listing each paper (title, authors, DOI or URL)"),
+        _ck("lit_synth_readme_present", len(readme) >= 50,
+            detail=f"README.md {len(readme)} chars" if readme else "README.md absent",
+            fix="ship README.md (task record) listing each paper (title, authors, DOI or URL)"),
     ], notes="task_type=literature_synthesis")
 
 
@@ -169,10 +169,10 @@ def hypothesis_validation_static(ctx: Context) -> LayerResult:
 
 @layer(phase="static", blocking=True, task_types={"tool_orchestration"})
 def tool_orchestration_static(ctx: Context) -> LayerResult:
-    """tool_orchestration: API hosts in browsing_sources must be approved (or flagged
+    """tool_orchestration: API hosts named in README.md must be approved (or flagged
     industry-standard), and the reference must not import benchmark-private helpers."""
     t = ctx.task
-    bs = (t.text("browsing_sources.md") or "")
+    bs = (t.text("README.md") or "")
     low = bs.lower()
     hosts = {h.lower() for h in re.findall(r"https?://([\w.\-]+)", low)}
     has_marker = any(m in low for m in _INDUSTRY_MARKERS)
@@ -192,19 +192,28 @@ def tool_orchestration_static(ctx: Context) -> LayerResult:
 
 
 # --------------------------------------------------------------------------- #
-@layer(phase="static", blocking=True)
+@layer(phase="static", blocking=False)
 def golden_figures_present(ctx: Context) -> LayerResult:
-    """The golden ships figures for every type that requires them (all except the types
-    in figures_required_except, currently code_generation and error_diagnosis)."""
+    """Advisory figure checks (never blocking). Warn if a type whose spec expects
+    figures (hypothesis_validation, literature_synthesis) ships none, and warn if
+    any task ships more than the soft cap; the per-type specs put figures at 1-3
+    and say more than that needs a clear scientific reason."""
     t = ctx.task
     tt = t.task_type
     if not tt:
         return skip("no task_type")
-    if tt in ctx.manifest.extra.get("figures_required_except", ["code_generation", "error_diagnosis"]):
-        return skip(f"figures not required for task_type={tt}")
     figs = t.files("solution/figures/*.png", "solution/*.png")
-    return checks([
-        _ck("golden_figures_present", len(figs) > 0,
-            detail=f"{len(figs)} golden figure(s)",
-            fix="produce golden figures (required for this task type)"),
-    ], notes=f"task_type={tt}")
+    n = len(figs)
+    expected = ctx.manifest.extra.get(
+        "figures_expected", ["hypothesis_validation", "literature_synthesis"])
+    soft_max = int(ctx.manifest.extra.get("figures_soft_max", 3))
+    items: list[CheckResult] = []
+    if tt in expected:
+        items.append(_ck("golden_figures_present", n > 0,
+            detail=f"{n} golden figure(s)",
+            fix=f"{tt} normally ships 1-{soft_max} evidence figures; none found"))
+    items.append(_ck("golden_figures_within_soft_cap", n <= soft_max,
+        detail=f"{n} golden figure(s)",
+        fix=f"the per-type specs cap figures at 1-{soft_max}; more than {soft_max} "
+            "needs a clear scientific reason"))
+    return checks(items, notes=f"task_type={tt}")

@@ -1,5 +1,5 @@
 You are screening a source PAPER for suitability as an Agentic SciCode task anchor. You see
-the instruction, browsing_sources, and the data inventory.
+the instruction, readme, and the data inventory.
 
 A suitable paper:
 - is recent (published after 2025-08-31 for a primary anchor);

@@ -1,0 +1,18 @@
+{
+  "acceptance_criteria_met": true,
+  "adaptive_eta_psc_pct": 77.68745544231916,
+  "adaptive_eta_ramp_pct": 98.68287087721224,
+  "adaptive_eta_step_pct": 99.5912329483559,
+  "adaptive_init_eta_psc_pct": 95.93659844388785,
+  "adaptive_ttrack_step_ms": 1.0000000000000009,
+  "baseline_eta_psc_pct": 77.68745544231916,
+  "baseline_eta_ramp_pct": 98.79272741150409,
+  "baseline_eta_step_pct": 99.13447949226955,
+  "baseline_ttrack_step_ms": 4500.0,
+  "fom_adaptive_mean": 1241.3953682255517,
+  "fom_baseline_mean": 1.1117565141610128,
+  "n_local_maxima_psc": 2,
+  "p_gmpp_psc_mw": 53.40695451952391,
+  "pmpp_stc_mw": 93.38124470868809,
+  "vmpp_stc_mv": 626.0128850000001
+}

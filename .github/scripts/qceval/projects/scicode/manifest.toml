@@ -3,20 +3,32 @@ name = "scicode"
 # the project's own checks; the qceval engine runs whatever these register
 layer_modules = ["projects.scicode.layers"]
 
-target_models = ["gpt-5", "claude-sonnet-4-6"]
+# On-disk eval/<slug>/ dir names; keep in lock-step with eval-baseline.yml's matrix.
+target_models = [
+  "gpt-5.4",
+  "claude-sonnet-5",
+  "google-gemini-3.1-pro-preview",
+  "moonshot-kimi-k2.5",
+  "openrouter-z-ai-glm-5",
+]
 runs_per_cell = 1
 eval_run_subdirs = [""]   # scicode cell = evals/<task>/<model>/ (no run-N subdir)
 tolerance = 0.05
-calibration_band = [0.35, 0.65]
+# One-sided calibration: a task is a keeper if at least one model's mean reward
+# is below the upper bound (the ceiling); the lower bound is unused.
+calibration_band = [0.0, 0.5]
 agent_timeout_sec = 7200
 
 mount_paths = { data = "/home/agent/data", results = "/home/agent/results", tests = "/tests", solution = "/home/agent/solution" }
 
-# Reviewer-only files: must never be COPY'd into the agent image. Mirrors the
-# template's reviewer-only set (browsing_sources.md, source_dataset.md, golden_*).
+# Reviewer-only files: must never be COPY'd into the agent image. The revised
+# format merges the task record and reviewer reasoning into README.md; the older
+# golden_solution.md/browsing_sources.md/source_dataset.md are kept here so
+# legacy tasks stay protected during migration.
 secret_files = [
-  "golden_solution.md", "golden_trajectory.json", "golden_answer.json",
-  "browsing_sources.md", "source_dataset.md", "solution/**", "tests/**",
+  "README.md", "golden_trajectory.json", "golden_answer.json",
+  "golden_solution.md", "browsing_sources.md", "source_dataset.md",
+  "solution/**", "tests/**",
   "*_statement.md", "requirements.json", "golden_*.json",
 ]
 
@@ -41,5 +53,8 @@ base_images = ["python:3.11-slim"]
 golden_min_reward = 0.9
 broken_max_reward = 0.3
 require_anthropic_in_image = true
-# figures are conditional for code_generation and error_diagnosis per the per-type specs
-figures_required_except = ["code_generation", "error_diagnosis"]
+# Figures are advisory, never blocking (see the golden_figures layer). The two
+# types whose specs expect evidence figures warn if the golden ships none; any
+# task warns if it ships more than figures_soft_max (specs put figures at 1-3).
+figures_expected = ["hypothesis_validation", "literature_synthesis"]
+figures_soft_max = 3

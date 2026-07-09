@@ -1,0 +1,18 @@
+{
+  "pmpp_stc_mw": 93.3722794682632,
+  "vmpp_stc_mv": 625.0848060200669,
+  "n_local_maxima_psc": 2,
+  "p_gmpp_psc_mw": 53.39381604558987,
+  "baseline_eta_step_pct": 98.37646715263807,
+  "adaptive_eta_step_pct": 99.9385366985193,
+  "baseline_eta_ramp_pct": 98.07828419571064,
+  "adaptive_eta_ramp_pct": 99.3744633560263,
+  "baseline_eta_psc_pct": 69.64035776341343,
+  "adaptive_eta_psc_pct": 77.98789828211464,
+  "adaptive_init_eta_psc_pct": 95.45569802216467,
+  "baseline_ttrack_step_ms": 4500.0,
+  "adaptive_ttrack_step_ms": 20.000000000000018,
+  "fom_baseline_mean": 0.658686124876042,
+  "fom_adaptive_mean": 36.69971160777912,
+  "acceptance_criteria_met": true
+}

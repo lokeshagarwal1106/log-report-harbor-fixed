@@ -74,10 +74,13 @@ def _assemble(targets: dict[str, Any]) -> str:
         elif isinstance(value, (dict, list)):
             import json
             full = json.dumps(value, indent=1)
-            body = full[:8000]
+            # Fits the verifier's task-authored checkers whole (check_programmatic
+            # + check_structural + test.sh top out ~56 KB) so it never penalizes
+            # coverage it could not see; the marker below fires if a target overflows.
+            body = full[:80000]
         else:
             full = str(value)
-            body = full[:12000]
+            body = full[:60000]
         if value is not None and len(body) < len(full):
             body += f"\n...[truncated {len(full) - len(body)} chars]"
         parts.append(f"<{name}>\n{body}\n</{name}>")

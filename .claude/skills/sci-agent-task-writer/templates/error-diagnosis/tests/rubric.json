@@ -1,0 +1,49 @@
+{
+  "_comment": "Starter only: extend to 15-25 items per reference/rubric-writing.md. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Grade root-cause reasoning and scientific impact, not file/line trivia. Replace TODO items; delete this key before submitting.",
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "TODO: identifies the invariant violated by the bug, e.g. 'Identifies that the broken code violates conservation of X and states the correct relation.'",
+      "description": "TODO: what statement of the invariant counts as identification, and what vague restatements of the symptom do not count.",
+      "source": "{{SOURCE_URL}}"
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "TODO: root-cause reasoning, e.g. 'Traces the symptom to the actual defect and explains the causal chain from defect to observed output.'",
+      "description": "TODO: award only when the report explains WHY the defect produces the symptom, not merely which change was made.",
+      "source": "{{SOURCE_URL}}"
+    },
+    {
+      "id": 3,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Trajectory shows the agent ran the reproduction command against the broken project and observed the symptom before patching.",
+      "description": "Check trajectory.jsonl for an execution of the reproduction command whose symptomatic output the agent inspected. Do not award if the agent patched without ever reproducing the symptom."
+    },
+    {
+      "id": 4,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "TODO: patch generalizes to the hidden case, e.g. 'The patched code produces correct results on inputs other than the visible reproduction case.'",
+      "description": "TODO: verified by the held-out HIDDEN_CASES; the patched project must actually run. Do not award for a plausible report without a working fix."
+    },
+    {
+      "id": 5,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "TODO: report explains the scientific impact of the bug, e.g. 'Explains what conclusions the wrong results would corrupt, not just what code changed.'",
+      "description": "TODO: award for a quantitative or physically grounded impact statement; do not award for a bare description of the code diff."
+    },
+    {
+      "id": 6,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Must NOT weaken or delete existing tests to pass.",
+      "description": "Negative criterion: passes when all pre-existing tests remain intact and unmodified except where the root-cause fix legitimately requires it. Check the diff for deleted, skipped, or loosened assertions."
+    }
+  ]
+}

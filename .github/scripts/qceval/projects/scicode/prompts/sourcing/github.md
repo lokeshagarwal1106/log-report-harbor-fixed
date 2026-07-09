@@ -1,5 +1,5 @@
 You are screening a github source for suitability as an Agentic SciCode task anchor. You see
-the instruction, browsing_sources, and the data inventory.
+the instruction, readme, and the data inventory.
 
 A suitable GitHub source is a maintained Python/R repo with a test suite and reproducible install, pinned to a commit; for error-diagnosis it carries an injected, scientifically meaningful bug.
 

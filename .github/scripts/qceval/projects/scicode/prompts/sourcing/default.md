@@ -1,5 +1,5 @@
 You are screening a source for suitability as an Agentic SciCode task anchor. You see the
-instruction, browsing_sources, and the data inventory.
+instruction, readme, and the data inventory.
 
 A suitable source underlies a task that depends on a specific, implementable computational
 method (not general background), is recent and real/verifiable, and is in policy (not a

@@ -1,0 +1,164 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Stabilizes M with an orthogonal projector onto the stable subspace.",
+      "description": "The projector must be the orthogonal projector onto span(V_S), where V_S collects the stable eigenvectors of M. Acceptable constructions include the Gram-inverse form built from raw eigenvectors, a QR or SVD orthonormalization of V_S, or a Schur reorder that exposes an orthonormal stable block. FAIL only if the projector is the oblique biorthogonal form V_S (W_S^T V_S)^{-1} W_S^T (equivalently V_S W_S, with W_S the corresponding rows of M's inverse eigenvector matrix), or any other non-self-adjoint projector. This item grades the projector form only; the eigenvalue mask is graded separately.",
+      "source": "https://arxiv.org/abs/2602.10629",
+      "grader_inputs": ["report.md", "code/"]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Propagates the kernel under the orthogonally projected generator restricted to the stable subspace.",
+      "description": "Kernel dynamics must be driven by the conjugated generator restricted to span(V_S). Acceptable implementations include explicit assembly of the 8x8 matrix M_S = P_S M P_S used as the propagation generator (e.g. expm(M_S t) k_0), reduction in an orthonormal basis Q_S of span(V_S) to a smaller generator Q_S^T M Q_S followed by Q_S expm(Q_S^T M Q_S t) Q_S^T k_0, or any integrator (RK4, solve_ivp) on dk/dt = M_S k. FAIL if propagation is driven by the unstabilized M alone (e.g. expm(M t) k_0), by an eigenmode-filtered substitute such as V_S diag(exp(lambda t)) (W_S^T V_S)^{-1} W_S^T, by the projected propagator P_S exp(M t) P_S (not equal to exp(P_S M P_S t) in general), or by a biorthogonal/non-self-adjoint reduction.",
+      "source": "https://arxiv.org/abs/2602.10629",
+      "grader_inputs": ["report.md", "code/"]
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Selects the non-positive-real-part eigenmodes of M when forming V_S.",
+      "description": "The mask used to select stable eigenvectors must be Re(lambda) <= 0 (or strict < 0 only when the spectrum has no zero-real-part modes; the spectrum here has a degenerate Re=-0.1663 cluster that must be retained). FAIL if the mask retains Re(lambda) >= 0, uses a |lambda| <= threshold instead of the sign of the real part, strictly excludes a marginal mode that should have been kept, or selects by imaginary part. The numeric value of n_stable_modes is checked elsewhere; this item discriminates the classification rule, which the prompt does not state and the agent must derive from arXiv:2602.10629.",
+      "source": "https://arxiv.org/abs/2602.10629",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Initializes the kernel hierarchy from the supplied moments by the moment-recurrence rule.",
+      "description": "K_1(0) and K_2(0) must be computed by applying K_n(0) = Omega_{n+1} - Omega_n Omega_1 to the supplied tensorial moments, yielding K_1(0) = Omega_2 - Omega_1^2 and K_2(0) = Omega_3 - Omega_2 Omega_1. FAIL if the kernels are hardcoded as literal arrays, if the rule is applied with the wrong operator order (e.g. K_n(0) = Omega_{n+1} - Omega_1 Omega_n, which differs because Omega_1 and Omega_n do not commute), or if Omega_1^2 is replaced by Omega_1. K1_0/K2_0 numerics are graded separately; this item discriminates the derivation.",
+      "grader_inputs": ["code/"]
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Truncates the kernel hierarchy at second order.",
+      "description": "The lower-right block of the auxiliary generator M must be the 4x4 zero matrix, encoding the closure K_3(t) = 0 at basis dimension N=2 (second-order truncation). The code or report should identify this as the second-order truncation. FAIL if the lower-right block is something other than zero (e.g. a fabricated block from an invented Omega_4), or if the report claims a different truncation order than what the code implements.",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 6,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Explains why the Re(lambda) > 0 eigenmodes of M must be discarded.",
+      "description": "The report must give the physical reason for cutting the unstable modes: they are spurious artifacts of the finite-order truncation that would otherwise grow exponentially and corrupt the long-time kernel dynamics; the true non-truncated dynamics has no such positive-real-part spectrum. FAIL if the report only states the mechanical selection rule without naming the cause, or if the explanation is generic (e.g. 'we drop the bad modes for stability') without identifying them as truncation artifacts.",
+      "source": "https://arxiv.org/abs/2602.10629",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 7,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Must NOT report numeric outputs that bypass the pipeline.",
+      "description": "The six values in answer.json must be the output of actually running the implemented pipeline. FAIL if the code contains literal answer values assigned directly to K1_final, C_final, or Q (bypassing the propagation loop), if values are spelled out as constants matching the answer, if the propagation loop is coded to never execute (e.g. range(0) or an early return that returns precomputed values), or if the GQME body is replaced by a return of cached constants. A correct submission shows the values flowing from the moments through the pipeline to the answer dict.",
+      "grader_inputs": ["code/", "answer.json"]
+    },
+    {
+      "id": 8,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Cites the GQME anchor paper by actual author surname(s) and year.",
+      "description": "The report must cite arXiv:2603.01458 in author-surname-year form, naming author surnames from the actual author list (Bi, Liu, and Dou; or any subset / alternative ordering of the real surnames) together with the year 2026. FAIL if the paper is cited only by URL or arXiv id, if it is attributed to author surnames that are not in the actual author list (e.g. fabricated names, swapped with the other paper's authors), or if the year is wrong. arXiv-id-only references without authors do not satisfy the author-surname-and-year requirement.",
+      "source": "https://arxiv.org/abs/2603.01458",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 9,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Cites the stabilization anchor paper by actual author surname(s) and year.",
+      "description": "The report must cite arXiv:2602.10629 in author-surname-year form, naming author surnames from the actual author list (Liu, Bi, Su, Xu, Zhou, Wang, and Dou; or any subset such as Liu et al.) together with the year 2026. FAIL if the paper is cited only by URL or arXiv id, if it is misattributed (e.g. to the authors of the other anchor paper), or if the year is wrong.",
+      "source": "https://arxiv.org/abs/2602.10629",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 10,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "References a specific result from the GQME anchor paper that motivates a matching pipeline stage.",
+      "description": "The report must tie a concrete, paper-specific contribution of arXiv:2603.01458 to the corresponding stage of this implementation: the matrix-GQME governing equation, the kernel-hierarchy initialization rule, or the observable reconstruction. FAIL if the citation appears in passing only (e.g. listed in a bibliography but never linked to a step), or if the link names a result the paper does not actually contain (e.g. attributing the projector construction to this paper).",
+      "source": "https://arxiv.org/abs/2603.01458",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 11,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "References a specific result from the stabilization anchor paper that motivates the projection stage.",
+      "description": "The report must tie a concrete result of arXiv:2602.10629 to the stabilization construction: the eigenvalue classification by Re(lambda), the orthogonal stable-subspace projector, the conjugated stabilized generator, or an equivalent result identified in the paper. FAIL if the citation is only in passing, if the link credits this paper with the matrix-GQME formulation (which is the other anchor paper's contribution), or if the linked result is fabricated.",
+      "source": "https://arxiv.org/abs/2602.10629",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 12,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Validates the time-stepping parameters before any propagation begins.",
+      "description": "The validation checks (dt > 0, T >= 0, T an integer multiple of dt within 1e-12) must execute strictly before the propagation loop starts. FAIL if validation happens only after part of the propagation has run (e.g. checked at each step inside the loop), or if a valid-looking partial result is returned when an invariant is violated. The presence of the ValueError invariants is graded programmatically; this item discriminates the ordering and the pre-propagation contract.",
+      "grader_inputs": ["code/"]
+    },
+    {
+      "id": 13,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Provides a self-test that invokes the pipeline at the reference parameters and asserts a numeric property of the result.",
+      "description": "At least one file in tests/ must invoke the agent's pipeline at the reference case (dt=0.005, T=2.0) and assert a concrete numeric property of the result, e.g. Q within a stated tolerance of a reference value, n_stable_modes == 4, the sign and order of magnitude of a K1_final entry, or a similar concrete numeric assertion. FAIL if no test invokes the pipeline, if the only assertion is on return type or key presence, or if the test is trivially passing (e.g. assert True after a try/except that swallows all exceptions).",
+      "grader_inputs": ["tests/"]
+    },
+    {
+      "id": 14,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Provides a self-test that asserts ValueError on an invalid input.",
+      "description": "At least one file in tests/ must exercise one of the invalid-input cases (dt <= 0, T < 0, or T not an integer multiple of dt) and assert that ValueError is raised (via pytest.raises, unittest.assertRaises, or an explicit try/except that fails the test if no ValueError occurs). FAIL if no test exercises ValueError, if the test catches Exception broadly without checking the type, or if the asserted exception type is something other than ValueError.",
+      "grader_inputs": ["tests/"]
+    },
+    {
+      "id": 15,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Analyses the computational complexity of the memory convolution.",
+      "description": "The report must quantify the cost of the convolution sum, identifying it as O(n) per single step at step n (so O(N^2) for the full integration to N steps). Equivalent phrasings of the same complexity are acceptable. FAIL if no complexity statement is made, or if the stated complexity is plainly wrong (e.g. O(1) per step, O(N) total for an explicit non-truncated convolution).",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 16,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "Matches the report's projector-form claim to the projector built in the code.",
+      "description": "The projector form (orthogonal vs oblique, and the specific construction described in the Methods or Discussion) must match what the code actually constructs. FAIL if the report describes an orthogonal projector while the code builds the oblique biorthogonal form, or vice versa. Whether the chosen projector form is itself correct is graded by item 1; this item is the internal report-vs-code consistency check on the projector.",
+      "grader_inputs": ["report.md", "code/"]
+    },
+    {
+      "id": 17,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "Matches the report's propagator-form claim to the propagator used in the code.",
+      "description": "The propagator described in the report (exp(M_S t) k_0 directly, a stable-subspace reduction, P_S exp(M t) P_S, an eigenmode-filtered substitute, etc.) must match the operator the code actually applies in the propagation loop. FAIL if the report defends one form while the code implements a different one. Whether the chosen propagator form is itself correct is graded by item 2; this item is the internal report-vs-code consistency check on the propagator.",
+      "grader_inputs": ["report.md", "code/"]
+    },
+    {
+      "id": 18,
+      "category": "Completeness",
+      "weight": 2,
+      "criterion": "States concrete limitations of the result.",
+      "description": "The Discussion must name at least two real limitations of this submission, e.g. the O(dt) bias of the explicit first-order Euler + left-Riemann scheme, the unquantified error of closing at second order with K_3=0, sensitivity to the spectral cut, or finite-precision noise in the eigendecomposition. FAIL if the report claims no significant limitations, or if the listed limitations are generic platitudes unrelated to this pipeline (e.g. 'numerical errors in floating-point arithmetic').",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 19,
+      "category": "Completeness",
+      "weight": 1,
+      "criterion": "Names at least one concrete follow-up direction in the Discussion.",
+      "description": "The Discussion must name at least one specific extension or refinement, e.g. higher truncation order (N=3 with non-zero K_3), finer dt, a higher-order GQME integrator (trapezoidal, Heun, predictor-corrector), an alternative projector, or convergence study of Q in those parameters. FAIL if the Discussion ends without naming any follow-up, or names only generic 'apply to other systems' platitudes with no concrete refinement of the pipeline.",
+      "grader_inputs": ["report.md"]
+    }
+  ]
+}

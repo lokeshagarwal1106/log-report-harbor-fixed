@@ -10,7 +10,7 @@ and not the rubric.
 You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<instruction>` — what the agent is told to do
 - `<task_toml>` — task metadata including `[metadata].level`, `[eval_config]` tolerances, `[expected_output]` schema declarations
-- `<golden_solution>` — the expert's reasoning chain and answers (ground truth)
+- `<golden_report>` — the golden report (solution/report.md): the expert's writeup and reasoning (ground truth)
 - `<answer_json>` — concrete golden output the verifier should accept
 - `<tests>` — the verifier sources: `check_programmatic.py`, `check_structural.py`, `test.sh`, and `llm_judge.py` when present (each truncated to its first 8000 chars)
 - `<rubric>` — `tests/rubric.json`, the criteria the LLM-judge step scores
@@ -77,7 +77,7 @@ Every check tests a property the **instruction.md** (or `task.toml [expected_out
 - 1: Verifier rejects compliant submissions because it tests its own author's preferences.
 
 ### G. Golden Solution Passes  *(critical)*
-The expert's `golden_solution.md` reasoning and (where present) `solution/answer.json` would **pass** all critical checks. If the golden fails the verifier, the verifier is broken — it penalizes the gold standard.
+The expert's `solution/report.md` writeup and (where present) `solution/answer.json` would **pass** all critical checks. If the golden fails the verifier, the verifier is broken — it penalizes the gold standard.
 - 10: Every assertion in `check_programmatic.py` and `check_structural.py` is satisfied by the golden's outputs. Clear evidence.
 - 8: Golden passes; one inferential leap required for a single assertion.
 - 7: Golden plausibly passes but a couple of assertions would need careful golden-output review.

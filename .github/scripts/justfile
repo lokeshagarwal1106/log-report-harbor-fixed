@@ -70,12 +70,13 @@ qc task phase="static":
 # Needs Docker + harbor + API keys.
 #
 # Examples:
-#   just baseline spin_mint_algorithm                       # both models
-#   just baseline spin_mint_algorithm gpt-5                 # only gpt-5
-#   just baseline spin_mint_algorithm claude-sonnet-4-6     # only claude-sonnet-4-6
-#   just baseline-debug spin_mint_algorithm gpt-5           # keep the staging dir
+#   just baseline spin_mint_algorithm                       # all five models
+#   just baseline spin_mint_algorithm gpt                   # codex only
+#   just baseline spin_mint_algorithm sonnet                # claude-code only
+#   just baseline-debug spin_mint_algorithm gemini          # keep the staging dir
 #
-# Web-search-blocked baseline. Models: gpt-5 | claude-sonnet-4-6 | all (default).
+# Web-search-blocked baseline.
+# Models: gpt | sonnet | gemini | kimi | glm | all (default).
 baseline task model="all" keep_staging="0":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -83,16 +84,26 @@ baseline task model="all" keep_staging="0":
     run() {
         bash {{scripts}}/eval_baseline/run_baseline.sh "{{repo}}/tasks/{{task}}" "$1" "$2"
     }
+    run_kimi() {
+        HARBOR_FLAGS="--env docker -y --debug --ak base_url=https://api.moonshot.ai/v1" \
+            run kimi-cli moonshot/kimi-k2.5
+    }
     case "{{model}}" in
-        gpt-5)              run codex       gpt-5             ;;
-        claude-sonnet-4-6)  run claude-code claude-sonnet-4-6 ;;
+        gpt)     run codex       gpt-5.4            ;;
+        sonnet)  run claude-code claude-sonnet-5    ;;
+        gemini)  run gemini-cli  google/gemini-3.1-pro-preview ;;
+        kimi)    run_kimi                                      ;;
+        glm)     run opencode    openrouter/z-ai/glm-5         ;;
         all)
-            run codex       gpt-5
-            run claude-code claude-sonnet-4-6
+            run codex       gpt-5.4
+            run claude-code claude-sonnet-5
+            run gemini-cli  google/gemini-3.1-pro-preview
+            run_kimi
+            run opencode    openrouter/z-ai/glm-5
             ;;
         *)
             echo "unknown model: {{model}}" >&2
-            echo "valid: gpt-5 | claude-sonnet-4-6 | all (default)" >&2
+            echo "valid: gpt | sonnet | gemini | kimi | glm | all (default)" >&2
             exit 2
             ;;
     esac

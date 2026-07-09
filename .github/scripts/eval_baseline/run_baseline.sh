@@ -11,7 +11,10 @@
 #
 # Env:
 #   OPENAI_API_KEY      required for `codex` agent
-#   ANTHROPIC_API_KEY   required for `claude-code` agent
+#   ANTHROPIC_API_KEY   required for `claude-code` agent (and ALWAYS for the verifier)
+#   GEMINI_API_KEY      required for `gemini-cli` agent
+#   MOONSHOT_API_KEY    required for `kimi-cli` agent with moonshot/* models
+#   OPENROUTER_API_KEY  required for openrouter/* models (kimi-cli / opencode)
 #   HARBOR_FLAGS        extra flags appended to `harbor run` (default --env docker -y --debug)
 #
 # Exits non-zero on infra failure (harbor crash, missing deps, validation
@@ -48,6 +51,18 @@ MISSING=()
 case "$AGENT" in
   codex)       [ -z "${OPENAI_API_KEY:-}" ]    && MISSING+=("OPENAI_API_KEY (agent=codex)") ;;
   claude-code) [ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (agent=claude-code)") ;;
+  gemini-cli)  [ -z "${GEMINI_API_KEY:-}${GOOGLE_API_KEY:-}" ] && MISSING+=("GEMINI_API_KEY (agent=gemini-cli)") ;;
+  kimi-cli|opencode)
+    # Key depends on the model's provider prefix, not the agent.
+    case "$MODEL" in
+      moonshot/*)   [ -z "${MOONSHOT_API_KEY:-}" ]   && MISSING+=("MOONSHOT_API_KEY (model=$MODEL)") ;;
+      kimi/*)       [ -z "${KIMI_API_KEY:-}${MOONSHOT_API_KEY:-}" ] && MISSING+=("KIMI_API_KEY or MOONSHOT_API_KEY (model=$MODEL)") ;;
+      openrouter/*) [ -z "${OPENROUTER_API_KEY:-}" ] && MISSING+=("OPENROUTER_API_KEY (model=$MODEL)") ;;
+      openai/*)     [ -z "${OPENAI_API_KEY:-}" ]     && MISSING+=("OPENAI_API_KEY (model=$MODEL)") ;;
+      anthropic/*)  [ -z "${ANTHROPIC_API_KEY:-}" ]  && MISSING+=("ANTHROPIC_API_KEY (model=$MODEL)") ;;
+      */*) ;;  # unknown provider; let harbor surface the auth error
+      *) echo "::warning::agent $AGENT usually expects provider/model (got '$MODEL')" >&2 ;;
+    esac ;;
 esac
 [ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (verifier always uses Claude Sonnet for the LLM-judge step)")
 

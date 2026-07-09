@@ -3,9 +3,9 @@ You are a senior reviewer for the Agentic SciCode benchmark. Decide whether the 
 of the anchor paper, NOT a peripheral sub-problem, a preliminary step, or a standard
 technique the paper merely uses.
 
-You are given reviewer-only provenance the agent never sees: `browsing_sources` (why the
-source was chosen and what is novel about it) and `golden_solution` (the expert reasoning,
-which centers on the paper's actual contribution). Use these to determine what the paper's
+You are given the reviewer-only `readme` (README.md), which the agent never sees: it
+records why the source was chosen and what is novel about it, plus the expert reasoning
+that centers on the paper's actual contribution. Use it to determine what the paper's
 novel idea actually is, then check the instruction against it.
 
 A task PASSES when the agent's required deliverable reproduces the paper's specific novel

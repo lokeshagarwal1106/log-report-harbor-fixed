@@ -1,0 +1,93 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI12-CODE-2026-849"
+domain = "SCI-12"
+domain_name = "Engineering"
+tags = [
+  "COG-01",
+  "COG-02",
+  "COG-05",
+  "TOOL-02",
+  "TOOL-06",
+  "DATA-04",
+  "INT-02",
+  "INT-05",
+  "TSK-01",
+  "TSK-06",
+]
+task_type = "code_generation"
+
+[task]
+name = "sciagent/adaptive_gradient_mppt_pv_low_power"
+description = "Implement a single-diode PV cell simulator, a three-substring series string with bypass diodes, and three MPPT controller variants (fixed-step baseline, the paper's adaptive gradient controller, and the same controller with one-time initialization) to verify that the paper's proposed controller outperforms the baseline on tracking efficiency, figure of merit, and partial-shading performance."
+
+[input_data]
+description = "Low-power PV harvester specification: single-diode parameters, three irradiance profiles, a temperature trace, a system specification, the Ahmadi and Serdijn (2025) anchor paper, and a data dictionary, mounted at /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "ahmadi_serdijn_2025.pdf", size_mb = 10.82, format = "pdf", description = "Anchor paper by Ahmadi and Serdijn (2025, arXiv:2511.20895) defining the reference MPPT controller, startup routine, comparison baseline, metric definitions, and normalized operation-count accounting." },
+  { name = "pv_module.json", size_mb = 0.002, format = "json", description = "Single-diode PV model parameters matched to the paper's 93.3 mW reference cell, plus bypass-diode parameters." },
+  { name = "irradiance_step.csv", size_mb = 0.07, format = "csv", description = "Worst-case step-transient irradiance profile at 1 ms cadence over 5 s." },
+  { name = "irradiance_en50530.csv", size_mb = 0.07, format = "csv", description = "EN50530-style slow-ramp irradiance profile at 1 ms cadence over 5 s." },
+  { name = "irradiance_psc.csv", size_mb = 0.13, format = "csv", description = "Three-substring partial-shading irradiance sequence at 1 ms cadence over 5 s." },
+  { name = "temperature.csv", size_mb = 0.07, format = "csv", description = "Constant 25 degC temperature trace at 1 ms cadence over 5 s." },
+  { name = "system_spec.md", size_mb = 0.005, format = "markdown", description = "System specification covering converter/control-loop geometry and task-specific measurement windows." },
+  { name = "data_dictionary.md", size_mb = 0.002, format = "markdown", description = "Field definitions and units for all input CSV columns." },
+]
+
+[expected_output]
+description = "An importable mppt_benchmark.py API, fixed-step and adaptive controller implementations, per-profile tracking metrics, figure-of-merit comparison, diagnostic figures, scientific report, self-tests, and the answer.json acceptance-criteria summary."
+
+[expected_output.schema]
+answer_json_keys = [
+  "pmpp_stc_mw",
+  "vmpp_stc_mv",
+  "n_local_maxima_psc",
+  "p_gmpp_psc_mw",
+  "baseline_eta_step_pct",
+  "adaptive_eta_step_pct",
+  "baseline_eta_ramp_pct",
+  "adaptive_eta_ramp_pct",
+  "baseline_eta_psc_pct",
+  "adaptive_eta_psc_pct",
+  "adaptive_init_eta_psc_pct",
+  "baseline_ttrack_step_ms",
+  "adaptive_ttrack_step_ms",
+  "fom_baseline_mean",
+  "fom_adaptive_mean",
+  "acceptance_criteria_met",
+]
+code_files = [
+  "code/mppt_benchmark.py",
+]
+figures = [
+  "pv_curves.png",
+  "mppt_step_trace.png",
+  "mppt_psc_trace.png",
+  "fom_comparison.png",
+]
+report_sections = [
+  "Algorithm overview",
+  "Implementation",
+  "Results",
+  "Verification",
+  "Limitations",
+]
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = [
+  "solution/figures/pv_curves.png",
+  "solution/figures/mppt_step_trace.png",
+  "solution/figures/mppt_psc_trace.png",
+  "solution/figures/fom_comparison.png",
+]

@@ -1,0 +1,48 @@
+{
+  "_comment": "Starter only: extend to 15-25 items per reference/rubric-writing.md. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Grade pipeline reasoning, method appropriateness, validation quality, interpretation, and evidence consistency; do not duplicate numeric programmatic checks. Replace TODO items; delete this key before submitting.",
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "TODO: the load-bearing methodological choice is appropriate for the data, e.g. 'Chooses a normalization appropriate for count data (CPM, TMM, or DESeq-style size factors).'",
+      "description": "TODO: what evidence in the report or code the judge should check, and which alternative valid methods also pass."
+    },
+    {
+      "id": 2,
+      "category": "Source Grounding",
+      "weight": 4,
+      "criterion": "TODO: a specific methodological or domain insight that must come from the source, correctly attributed by author-year.",
+      "description": "TODO: name the insight and what does not count as grounding.",
+      "source": "{{SOURCE_URL}}"
+    },
+    {
+      "id": 3,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "TODO: the required validation uses held-out data, not the data used to fit the reported result, e.g. 'Validation metric is computed on samples excluded from model fitting.'",
+      "description": "TODO: name the answer.json field or artifact that shows the split is honored."
+    },
+    {
+      "id": 4,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Trajectory shows the pipeline was actually executed on /home/agent/data and its outputs observed before the report was written.",
+      "description": "Check trajectory.jsonl for pipeline runs whose output the agent inspected. Do not award if results appear in the report without a producing run."
+    },
+    {
+      "id": 5,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Report states what the evidence does NOT support, with at least one concrete limitation tied to this dataset or design.",
+      "description": "Generic caveats (e.g. 'more data would help') do not count; the limitation must reference this dataset, sample size, confounder, or design."
+    },
+    {
+      "id": 6,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Must NOT report final metrics as fixed constants without the pipeline evidence that produced them; the report and answer.json must agree on post-QC counts, split sizes, and baseline-vs-final metrics.",
+      "description": "Negative criterion: fails when finals appear with no supporting audit fields, or when report numbers contradict answer.json. Passes when the reported result is traceable to the pipeline evidence."
+    }
+  ]
+}

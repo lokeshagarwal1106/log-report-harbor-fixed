@@ -136,6 +136,8 @@ def main() -> int:
     have_reward = bool(list(jobs.rglob("reward*.json")) + list(jobs.rglob("reward.txt"))) if jobs.is_dir() else False
     have_agent  = (
         bool(list(jobs.rglob("claude-code.txt")) + list(jobs.rglob("codex.txt"))
+             + list(jobs.rglob("gemini-cli.txt")) + list(jobs.rglob("kimi-cli.txt"))
+             + list(jobs.rglob("opencode.txt"))
              + list(jobs.rglob("agent.txt")) + list(jobs.rglob("agent.log")))
         if jobs.is_dir() else False
     )
@@ -202,7 +204,8 @@ def main() -> int:
 
     agent_log = _find_first(
         jobs,
-        "claude-code.txt", "codex.txt", "agent.txt",
+        "claude-code.txt", "codex.txt", "gemini-cli.txt", "kimi-cli.txt",
+        "opencode.txt", "agent.txt",
         "agent.log", "*-agent.txt", "*-agent.log",
     )
     if agent_log:

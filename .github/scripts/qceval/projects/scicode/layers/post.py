@@ -290,12 +290,15 @@ def judge_fail_closed(ctx: Context) -> LayerResult:
 
 @layer(phase="post", blocking=True)
 def calibration_band(ctx: Context) -> LayerResult:
-    """Each model's mean reward over VALID cells must sit in the target band:
-    neither trivial nor impossible. Confounded cells are excluded."""
+    """One-sided calibration: the task is a keeper if AT LEAST ONE model's mean
+    reward over VALID cells is below the ceiling. It's rejected as too easy only
+    when every model scores at or above the ceiling. The ceiling is the upper
+    bound of manifest.calibration_band (the lower bound is unused). Confounded
+    cells are excluded."""
     cells = ctx.runs.cells() if ctx.runs else []
     if not cells:
         return skip("no run cells")
-    lo, hi = ctx.manifest.calibration_band
+    ceiling = ctx.manifest.calibration_band[1]
     budget = float(ctx.manifest.agent_timeout_sec) if ctx.manifest.agent_timeout_sec else None
     by_model: dict[str, list[float]] = {}
     for cell in cells:
@@ -307,15 +310,15 @@ def calibration_band(ctx: Context) -> LayerResult:
             by_model.setdefault(cell.model, []).append(r)
     if not by_model:
         return skip("no VALID rewards to calibrate over")
-    items: list[CheckResult] = []
-    for model, rewards in sorted(by_model.items()):
-        mean = sum(rewards) / len(rewards)
-        items.append(CheckResult(
-            f"calibration_{model}", lo <= mean <= hi,
-            detail=f"mean={mean:.3f} over {len(rewards)} valid cells (band {lo}-{hi})",
-            fix="rebalance task difficulty so the model lands in-band",
-        ))
-    return checks(items)
+    means = {model: sum(rewards) / len(rewards) for model, rewards in by_model.items()}
+    easiest = min(means, key=means.get)
+    lowest = means[easiest]
+    per_model = "; ".join(f"{m}={means[m]:.3f}" for m in sorted(means))
+    return checks([CheckResult(
+        "calibration_any_model_below_ceiling", lowest < ceiling,
+        detail=f"lowest mean {lowest:.3f} ({easiest}) vs ceiling {ceiling} over {len(means)} model(s); {per_model}",
+        fix="too easy: every model scored at or above the ceiling; add difficulty or hidden cases",
+    )])
 
 
 @layer(phase="post", blocking=True)

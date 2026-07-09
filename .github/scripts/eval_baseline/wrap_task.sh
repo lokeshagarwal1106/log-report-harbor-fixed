@@ -65,24 +65,9 @@ else
   echo "wrap_task: WARNING — no environment/Dockerfile found; docker-compose-based tasks aren't wrapped in V1." >&2
 fi
 
-# Inject `artifacts = ["/home/agent/results"]` into the staged task.toml so
-# harbor captures the agent's deliverable tree at the end of the run.
-# (Harbor's documented mechanism — see harbor-cookbook/recipes/multi-step.)
-# Idempotent: skip if the task.toml already declares an artifacts line.
-TOML="$STAGING/task.toml"
-if [ -f "$TOML" ]; then
-  if ! grep -qE '^[[:space:]]*artifacts[[:space:]]*=' "$TOML"; then
-    {
-      echo '# Injected by eval_baseline/wrap_task.sh — capture agent deliverables.'
-      echo 'artifacts = ["/home/agent/results"]'
-      echo ''
-      cat "$TOML"
-    } > "$TOML.tmp" && mv "$TOML.tmp" "$TOML"
-    echo "wrap_task: injected artifacts=[\"/home/agent/results\"] into $TOML" >&2
-  else
-    echo "wrap_task: task.toml already declares artifacts; leaving alone" >&2
-  fi
-fi
+# [task].name and top-level artifacts=["/home/agent/results"] are part of the
+# task.toml spec (harbor contract, enforced by the skill validator), so there is
+# nothing to inject here — the staged task.toml already carries both.
 
 # Emit the staging path (consumed by run_baseline.sh).
 echo "$STAGING"

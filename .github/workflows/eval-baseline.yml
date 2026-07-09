@@ -128,8 +128,8 @@ jobs:
         id: find
         env:
           # Model slugs as they land on disk (model_safe = re.sub '[^a-zA-Z0-9._-]' '-' model);
-          # keep in lock-step with the baseline matrix below.
-          TRACKED_MODELS: "gpt-5 claude-sonnet-4-6"
+          # keep in lock-step with the baseline matrix below (matrix.agent.slug).
+          TRACKED_MODELS: "gpt-5.4 claude-sonnet-5 google-gemini-3.1-pro-preview moonshot-kimi-k2.5 openrouter-z-ai-glm-5"
         run: |
           set -uo pipefail
           BASE="${{ steps.ctx.outputs.base_sha }}"
@@ -141,7 +141,7 @@ jobs:
           else
             git fetch --no-tags origin "$BASE" || true
             # Single-task selector — inlined so pull_request_target works on PRs whose checkout has no helper.
-            CANDIDATES=$(git diff --name-only "$BASE...$HEAD" \
+            CANDIDATES=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" \
               | grep '^tasks/' | grep -v '^tasks/_template/' \
               | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u || true)
             BEST_SCORE=0
@@ -187,9 +187,10 @@ jobs:
                 | grep -v '/eval/' | grep -q .; then
               HAS_INPUT_CHANGE="true"
             fi
+            # store_run writes eval/<model>/meta.json per model (not reward.txt).
             MISSING_ANY_MODEL="false"
             for MODEL in $TRACKED_MODELS; do
-              if [ ! -f "$PRIMARY/eval/$MODEL/reward.txt" ]; then
+              if [ ! -f "$PRIMARY/eval/$MODEL/meta.json" ]; then
                 MISSING_ANY_MODEL="true"; break
               fi
             done
@@ -234,14 +235,22 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 4          # run multiple (task × model) rows in parallel;
+      max-parallel: 5          # run multiple (task × model) rows in parallel;
                                # commit-back has a rebase-retry loop that handles
                                # concurrent pushes to the same branch.
       matrix:
         task: ${{ fromJson(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.task_path) || needs.detect-eligible.outputs.tasks) }}
+        # slug = on-disk eval/<slug>/ dir name (matches store_run's model_safe).
+        # harbor_extra is appended to HARBOR_FLAGS for that row only.
         agent:
-          - { name: codex,       model: gpt-5,              label: GPT-5 }
-          - { name: claude-code, model: claude-sonnet-4-6,  label: Sonnet-4.6 }
+          - { name: codex,       model: gpt-5.4,            slug: gpt-5.4,            harbor_extra: "" }
+          - { name: claude-code, model: claude-sonnet-5,    slug: claude-sonnet-5,    harbor_extra: "" }
+          # gemini-cli requires a provider/model form; 'google/' is stripped before the CLI runs.
+          - { name: gemini-cli,  model: google/gemini-3.1-pro-preview, slug: google-gemini-3.1-pro-preview, harbor_extra: "" }
+          # Override kimi-cli's default .cn base_url with the international endpoint.
+          - { name: kimi-cli,    model: moonshot/kimi-k2.5,            slug: moonshot-kimi-k2.5,            harbor_extra: "--ak base_url=https://api.moonshot.ai/v1" }
+          # No native GLM provider in harbor; run GLM-5 via OpenRouter on opencode.
+          - { name: opencode,    model: openrouter/z-ai/glm-5,         slug: openrouter-z-ai-glm-5,         harbor_extra: "" }
     permissions:
       id-token: write
       contents: write
@@ -313,8 +322,12 @@ jobs:
       - name: Run baseline
         id: baseline
         env:
-          OPENAI_API_KEY:    ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY:  ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_GEMINI_API_KEY }}
+          MOONSHOT_API_KEY:   ${{ env.LLM_KEYS_CODE_ENVS_MOONSHOT_API_KEY }}
+          OPENROUTER_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENROUTER_API_KEY }}
+          HARBOR_FLAGS: "--env docker -y --debug ${{ matrix.agent.harbor_extra }}"
         run: |
           bash .github/scripts/eval_baseline/run_baseline.sh \
             "${{ matrix.task }}" \
@@ -422,9 +435,9 @@ jobs:
         with:
           # pr-${PR_NUM}- prefix lets qc-aggregate find this via the repo-wide
           # artifacts API; run metadata loses PR context on workflow_run chain.
-          name: eval-baseline-pr-${{ needs.detect-eligible.outputs.pr_number || '0' }}-${{ matrix.agent.model }}-${{ hashFiles(matrix.task) }}
+          name: eval-baseline-pr-${{ needs.detect-eligible.outputs.pr_number || '0' }}-${{ matrix.agent.slug }}-${{ hashFiles(matrix.task) }}
           path: |
-            ${{ matrix.task }}/eval/${{ matrix.agent.model }}/
+            ${{ matrix.task }}/eval/${{ matrix.agent.slug }}/
             /tmp/harbor_baseline_*.log
           retention-days: 14
           if-no-files-found: ignore

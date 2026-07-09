@@ -1,0 +1,74 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI07-LIT-2026-770"
+domain = "SCI-07"
+domain_name = "Literature Research"
+tags = [
+  "COG-01",
+  "COG-02",
+  "COG-06",
+  "TOOL-02",
+  "TOOL-06",
+  "DATA-05",
+  "INT-02",
+  "INT-05",
+  "TSK-02",
+  "TSK-04",
+  "TSK-06",
+]
+task_type = "literature_synthesis"
+
+[task]
+name = "sciagent/tts_verifier_synthesis"
+description = "Agent reads nine 2026 ML/AI papers on test-time scaling for language models and produces a structured multi-source synthesis reconciling diffusion search, verifier calibration, agentic trajectory reuse, MoE routing diversity, post-training objectives, and personalization failure modes."
+
+[input_data]
+description = "Nine required 2026 arXiv PDFs on test-time scaling for language models, a README, and a metadata JSON documenting source URLs and filenames."
+data_path = "/home/agent/data/"
+files = [
+  { name = "P*.pdf", size_mb = 18.0, format = "pdf", description = "Nine 2026 arXiv PDF papers constituting the required corpus on test-time scaling, search, verification, and scaling-law failures for language models." },
+  { name = "README.md", size_mb = 0.01, format = "markdown", description = "Corpus README listing the required papers, their local filenames, and instructions for the synthesis task." },
+  { name = "metadata.json", size_mb = 0.02, format = "json", description = "Structured metadata documenting source URLs, submission dates, titles, and local filenames for all nine required papers." },
+]
+
+[expected_output]
+description = "Literature synthesis report with six required sections, two synthesis figures, and answer.json with structured extraction for all nine source papers and a cross-source summary."
+
+[expected_output.schema]
+answer_json_keys = [
+  "paper_count",
+  "anchor_paper_id",
+  "papers",
+  "cross_source_summary",
+]
+code_files = [
+  "code/build_synthesis.py",
+]
+figures = [
+  "method_evidence_matrix.png",
+  "scaling_failure_map.png",
+]
+report_sections = [
+  "Scope",
+  "Methods Across Sources",
+  "Findings",
+  "Disagreements",
+  "Gaps",
+  "Future Work",
+]
+
+[eval_config]
+programmatic_weight = 0.15
+llm_judge_weight = 0.85
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = [
+  "solution/figures/method_evidence_matrix.png",
+  "solution/figures/scaling_failure_map.png",
+]

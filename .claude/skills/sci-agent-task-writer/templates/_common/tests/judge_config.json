@@ -1,0 +1,58 @@
+{
+  "_comment": "Example judge_config.json. Delete the deliverables/figures you do not need. Keys prefixed with _comment are ignored by the loader.",
+
+  "task_context": "You are an expert evaluator of <domain, e.g. data-driven structural dynamics for offshore wind turbines>. You are grading an AI agent that had to <one-sentence summary of the work>.",
+
+  "text_deliverables": [
+    {
+      "_comment": "A single file, read relative to the results dir.",
+      "label": "report (data)",
+      "tag": "agent_report",
+      "path": "report.md"
+    },
+    {
+      "_comment": "Another single file. Add each report-like artifact you want graded (e.g. a design or hypothesis writeup) as its own deliverable.",
+      "label": "design (data)",
+      "tag": "agent_design",
+      "path": "design.md"
+    },
+    {
+      "_comment": "A directory of source files. `globs` defaults to recursive ['**/*.py', '**/*.ipynb'] (covers packages and notebooks; notebooks are reduced to their cells), so it is omitted here; `max_files` caps how many are shown. `note` is an optional one-line grading hint shown next to the data.",
+      "label": "code (data)",
+      "tag": "agent_code",
+      "code_dir": "code",
+      "max_files": 8,
+      "note": "Verify implementation criteria against the code, not just the report's prose."
+    },
+    {
+      "_comment": "Same directory mechanism for another language or for trace/log files, e.g. code_dir 'traces' with globs ['*.json'].",
+      "label": "analysis scripts (data)",
+      "tag": "agent_scripts",
+      "code_dir": "scripts",
+      "globs": ["**/*.R", "**/*.r"]
+    },
+    {
+      "_comment": "Absolute path to the agent trajectory log written by the harness; `optional` omits the section when the file is absent (e.g. local testing).",
+      "label": "trajectory excerpt (data, when provided)",
+      "tag": "agent_trajectory",
+      "path": "/logs/agent/trajectory.json",
+      "optional": true,
+      "note": "Use the trajectory only for determining whether a prohibited behavior actually occurred."
+    },
+    {
+      "label": "answer.json (data)",
+      "tag": "agent_answer",
+      "path": "answer.json",
+      "note": "Exact numeric correctness is owned by check_programmatic.py; judge only interpretation and internal consistency here."
+    }
+  ],
+
+  "_comment_figures": "Figures attached as multimodal images from <results_dir>/<figure_dir>/. Each entry is a filename string OR {name, label}; the label is shown with the image so the judge can match a figure to its criterion. Attachable types: .png/.jpg/.jpeg/.gif/.webp (others are reported missing). Use [] if the task has no figures.",
+  "figure_files": [
+    "convergence.png",
+    {"name": "comparison.png", "label": "Predicted vs reference comparison"}
+  ],
+
+  "_comment_figure_dir": "Subdir of the results dir holding the figures. Default 'figures'; use '.' when the task writes figures to the results root.",
+  "figure_dir": "figures"
+}

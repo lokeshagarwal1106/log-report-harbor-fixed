@@ -1,0 +1,52 @@
+# Authored by the writer. domain, domain_name, and task_type come from the
+# Studio claim and must not be changed. tags: >=1 label per taxonomy
+# (COG/TOOL/DATA/INT/TSK); domain restrictions are in reference/labels.md.
+# For Literature Synthesis set programmatic_weight = 0.15 and
+# llm_judge_weight = 0.85. Keep this section set; do not add others.
+# [expected_output.schema] must match the Deliverables section of instruction.md.
+
+# artifacts (top-level, required by the harbor eval harness): the container paths
+# harbor captures as the agent's deliverables after the run. Always exactly this
+# for SciCode tasks — the agent writes everything to /home/agent/results.
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "{{DOMAIN_CODE_COMPACT}}-{{TYPE_CODE}}-2026-{{TASK_NUM}}"
+domain = "{{DOMAIN_CODE}}"
+domain_name = "{{DOMAIN_NAME}}"
+tags = []
+task_type = "{{TASK_TYPE_SNAKE}}"
+
+[task]
+# name (harbor task identity): must be in org/name format. Keep the sciagent/ org
+# and use the task directory as the name.
+name = "sciagent/{{TASK_DIR_NAME}}"
+description = "{{ONE_SENTENCE_TASK_DESCRIPTION}}"
+
+[input_data]
+description = "{{ONE_SENTENCE_INPUT_DESCRIPTION}}"
+data_path = "/home/agent/data/"
+files = [
+  { name = "{{FILE_NAME}}", size_mb = 0.01, format = "{{FORMAT}}", description = "{{FILE_DESCRIPTION}}" },
+]
+
+[expected_output]
+description = "{{ONE_SENTENCE_OUTPUT_DESCRIPTION}}"
+
+[expected_output.schema]
+answer_json_keys = []
+code_files = []
+figures = []
+report_sections = []
+
+[eval_config]
+programmatic_weight = 0.30
+llm_judge_weight = 0.70
+programmatic_tolerance = 0.05
+judge_model = "claude-sonnet-4-6"
+rubric_file = "tests/rubric.json"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

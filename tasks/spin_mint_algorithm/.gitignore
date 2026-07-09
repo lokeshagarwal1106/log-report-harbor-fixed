@@ -1,6 +1,0 @@
-_local_results/
-evals/
-__pycache__/
-*.pyc
-.pytest_cache/
-.DS_Store

@@ -17,7 +17,6 @@ Cookbook-pattern web-search blocker. Adapted from [harbor-cookbook's dns-blackli
 
 - `pypi.org`, `files.pythonhosted.org` (so `pip install` works)
 - `github.com`, `huggingface.co`, `arxiv.org` direct fetches (the agent can still resolve a URL it already knows, but it can't *search* for unknown URLs)
-- Any URL listed in `tasks/<task>/browsing_sources.md` (the task's own allowlist semantics still apply)
 
 ## Limitations
 

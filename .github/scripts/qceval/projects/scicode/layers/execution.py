@@ -201,22 +201,28 @@ def determinism(ctx: Context) -> LayerResult:
 
     def one_run() -> str | None:
         mp = ctx.manifest.mount_paths
+        results_c = mp.get("results", "/home/agent/results")
+        solution_c = mp.get("solution", "/home/agent/solution")
+        stage = "/tmp/qceval-solution-src"
+        sentinel = "===QCEVAL_ANSWER_JSON==="
         with tempfile.TemporaryDirectory() as tmp:
-            tmpd = Path(tmp)
-            work = tmpd / "solution"
-            shutil.copytree(t.dir / "solution", work)
-            results = tmpd / "results"
-            results.mkdir()
-            mounts = [
-                f"{work}:{mp.get('solution', '/home/agent/solution')}:rw",
-                f"{results}:{mp.get('results', '/home/agent/results')}:rw",
-            ]
+            src = Path(tmp) / "solution"
+            shutil.copytree(t.dir / "solution", src)
+            # Run solve.py on the container's OWN writable fs, never a bind mount:
+            # writes to a bind mount (results/, or __pycache__ / numba cache under
+            # solution/) fail with EPERM through this Docker file-sharing layer.
+            # Stage the solution via a read-only mount (reads are fine), copy it
+            # into the container, run there, and read answer.json back over stdout.
+            mounts = [f"{src}:{stage}:ro"]
             data = (t.dir / "environment" / "data").resolve()
             if data.is_dir():
                 mounts.append(f"{data}:{mp.get('data', '/home/agent/data')}:ro")
-            ctx.docker.run(tag, "cd /home/agent && bash solution/solve.sh", mounts=mounts)
-            aj = results / "answer.json"
-            return aj.read_text() if aj.exists() else None
+            cmd = (f"rm -rf {solution_c} && cp -r {stage} {solution_c} && cd /home/agent && "
+                   f"bash {solution_c}/solve.sh >/tmp/solve.log 2>&1 && "
+                   f"printf '%s' '{sentinel}' && cat {results_c}/answer.json")
+            res = ctx.docker.run(tag, cmd, mounts=mounts)
+            out = res.stdout or ""
+            return out.split(sentinel, 1)[1] if sentinel in out else None
 
     a, b = one_run(), one_run()
     same = a is not None and b is not None and a.strip() == b.strip()

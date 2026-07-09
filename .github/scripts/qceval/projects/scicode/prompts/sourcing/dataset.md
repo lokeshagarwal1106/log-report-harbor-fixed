@@ -1,5 +1,5 @@
 You are screening a dataset source for suitability as an Agentic SciCode task anchor. You see
-the instruction, browsing_sources, and the data inventory.
+the instruction, readme, and the data inventory.
 
 A suitable dataset source underlies a task requiring real scientific-coding depth on adequate, reproducible, publicly-accessible data with documented schema.
 

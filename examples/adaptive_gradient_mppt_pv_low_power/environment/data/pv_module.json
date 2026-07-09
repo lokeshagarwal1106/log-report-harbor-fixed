@@ -1,0 +1,19 @@
+{
+  "_comment": "Single-diode model parameters for a single high-efficiency PV cell representative of the Delft Photovoltaic Materials and Devices group sample used by Ahmadi & Serdijn (2025, Table I). Values were fitted so that the resulting cell-level Pmpp at STC lies within +/-1 mW of the paper's 93.3 mW. Use them directly in the single-diode equation. All voltages in V, currents in A, resistances in ohm, temperatures in degrees Celsius.",
+  "iph_stc_a": 0.15744,
+  "is_stc_a": 1.179e-13,
+  "ideality_alpha": 1.0,
+  "rs_ohm": 0.080,
+  "rsh_ohm": 300.0,
+  "voc_stc_v": 0.7214,
+  "isc_stc_a": 0.1574,
+  "ki_a_per_c": 9.44e-5,
+  "kv_v_per_c": -2.164e-3,
+  "vt_ref_v": 0.025852,
+  "t_stc_c": 25.0,
+  "g_stc_w_per_m2": 1000.0,
+  "_string_topology_comment": "For the partial-shading profile, three identical substrings are connected in series. Each substring is modeled by the parameters above with its own irradiance. A Schottky bypass diode (forward voltage v_bypass_vf_v plus series v_bypass_rs_ohm) shunts each substring when reverse-biased.",
+  "n_substrings_psc": 3,
+  "v_bypass_vf_v": 0.40,
+  "v_bypass_rs_ohm": 0.05
+}

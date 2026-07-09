@@ -1,0 +1,10 @@
+algorithm,profile,eta_pct,ttrack_ms,delta_p_ss_pct,x_comp,fom
+baseline,step,99.768,30.0,0.511,5.0,661.742137
+baseline,en50530_ramp,99.561,30.0,0.511,5.0,660.36754
+baseline,psc,78.531,30.0,0.511,5.0,520.87973
+adaptive,step,99.905,10.0,0.098,12.0,831.732673
+adaptive,en50530_ramp,98.684,10.0,0.098,12.0,821.568121
+adaptive,psc,78.632,10.0,0.098,12.0,654.627286
+adaptive_init,step,99.924,10.0,0.076,12.0,832.071818
+adaptive_init,en50530_ramp,98.426,10.0,0.076,12.0,819.593574
+adaptive_init,psc,99.721,10.0,0.076,12.0,830.382377

@@ -1,0 +1,928 @@
+                                           SWE-Replay: Efficient Test-Time Scaling for Software Engineering Agents
+
+
+                                                                                      Yifeng Ding 1 Lingming Zhang 1
+
+
+                                                                  Abstract                                 end-to-end (Yang et al., 2024; Wang et al., 2024; Zhang
+                                                                                                           et al., 2024; Liu et al., 2024; Xia et al., 2024; Carbon-
+                                               Test-time scaling has been widely adopted to en-
+                                                                                                           neaux et al., 2025). Modern agentic frameworks, such as
+                                               hance the capabilities of Large Language Model
+                                                                                                           SWE-agent (Yang et al., 2024) and OpenHands (Wang et al.,
+                                               (LLM) agents in software engineering (SWE)
+                                                                                                           2024), equip LLMs with tools like terminals, editors, and
+arXiv:2601.22129v2 [cs.SE] 5 Feb 2026
+
+
+
+
+                                               tasks. However, the standard approach of repeat-
+                                                                                                           search engines to tackle complex repositories. To further
+                                               edly sampling trajectories from scratch is com-
+                                                                                                           enhance capabilities in software engineering (SWE) tasks, a
+                                               putationally expensive. While recent methods
+                                                                                                           primary driver of progress has been test-time scaling (Zhang
+                                               have attempted to mitigate costs using specialized
+                                                                                                           et al., 2025b), which increases inference-time computa-
+                                               value agents, they can suffer from model miscal-
+                                                                                                           tion to yield higher-quality solutions. Existing works have
+                                               ibration and fail to generalize to modern agents
+                                                                                                           demonstrated that generating multiple candidate solutions
+                                               that synthesize custom bash scripts as tools. In
+                                                                                                           with a positive temperature and selecting a final answer via
+                                               this paper, we introduce SWE-Replay, the first
+                                                                                                           test-based feedback improves performance log-linearly with
+                                               efficient and generalizable test-time scaling tech-
+                                                                                                           the number of samples, establishing a promising scaling law
+                                               nique for modern agents without reliance on po-
+                                                                                                           for SWE tasks (Brown et al., 2024; Ehrlich et al., 2025).
+                                               tentially noisy value estimates. SWE-Replay opti-
+                                               mizes the scaling process by recycling trajectories         Despite this promise, test-time scaling is computation-
+                                               from prior trials, dynamically choosing to either           ally expensive due to the cost of repeated sampling from
+                                               explore from scratch or exploit archived experi-            scratch (Kim et al., 2026). Consequently, several existing
+                                               ence by branching at critical intermediate steps.           works have been proposed to mitigate these costs. SWE-
+                                               This selection of intermediate steps is driven by           Search (Antoniades et al., 2024) proposed using a modified
+                                               the potential and reasoning significance of reposi-         Monte Carlo Tree Search (MCTS) to prune unpromising
+                                               tory exploration, rather than external LLM-based            trajectories early, relying on a value agent to estimate the
+                                               quality estimates. Our evaluation shows that, on            quality of each step. Similarly, Satori-SWE (Zeng et al.,
+                                               SWE-Bench Verified, SWE-Replay consistently                 2025) proposes to achieve sample-efficient test-time scaling
+                                               outperforms naive scaling, reducing costs by up             by prompting agents to self-improve the scores of their prior
+                                               to 17.4% while maintaining or even improving                generations estimated by a reward model. However, these
+                                               performance by up to 3.8%. Further evaluation on            approaches have the following limitations: quality scores
+                                               SWE-Bench Pro and Multilingual validates the                from value agents and reward models can be compromised
+                                               generalizability of SWE-Replay, establishing it as          by model miscalibration (Son et al., 2024), introducing noise
+                                               a robust foundation for efficient test-time scaling         during scaling; more importantly, existing approaches are
+                                               of software engineering agents.                             tailored to pipeline-based scaffolds (e.g., Moatless1 ) and
+                                                                                                           cannot generalize to modern agentic frameworks like SWE-
+                                                                                                           agent (Yang et al., 2024). Specifically, existing works design
+                                        1. Introduction                                                    specific prompts to evaluate pre-defined tools in the pipeline,
+                                                                                                           such as a structured search/retrieval tool. However, modern
+                                        Large Language Models (LLMs) have evolved significantly,           agents are designed to synthesize custom bash scripts with-
+                                        progressing from basic code completion tools (Austin et al.,       out templates. This flexibility makes it infeasible to design
+                                        2021; Chen et al., 2021; Li et al., 2022; Ding et al., 2024;       tool-specific evaluation prompts, rendering existing works
+                                        2025a) to sophisticated interactive agents capable of navi-        incompatible with modern agents.
+                                        gating repositories, executing tests, and submitting patches
+                                                                                                           To bridge this gap, we introduce SWE-Replay, the first
+                                           1
+                                             Siebel School of Computing and Data Science, University       efficient and generalizable test-time scaling technique de-
+                                        of Illinois Urbana-Champaign, USA. Correspondence to: Yifeng       signed to reduce trajectory sampling costs while improving
+                                        Ding <yifeng6@illinois.edu>.
+                                                                                                              1
+                                                                                                                  https://github.com/aorwall/moatless-tools
+                                        Preprint. February 6, 2026.
+
+                                                                                                       1
+                             SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+
+                                       Initialize                                         Replay f rom Experience
+                                                                                                   Branching at Step
+
+                          Agent
+                                    Update                          Update          Replay Context       Agent     New Trajectory
+
+
+                                                                                         Replay Environment before Step
+
+                                             Trajectory Archive
+                                                                                        Initial         Replay          Resumed
+                                                                                     Environment        Context        Environment
+                 Generate f rom Scratch
+                                                                                              Select Step f rom Archive
+
+                                  Exploration                     Exploitation
+                                                                                     Prior Trajectory   Archive    Selected Step
+                                             Stochastic Sampling
+
+                                                    Figure 1. Overview of SWE-Replay.
+trajectory quality for modern agents, without reliance on                 tory quality, without any reliance on LLM-as-a-Judge
+LLM-as-a-Judge. Our core insight is to recycle previously                 and generalizable to any modern agent scaffold.
+sampled trajectories by resuming exploration at carefully               • On SWE-Bench Verified, SWE-Replay consistently re-
+selected intermediate steps, rather than generating every                 duces the sampling cost by up to 17.4% while maintaining
+trajectory from scratch. As shown in Figure 1, SWE-Replay                 or even improving the resolve rate by up to 3.8%, across
+maintains an archive of sampled trajectories and performs                 different agent scaffolds and LLM backends. We fur-
+stochastic sampling iteratively: either explore by sampling a             ther validate the generalization of SWE-Replay to diverse
+new trajectory from scratch or exploit by replaying from the              software issues on SWE-Bench Pro and Multilingual.
+middle of an existing trajectory. In the exploitation phase,
+                                                                        • Our in-depth analysis provides both empirical results
+SWE-Replay identifies a critical step st based on its poten-
+                                                                          showing that SWE-Replay enables agents to explore more
+tial to explore new search space and its reasoning intensity,
+                                                                          diverse repository spaces, and theoretical intuition that
+efficiently restores its environment state, and branches at
+                                                                          bridges the gap between the performance gain and the
+step st by sampling a new step s′t to replace st while con-
+                                                                          effectiveness of step selection in SWE-Replay.
+tinuing exploration. This mechanism bypasses reliance on
+potentially inaccurate LLM-as-a-Judge, generalizes natu-
+rally to modern agentic scaffolds, and employs a streamlined
+select-and-replay mechanism to ensure scalability.
+                                                                        2. SWE-Replay
+We evaluate SWE-Replay on the widely used SWE-Bench                     To enable efficient and effective exploration for software
+Verified2 , and the more complex SWE-Bench Pro (Deng                    engineering agents, we propose SWE-Replay, a novel al-
+et al., 2025) and Multilingual3 . Our results show that, on             gorithm that reduces the cost of trajectory sampling while
+SWE-Bench Verified, SWE-Replay consistently reduces                     improving trajectory quality. The key idea of SWE-Replay
+the cost of naive test-time scaling by up to 17.4% while                is to reuse previously sampled trajectories by resuming ex-
+maintaining or even improving performance by up to 3.8%,                ploration at carefully selected intermediate steps, rather than
+across three different LLM backends and two different agen-             repeatedly generating trajectories from scratch.
+tic scaffolds. On SWE-Bench Pro and Multilingual, SWE-                  As shown in Figure 1, SWE-Replay maintains an archive
+Replay further demonstrates its consistent generalizability             of previously sampled trajectories and updates the archive
+to diverse SWE problems. In addition, our analysis reveals              with newly generated ones. Specifically, SWE-Replay ini-
+that SWE-Replay successfully shifts exploration to the long-            tializes the archive with a single trajectory generated from
+tail of repository files, as visualized in Figure 6. Finally, we        scratch. It then iteratively conducts a stochastic sampling
+provide an interesting theoretical intuition on how replaying           to decide whether to explore by generating a new trajectory
+optimizes the quality of exploration in SWE-Replay.                     from scratch or to exploit existing trajectories by resuming
+In summary, we make the following contributions:                        from intermediate steps in the archive. To exploit existing
+                                                                        trajectories, SWE-Replay will select a critical step st from
+• We present SWE-Replay, the first efficient test-time scal-
+                                                                        the archive based on its potential to explore new repository
+   ing technique for software engineering agents that re-
+                                                                        space and its reasoning importance (§2.1), restore the envi-
+   duces trajectory sampling costs while improving trajec-
+                                                                        ronment state before this step (i.e., s1,2,··· ,t−1 ) efficiently
+   2
+       https://openai.com/index/introducing-swe-bench-verified/         (§2.2), and resume exploration by generating a new step s′t
+   3
+       https://www.swebench.com/multilingual.html                       to replace st for new branches (§2.3).
+
+                                                                    2
+                                         SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+                                   Trajectory Archive                                                                                       Tool Call
+                                                                                                                         1 gr ep - n " c l as s Del et eQuer y "
+                                                                                                             Step 1        dj ango/ db/ model s / s ql / quer y . py
+                                                `          Step in trajectory :
+                                                           Generated patch:                                              1 c at
+                                                                                                             Step 2        dj ango/ db/ model s / s ql / s ubquer i es . py
+
+                                                                                                                         1 gr ep - n " c l as s SQLDel et eQuer y "
+                                                                                                             Step 3        dj ango/ db/ model s / s ql / c ompi l er . py
+                    Filter Low - Qualit y Trajectories (? )                                                              1 s ed - n ' 1407, 1500p'
+                                                                                                             Step 4        dj ango/ db/ model s / s ql / c ompi l er . py
+
+
+
+                                                             Regression                                                          Abstract Representation
+                                                              Testing
+
+                                                                                                             Step 2          dj ango/ db/ model s / s ql / quer y . py
+
+
+              Group Steps w ith Abstract Representation (? )                                                                  dj ango/ db/ model s / s ql / quer y . py
+                                                                                                             Step 3
+                                                                                                                          dj ango/ db/ model s / s ql / s ubquer i es . py
+
+                                                                                      LOW                                     dj ango/ db/ model s / s ql / quer y . py
+                                                                                      probability
+                                                                                                             Step 4       dj ango/ db/ model s / s ql / s ubquer i es . py
+                                                                                                                           dj ango/ db/ model s / s ql / c ompi l er . py
+                                                                                      HIGH
+                                                                                      probability
+                                                                                                        Figure 3. Example of tool calls and their file-level representations.
+                                                                                                        Step 1 is skipped as no file has been explored before it.
+                  Select Reasoning- Intensive Step (? )
+                                 Reasoning Intensit y
+                                                                                                        to regression failures often contain misleading intermediate
+                                                                 HIGH                                   steps, such as exploring irrelevant files, which can propa-
+          1       Step   1   :                                   probability
+         2                                                                     Step   1
+                                                                                                        gate the same errors when reused. In practice, we follow
+         3        Step   2   :
+                                                                 LOW
+                  Step   3   :
+                                                                 probability                            Agentless (Xia et al., 2024) to obtain regression tests for
+                  Reasoning content:                Tool call:                                          each issue. Since the original repositories do not provide
+                                                                                                        reproduction tests and LLM-generated tests may be unreli-
+     Figure 2. Overview of step selection in SWE-Replay.                                                able, SWE-Replay exclusively relies on existing regression
+                                                                                                        tests from the repository, as shown in Figure 2 (❶).
+2.1. Selecting Steps
+Reliable identification of critical intermediate steps is central                                       2.1.2. G ROUPING S TEPS VIA A BSTRACTION
+to efficient exploration. Intuitively, resuming at such steps                                           A key challenge in selecting critical steps is to distinguish
+allows the agent to revisit valuable regions of the search                                              meaningfully different exploration steps while avoiding frag-
+space that are not explored comprehensively and require                                                 mentation caused by superficial differences. Although one
+more reasoning efforts from the agent.                                                                  could represent each step using the raw environment output,
+To this end, SWE-Replay employs a hierarchical selection                                                such representations are typically long and nearly unique,
+pipeline consisting of four components, as shown in Fig-                                                making similarity assessment ineffective. Instead, SWE-
+ure 2: (1) filtering low-quality trajectories from the archive                                          Replay introduces a lightweight yet effective abstraction by
+(§2.1.1), (2) grouping steps using abstract state representa-                                           representing each step using the set of repository files
+tions and selecting the critical group (§2.1.2), (3) selecting                                          explored before that step, as shown in Figure 3.
+concrete steps within a group based on reasoning inten-                                                 We refer to this representation as a state. Each state cor-
+sity (§2.1.3), and (4) balancing exploration and exploitation                                           responds to a subset of steps that have explored the same
+through stochastic sampling (§2.1.4).                                                                   files. Let {s1 , s2 , . . . , sn } denote the set of distinct abstract
+                                                                                                        states extracted from all steps, where state si corresponds
+2.1.1. F ILTERING L OW-Q UALITY T RAJECTORIES                                                           to vi concrete steps. To prioritize states that access rarely
+To ensure that resumed exploration originates from reliable                                             explored regions of the repository, SWE-Replay assigns a
+trajectories, SWE-Replay first removes low-quality trajecto-                                            sampling probability pi to each state based on its rarity:
+                                                                                                                                                        1
+ries from the archive. Trajectory quality is evaluated based                                                                                 1          e vi
+on the final generated patch. In particular, we check whether                                                        pi = softmax                =P             1 .        (1)
+                                                                                                                                            vi         n
+                                                                                                                                                             e vj
+the patch causes any existing regression tests to fail, and                                                                                            j=1
+
+discard all trajectories whose final patches introduce re-                                              This formulation favors states reached by fewer steps, but
+gression failures. The motivation is that trajectories leading                                          still maintains a balanced trade-off between exploration and
+
+                                                                                                    3
+                                                    SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+   THOUGHT: I n Py t hon' s ` r e` modul e, ` mat c h. gr oupdi c t ( ) ` r et ur ns ` None` f or unmat c hed
+   opt i onal gr oups i f ` def aul t ` i s not pr ov i ded ( whi c h def aul t s t o ` None` ) .
+                                                                                                                                  with corresponding numbers of reasoning paragraphs
+   So ` k war gs ` wi l l c ont ai n ` None` v al ues f or unmat c hed opt i onal gr oups .                                       {li,1 , . . . , li,vi }, similar to §2.1.2, SWE-Replay assigns sam-
+   When ` t r ans l at e_ur l ` c al l s ` r ev er s e` , i t pas s es t hes e ` k war gs ` .
+   I need t o c l ean up ` k war gs ` ( and ` ar gs ` ?) i n ` t r ans l at e_ur l ` .
+                                                                                                                                  pling probabilities as follows:
+                                                                                                                                                                                  eli,j
+   ` ar gs ` i s ` mat c h. gr oups ( ) ` i f ` k war gs ` i s empt y . ` mat c h. gr oups ( ) ` al s o r et ur ns
+   ` None` f or unmat c hed opt i onal gr oups .
+                                                                                                                                                    pi,j = softmax(li,j ) = Pvi li,j .             (2)
+                                                                                                                                                                                 j=1 e
+   So I s houl d f i l t er bot h.                                                                        Step 18
+   Let ' s modi f y ` dj ango/ ur l s / bas e. py ` .
+
+
+   THOUGHT: Now I wi l l modi f y ` t r ans l at e_ur l ` t o f i l t er ` None` v al ues .
+                                                                                                                                  2.1.4. BALANCING E XPLORATION AND E XPLOITATION
+   ` ` ` py t hon                                                                                         Step 19                 To support effective test-time scaling, SWE-Replay bal-
+   def t r ans l at e_ur l ( ur l , l ang_c ode) :
+          # ...
+          el s e:                                                                                                                 ances exploration (sampling trajectories from scratch) and
+                t o_be_r ev er s ed = " %s : %s " % ( mat c h. names pac e, mat c h. ur l _name) i f
+   mat c h. names pac e el s e mat c h. ur l _name
+                wi t h ov er r i de( l ang_c ode) :
+                                                                                                                                  exploitation (resuming from prior trajectories) as follows:
+                      t r y:
+
+   ```
+                             ur l = r ev er s e( t o_be_r ev er s ed, ar gs =mat c h. ar gs , k war gs =mat c h. k war gs )
+                                                                                                                                  • Initialization (Exploration): The first run always gen-
+   I wi l l c hange i t t o:
+                                                                                                                                    erates a trajectory from scratch using only the original
+   ` ` ` py t hon
+          t o_be_r ev er s ed = " %s : %s " % ( mat c h. names pac e, mat c h. ur l _name) i f mat c h. names pac e
+   el s e mat c h. ur l _name
+                                                                                                                                    issue description, forming the initial archive.
+          wi t h ov er r i de( l ang_c ode) :
+                t r y:
+                       ur l = r ev er s e(                                                                                        • Scaling (Exploration vs. Exploitation): For subsequent
+                            t o_be_r ev er s ed,
+                            ar gs =[ ar g f or ar g i n mat c h. ar gs i f ar g i s not None] ,                                     runs, exploration and exploitation are treated as inde-
+                            k war gs ={ k : v f or k , v i n mat c h. k war gs . i t ems ( ) i f v i s not None}
+
+   ```
+                       )                                                                                                            pendent Bernoulli trials with probability p = 0.5. The
+                                                                                                                                    strategy for each run is then sampled stochastically.
+Figure 4. Example of reasoning contents with different intensity.
+                                                                                                                                  This design enables SWE-Replay to naturally trade off cov-
+exploitation through sampling rather than greedily choosing                                                                       erage and reuse as scaling proceeds.
+the most rare state. Softmax normalization is adopted to
+maintain the sampling diversity for better performance with                                                                       2.2. Replaying Environment before Steps
+a flatter distribution, as validated in §A.7.                                                                                     Once a target step is selected, SWE-Replay must restore
+                                                                                                                                  the replay context and environment state before this step,
+2.1.3. D ETECTING R EASONING - INTENSIVE S TEPS                                                                                   as shown in Figure 1. Since prior trajectories are recorded
+After selecting a critical abstract state, SWE-Replay must                                                                        in the archive, the replay context can be retrieved directly.
+choose a concrete step at which to resume exploration. Typi-                                                                      For the environment state, storing full snapshots is storage-
+cally, modern agents are designed to perform explicit reason-                                                                     intensive, and replaying entire action sequences can be inef-
+ing at each step. Inspired by this, we select the final step by                                                                   ficient, as some actions (e.g., running test suites) are costly.
+prioritizing reasoning-intensive ones, as shown in Figure                                                                         To address this, we observe that software agents modify the
+2 (❸). It is based on the intuition that steps requiring more                                                                     environment mostly through text edits and file creation/dele-
+deliberation are often critical decision points in the task.                                                                      tion in the repository. Consequently, we start by checking
+Therefore, SWE-Replay branches at such steps to explore                                                                           with pattern matching whether agents’ actions have mutated
+alternative solutions by sampling new steps to replace them.                                                                      non-repo state (e.g., package installs): if unchanged, we will
+                                                                                                                                  only record the repository diff for each step: when resuming
+To measure the reasoning intensity, one straightforward idea                                                                      from a step, the environment is restored by applying the
+is to use the raw reasoning length. However, the raw length                                                                       stored diffs to the repository, avoiding action replay and
+cannot effectively convey the reasoning intensity, as the rea-                                                                    improving efficiency; otherwise, SWE-Replay will replay
+soning content may include copies of raw code snippets or                                                                         the original action sequence to restore the environment.
+concrete inputs, which significantly extend the length with-
+out providing any meaningful reasoning gains. As shown
+                                                                                                                                  2.3. Branching at Steps
+in Figure 4, while step 19 has longer reasoning content,
+its reasoning consists of two detailed but less informative                                                                       After restoration, the agent resumes exploration by sampling
+edit drafts; in contrast, step 18 contains multiple short, in-                                                                    a new step to replace the selected step and then continuing
+sightful paragraphs analyzing the program logic. Based on                                                                         to complete a new trajectory, as shown in Figure 1. The
+this observation, SWE-Replay instead uses the number of                                                                           resulting new trajectory, which combines the replay context
+paragraphs in the reasoning content as a robust structural                                                                        and generated suffix, is added to the archive for future reuse.
+proxy to measure the reasoning intensity. Empirical ablation
+                                                                                                                                  Overhead analysis. Unlike existing works (Antoniades
+(§A.6) confirms that paragraph count outperforms raw token
+                                                                                                                                  et al., 2024; Zeng et al., 2025) which require costly tree
+length (60.0% vs 58.0%), validating that structural segmen-
+                                                                                                                                  search or model training, SWE-Replay introduces negligible
+tation captures reasoning quality better than verbosity.
+                                                                                                                                  overhead. Firstly, step selection only requires lightweight
+Given the vi steps {si,1 , . . . , si,vi } within state si ,                                                                      system operations (e.g., loading trajectory files) and simple
+
+                                                                                                                              4
+                               SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+                                                     Table 1. Results on SWE-Bench Verified.
+                                                                       Performance                             Efficiency
+         Agent Scaffold       LLM Backend            Scaling Method
+                                                                       % Resolved ↑       # Input (k) ↓    # Output (k) ↓     Avg. Cost ($) ↓
+                                                     Naive Scaling        58.0%              3464.5             98.3                 1.52
+                              Gemini-2.5-Pro         SWE-Replay           60.2%              2980.4             86.0                 1.32
+                                                     Improvement         ↑ 3.8%             ↓ 14.0%           ↓ 12.5%              ↓ 13.2%
+        mini-SWE-agent                               Naive Scaling        62.2%             14914.9             130.0                1.53
+                               Devstral-Small-2      SWE-Replay           63.2%             13221.4             111.2                1.36
+                                                     Improvement         ↑ 1.6%             ↓ 11.4%           ↓ 14.5%              ↓ 11.1%
+                                                     Naive Scaling        75.4%              6849.2             106.4                2.88
+                              Gemini-3-Pro           SWE-Replay           75.6%              5874.3              85.4                2.38
+                                                     Improvement         ↑ 0.3%             ↓ 14.2%           ↓ 19.7%              ↓ 17.4%
+                                                     Naive Scaling        63.2%             14993.9             134.9                1.54
+                               Devstral-Small-2      SWE-Replay           65.0%             13233.0             115.7                1.36
+        Live-SWE-agent                               Improvement         ↑ 2.8%             ↓ 11.7%           ↓ 14.2%              ↓ 11.7%
+                                                     Naive Scaling        75.6%              6948.7             107.0                2.93
+                              Gemini-3-Pro           SWE-Replay           75.8%              6395.0              91.4                2.59
+                                                     Improvement         ↑ 0.3%              ↓ 8.0%           ↓ 14.6%              ↓ 11.6%
+
+Table 2. Results on SWE-Bench Pro and SWE-Bench Multilingual.               works (Zhang et al., 2025a; Xia et al., 2025), we utilize
+   Benchmark       Scaling Method   % Resolved ↑     Avg. Cost ($) ↓        SWE-Bench Verified mini6 , a 50-problem subset of SWE-
+                   Naive Scaling       28.73%             1.29              Bench Verified, for our ablation studies in §3.3. Further
+         Pro       SWE-Replay          28.97%             1.25              dataset details are presented in Appendix A.2.
+                   Improvement         ↑ 0.8%           ↓ 3.1%
+                                                                            Baselines and Metrics. Our primary baseline is naive scal-
+                   Naive Scaling       31.0%              1.22
+   Multilingual    SWE-Replay          38.0%              1.11
+                                                                            ing, where all ten trajectories are sampled from scratch.
+                   Improvement        ↑ 22.6%           ↓ 9.0%
+                                                                            In contrast, SWE-Replay generates the initial trajectory
+                                                                            from scratch and performs exploration-exploitation sam-
+numeric computations, which do not introduce any mean-                      pling (§2.1.4) for the remaining nine. We do not compare
+ingful overhead. Likewise, the overhead of returning to the                 directly with SWE-Search or Satori-SWE as they rely on
+steps is negligible: it only requires applying a diff file, which           pre-defined tool templates and are incompatible with the
+takes on the order of seconds and is insignificant compared                 open-ended action spaces of modern agents. Instead, we
+to the cost of generating full trajectories.                                consider an LLM-as-a-Judge baseline (Table 4) where we
+                                                                            replace step selection in SWE-Replay with LLM-as-a-Judge
+3. Evaluation                                                               to estimate step quality and select steps based on the score.
+                                                                            Following standard practices (Xia et al., 2024; 2025), we re-
+3.1. Experimental Setup
+                                                                            port two metrics: (1) Performance, measured by the resolve
+Implementation. SWE-Replay is generalizable across var-                     rate; and (2) Efficiency, measured by the average number of
+ious agent scaffolds. In our experiments, we implement                      input/output tokens and the cost per problem. Costs account
+SWE-Replay on top of two popular frameworks: mini-SWE-                      for explicit prompt caching, as SWE-Replay maximizes
+agent (Yang et al., 2024) and Live-SWE-agent (Xia et al.,                   prefix sharing. See Appendix A.3 for cost modeling details.
+2025). We evaluate performance using two closed-source
+and one open-source LLM backends: Gemini-2.5-Pro (Co-                       3.2. Main Results
+manici et al., 2025), Gemini-3-Pro4 , and Devstral-Small-25 .
+We sample ten patches per issue and employ an Agentless-                    SWE-Bench Verified. Table 1 presents the comparative
+style selection mechanism to submit the final solution (Xia                 results of SWE-Replay and naive test-time scaling on SWE-
+et al., 2024). More details are provided in Appendix A.1.                   Bench Verified. We observe that SWE-Replay consistently
+                                                                            achieves a higher resolve rate while incurring lower average
+Datasets. We evaluate SWE-Replay on three primary                           costs across all agent scaffolds and LLM backends. Specifi-
+datasets: SWE-Bench Verified, SWE-Bench Pro (Deng                           cally, SWE-Replay reduces the computational cost of naive
+et al., 2025), and SWE-Bench Multilingual. Following prior                  scaling by up to 17.4% while improving performance by up
+   4
+       https://deepmind.google/models/gemini/                                  6
+                                                                                   https://github.com/mariushobbhahn/SWEBench-verified-mini
+   5
+       https://mistral.ai/news/devstral-2-vibe-cli
+
+                                                                        5
+                             SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+Table 3. Ablation on SWE-Replay designs. When selection strategies are disabled (✗), the method defaults to uniform random selection.
+      Naive     Trajectory     Selection #1:    Selection #2:        Performance                                         Efficiency
+     Scaling     Filtering    Representation     Reasoning           % Resolved ↑                    # Input (k) ↓    # Output (k) ↓   Avg. Cost ($) ↓
+        "            –              –                   –               52.0%                          16814.7            149.4              1.73
+        –            ✗              ✗                   ✗               56.0%                          17373.3            132.1              1.78
+        –            "              ✗                   ✗               56.0%                          14952.7            117.4              1.53
+        –            "              "                   ✗               58.0%                          15083.4            126.7              1.55
+        –            "              "                   "               60.0%                          14795.3            131.8              1.52
+
+     Table 4. Ablation on different step selection methods.
+                                                                                                     64%
+
+
+
+
+                                                                                SWE-Bench Verified
+                                           Avg. Cost ($) ↓
+    Step Selection   % Resolved ↑                                                                    62%
+                                        Agent   Reward       Total
+     Random              56.0%          1.53       0         1.53                                    60%
+   LLM-as-a-Judge        54.0%          1.44     1.87        3.31                                    58%
+    SWE-Replay           60.0%          1.52       0         1.52
+                                                                                                     56%
+                                                                                                     54%
+                                                                                                                                  Devstral-Small-2
+to 3.8%. These results highlight the ability of SWE-Replay                                                                             Naive Scaling
+to deliver consistent efficiency gains and performance im-                                           52%                               SWE-Replay
+provements without requiring specialized reward models.
+                                                                                                            1 2 3 4 5 6 7 8 9 10
+SWE-Bench Pro and Multilingual. We conduct addi-                                                                     Number of Samples
+tional evaluations on the more complex SWE-Bench Pro                         Figure 5. Scaling curve of SWE-Replay for Devstral-Small-2.
+and Multilingual benchmarks, using Devstral-Small-2 with
+mini-SWE-agent. Table 2 shows that SWE-Replay main-                         requiring additional costs to estimate the quality score using
+tains its superiority over naive scaling, achieving an up to                an LLM, demonstrating that step selection in SWE-Replay
+22.6% performance gain with an up to 9.0% reduction in                      is crucial to boost the scaling performance without being
+cost. These results confirm that SWE-Replay generalizes                     impacted by potentially inaccurate LLM-as-a-Judge.
+effectively to enterprise-level multilingual SWE problems.                  Scaling analysis of SWE-Replay. We evaluate how well
+                                                                            the resolve rate on SWE-Bench Verified scales with the
+3.3. Ablation Experiments                                                   number of samples in SWE-Replay. Figure 5 shows that
+                                                                            increasing the number of samples enhances its performance
+Ablation of SWE-Replay Components. We perform abla-
+                                                                            steadily, while outperforming naive scaling consistently.
+tion studies to validate the design choices of SWE-Replay,
+focusing on three core components: trajectory filtering, step               More ablations on the impact of different step representa-
+grouping via abstraction, and step selection based on rea-                  tions (§A.5), reasoning intensity representations (§A.6), and
+soning intensity. Following the setup in §3.1, all ablations                normalizations (§A.7) are detailed in the Appendix.
+use the Devstral-Small-2 backend with Live-SWE-agent as
+it achieves a better performance on SWE-Bench Verified.                     4. Discussion
+As shown in Table 3, the full SWE-Replay implementation
+achieves the best results, with a 60.0% resolve rate and an                 4.1. SWE-Replay Diversifies Repository Exploration
+average cost of $1.52 per problem. Progressively disabling
+                                                                            A core intuition motivating the step selection mechanism
+these components leads to degradation in both performance
+                                                                            of SWE-Replay (§2.1.2) is to explore repository spaces
+and efficiency. These findings underscore the necessity of
+                                                                            that are largely ignored in prior trials. To verify whether
+each component in the SWE-Replay pipeline.
+                                                                            SWE-Replay can diversify the search space, we analyze
+Comparison of LLM-as-a-Judge and SWE-Replay. We                             the distribution of repository files visited by the agent on
+experiment to study whether we can replace the step se-                     SWE-Bench Verified. Specifically, for each problem, we
+lection mechanism of SWE-Replay with LLM-as-a-Judge.                        extract the set of files explored during the scaling process.
+Specifically, we explore directly using LLM-as-a-Judge to                   To aggregate distributions across problems with varying
+estimate the quality of each step in the archive and then sam-              file structures, we normalize file identities by ranking them
+pling one based on the LLM-generated quality score. More                    based on visitation frequency. For a given problem, the
+details are included in Appendix A.4. As shown in Table 4,                  most frequently visited file is assigned rank 1, the second
+LLM-as-a-Judge performs worse than SWE-Replay while                         most visited rank 2, and so on. This normalization allows
+
+                                                                        6
+                                                 SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+                              Devstral- Small- 2                                                   Gemini- 2.5- Pro                       Gemini- 3- Pro
+
+
+
+
+                                            Figure 6. Distribution of repository files explored by SWE-Replay and naive scaling.
+                                                     I s s ue
+                                                                                                            4.2. Theoretical Intuition of SWE-Replay
+   django__django- 11532: When the computer hostname is set in unicode (in my case
+   " ? ? " ), the test fails. Specifically, since the encoding is set to iso- 8859- 1, Python
+   attempts to convert all of the headers to that encoding, including the Message- ID                       We present the theoretical intuition of SWE-Replay by con-
+   header which has been set here: .../django/ core/ mail/ message.py #L260.                                sidering a simplified scenario to model the efficiency of
+                                            Nai v e Sc al i ng                                              SWE-Replay compared to naive scaling. We assume a chal-
+    1 - - - a/ dj ango/ c or e/ mai l / mes s age. py
+    2 +++ b/ dj ango/ c or e/ mai l / mes s age. py
+    3 @@ - 257, 7 +257, 7 @@ c l as s Emai l Mes s age:
+                                                                                                            lenging SWE task characterized by the following properties:
+    4                    ms g[ ' Dat e' ] =
+
+    5
+      f or mat dat e( l oc al t i me=s et t i ngs . EMAI L_USE_LOCALTI ME)
+                   i f ' mes s age- i d' not i n header _names :
+                                                                                                            1. All sampled trajectories consist of exactly N steps.
+    6                    # Us e c ac hed DNS_NAME f or per f or manc e
+    7 -
+    8 +
+                         ms g[ ' Mes s age- I D' ] = mak e_ms gi d( domai n=DNS_NAME)
+                         ms g[ ' Mes s age- I D' ] =
+                                                                                                            2. There exists a single optimal path (the ”correct trajec-
+      mak e_ms gi d( domai n=s t r ( DNS_NAME) . enc ode( ' i dna' ) . dec ode( ' as c i i ' ) )
+    9              f or name, v al ue i n s el f . ex t r a_header s . i t ems ( ) :                           tory”) that solves the issue.
+   10                    i f name. l ower ( ) ! = ' f r om' :   # Fr om i s al r eady handl ed
+   11                           ms g[ name] = v al ue
+                                                                                                            3. Recoverability: If the archive contains the correct trajec-
+                                               SWE- Repl ay
+    1 - - - a/ dj ango/ c or e/ mai l / ut i l s . py
+                                                                                                               tory and SWE-Replay branches from any step within it,
+    2 +++ b/ dj ango/ c or e/ mai l / ut i l s . py
+    3 @@ - 13, 7 +13, 12 @@ c l as s Cac hedDns Name:                                                          the agent is guaranteed to fix the issue.
+    4
+    5
+    6
+             def get _f qdn( s el f ) :
+                   i f not has at t r ( s el f , ' _f qdn' ) :                                              4. Hardness: The probability p of generating this correct
+    7 -                  s el f . _f qdn = s oc k et . get f qdn( )
+    8 +
+    9 +
+                         f qdn = s oc k et . get f qdn( )
+                         t r y:
+                                                                                                               trajectory from scratch in a single trial is small (p ≪ 1).
+   10 +                         f qdn. enc ode( ' as c i i ' )
+   11 +
+   12 +
+                         ex c ept Uni c odeEnc odeEr r or :
+                                f qdn = f qdn. enc ode( ' i dna' ) . dec ode( ' as c i i ' )
+                                                                                                            Let us define the probabilities for the t-th trial (t ≥ 2):
+   13 +                  s el f . _f qdn = f qdn
+   14              r et ur n s el f . _f qdn                                                                     (t)
+                                                                                                            1. Preplay : The probability of SWE-Replay generating the
+Figure 7. Example of fixing failure due to inadequate exploration.                                             correct solution at trial t.
+Naive scaling fixated on message.py (incorrect), whereas SWE-                                                    (t)
+Replay successfully branched out to explore utils.py (correct).                                             2. Pselect : The probability that the step selection mechanism
+                                                                                                               chooses a step belonging to the correct trajectory, if the
+                                                                                                               correct trajectory already exists in the archive.
+us to average the exploration frequency of files across differ-                                                  ′
+                                                                                                            3. Pselect (t): The probability of selecting a step from an
+ent problems. Thus, effectively accessing the ”tail” of the
+                                                                                                               incorrect trajectory but still randomly stumbling upon the
+distribution indicates greater diversity.
+                                                                                                               solution (negligible for hard tasks).
+Figure 6 illustrates the distribution of repository files across                                                                            (t)
+                                                                                                            We aim to show: provided Pselect exceeds the probability
+different LLMs. A key observation is that while naive scal-                                                                                              (t)
+ing and SWE-Replay exhibit similar probabilities of ex-                                                     of random selection, SWE-Replay satisfies Preplay ≥ p.
+ploring the most frequent (top-ranked) files, SWE-Replay                                                    At each trial, SWE-Replay generates from scratch with prob-
+consistently increases the probability of visiting less fre-                                                ability 0.5 and also replays from archive with probability
+quent files (the long tail). These results confirm that                                                     0.5. The marginal probability of success at trial t is:
+SWE-Replay successfully encourages the agent to inves-
+                                                                                                                  (t)      1    1h                             (t)
+tigate less frequently visited files. The case study in Fig-                                                    Preplay = p +      P(Archive has correct) ·Pselect
+                                                                                                                           2    2 |
+ure 7 demonstrates the practical advantage of this diversity.
+                                                                                                                                             {z           }
+                                                                                                                                          =1−(1−p)t−1
+In this instance, the issue description explicitly points to                                                           h                                       i          (3)
+                                                                                                                                                      ′
+message.py as the potential location of the bug. Con-                                                              + P(Archive has only incorrect) ·Pselect (t) .
+                                                                                                                     |           {z              }
+sequently, naive scaling fixates on this file, generating a                                                                         =(1−p)t−1
+patch that fails to address the root cause. In contrast, SWE-                                                                                    ′
+Replay breaks away from this local optimum to explore                                                       Dropping the negligible term Pselect   (t) and requiring
+                                                                                                              (t)
+utils.py, successfully fixing the issue at a lower level.                                                   Preplay ≥ p, we obtain the inequality:
+This highlights the critical importance of exploring a diverse                                                             1    1                (t)
+repository space to locate the correct patch.                                                                                p+   1 − (1 − p)t−1 Pselect ≥ p.             (4)
+                                                                                                                           2    2
+                                                                                                        7
+                              SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+                       (t)                                            5.2. Test-Time Scaling for Software Engineering Agents
+Rearranging for Pselect :
+                       (t)       p                                    Allocating test-time computation to sample multiple candi-
+                     Pselect ≥           .              (5)
+                          1 − (1 − p)t−1                              date patches has emerged as a highly effective strategy for
+Since p is small (Assumption 4), we can approximate the               software engineering agents. Existing works demonstrate
+denominator using the first-order Taylor expansion, (1 −              that repeated sampling with smaller LLMs often yields supe-
+p)t−1 ≈ 1 − (t − 1)p. This simplifies the condition to:               rior solution coverage compared to single-shot outputs from
+                  (t)        p         1                              larger models (Brown et al., 2024). This approach is partic-
+               Pselect ≳          =        .            (6)
+                         (t − 1)p   t−1                               ularly advantageous in software engineering tasks, where
+                      1                                               execution-based feedback facilitates the rigorous selection
+This lower bound, t−1    , corresponds precisely to the proba-
+                                                                      of valid code (Ehrlich et al., 2025; Ma et al., 2025). To miti-
+bility of random selection. At trial t, the archive contains
+                                                                      gate the computational costs associated with such scaling,
+t − 1 trajectories, and the probability of uniformly selecting
+                                          N          1                SWE-Search (Antoniades et al., 2024) has integrated tree
+a step from the correct trajectory is (t−1)N   = t−1   . Conse-
+                                                                      search algorithms to prune unpromising trajectories early,
+quently, inequality (6) implies that as long as the archive
+                                                                      relying on a separate agent to estimate quality. Similarly,
+has contained the correct trajectory and the SWE-Replay
+                                                                      Satori-SWE (Zeng et al., 2025) proposes to achieve sample-
+selection mechanism assigns higher probability to steps
+                                                                      efficient test-time scaling by using LLM to self-improve the
+on the correct trajectory than uniform random sampling,
+                                                 (t)                  scores of its prior generations assigned by a reward model.
+SWE-Replay will outperform naive scaling (Preplay ≥ p). In            However, this work presents two significant drawbacks: (1)
+practice, by filtering low-quality trajectories and prioritiz-        quality scores are often skewed by model overconfidence
+ing reasoning-intensive steps, SWE-Replay biases selection            and miscalibration (Son et al., 2024), introducing noise into
+toward the correct trajectory, as validated in §3.3.                  the scaling process; (2) SWE-Search and Satori-SWE are
+                                                                      designed specifically for the tool designs of pipeline-based
+5. Related Work                                                       scaffolds (e.g., Moatless) and not directly generalizable to
+                                                                      modern agents. In contrast, SWE-Replay bypasses reliance
+5.1. Scaffolding for Software Engineering Agents                      on potentially inaccurate predictions, is naturally general-
+Drawing inspiration from human debugging loops, where                 izable to all agentic scaffolds, and employs a streamlined
+developers learn from environmental feedback such as test             select-and-replay mechanism to ensure scalability.
+failures, early interactive solutions (Xia & Zhang, 2024;
+Chen et al., 2023) pioneered bug-fixing via Large Language            6. Conclusion
+Models (LLMs). Since those initial efforts, a significant
+body of research regarding bug fixing and general cod-                In this work, we presented SWE-Replay, a novel efficient
+ing tasks has focused on automatically providing LLMs                 test-time scaling framework that reconciles the tension be-
+with greater context through multi-turn conversations (Yang           tween computational efficiency and solution quality for soft-
+et al., 2024; Wang et al., 2024). More recently, founda-              ware engineering agents by recycling previously sampled
+tion LLMs have demonstrated substantial improvements                  trajectories, dynamically choosing to either explore from
+in reasoning and tool usage, enabling the development of              scratch or exploit archived experience by branching at crit-
+feedback-driven solutions that leverage these emergent ca-            ical intermediate steps. Critical intermediate steps are se-
+pabilities (Carbonneaux et al., 2025; Ding et al., 2025b). In         lected based on the potential and reasoning significance of
+March 2024, the field saw the release of Devin AI7 , the first        repository exploration, rather than LLM-as-a-Judge.
+software engineer agent designed to autonomously com-                 Through evaluation on SWE-Bench Verified, SWE-Bench
+plete end-to-end software tasks, such as resolving GitHub             Pro, and SWE-Bench Multilingual across multiple LLM
+issues. The initial release of Devin demonstrated impressive          backends and agentic scaffolds, we demonstrated that: (1)
+performance on the SWE-Bench dataset, which consists                  SWE-Replay reduces computational costs by up to 17.4%
+of thousands of real-world GitHub issues (Jimenez et al.,             while improving resolve rates by up to 3.8% on SWE-Bench
+2023). Following this milestone, numerous dedicated soft-             Verified, and (2) SWE-Replay showcases consistent general-
+ware agent scaffolds have been proposed, including SWE-               izability towards diverse types of problems in SWE-Bench
+agent (Yang et al., 2024), OpenHands (Wang et al., 2024),             Pro and SWE-Bench Multilingual. We further validate em-
+AutoCodeRover (Zhang et al., 2024), Trae Agent (Gao et al.,           pirically that, compared with naive scaling, SWE-Replay en-
+2025), and Live-SWE-agent (Xia et al., 2025). These sys-              ables agents to explore more diverse, less visited repository
+tems typically equip LLMs with a suite of coding tools,               spaces. These empirical gains are supported by our theoreti-
+enabling the models to determine the necessary actions to             cal intuition, which provides a foundational understanding
+complete real-world software tasks autonomously.                      of how replaying optimizes the quality of exploration.
+   7
+       https://cognition.ai/blog/introducing-devin
+
+                                                                  8
+                         SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+Impact Statement                                                     Deng, X., Da, J., Pan, E., He, Y. Y., Ide, C., Garg, K.,
+                                                                       Lauffer, N., Park, A., Pasari, N., Rane, C., et al. Swe-
+This paper presents work whose goal is to advance the field            bench pro: Can ai agents solve long-horizon software
+of Machine Learning. There are many potential societal                 engineering tasks? arXiv preprint arXiv:2509.16941,
+consequences of our work, none which we feel must be                   2025.
+specifically highlighted here.
+                                                                     Ding, Y., Liu, J., Wei, Y., and Zhang, L. XFT: Unlocking
+References                                                             the power of code instruction tuning by simply merg-
+                                                                       ing upcycled mixture-of-experts. In Ku, L.-W., Martins,
+Antoniades, A., Örwall, A., Zhang, K., Xie, Y., Goyal, A.,            A., and Srikumar, V. (eds.), Proceedings of the 62nd
+  and Wang, W. Swe-search: Enhancing software agents                   Annual Meeting of the Association for Computational
+ with monte carlo tree search and iterative refinement.                Linguistics (Volume 1: Long Papers), pp. 12941–12955,
+  arXiv preprint arXiv:2410.20285, 2024.                               Bangkok, Thailand, August 2024. Association for Com-
+                                                                       putational Linguistics. doi: 10.18653/v1/2024.acl-long.
+Austin, J., Odena, A., Nye, M., Bosma, M., Michalewski,                699. URL https://aclanthology.org/2024.
+  H., Dohan, D., Jiang, E., Cai, C., Terry, M., Le, Q., et al.         acl-long.699/.
+  Program synthesis with large language models. arXiv
+  preprint arXiv:2108.07732, 2021.                                   Ding, Y., Ding, H., Wang, S., Sun, Q., Kumar, V., and Wang,
+                                                                       Z. Planning-aware code infilling via horizon-length pre-
+Brown, B., Juravsky, J., Ehrlich, R., Clark, R., Le, Q. V.,            diction. In Christodoulopoulos, C., Chakraborty, T., Rose,
+  Ré, C., and Mirhoseini, A. Large language monkeys:                  C., and Peng, V. (eds.), Proceedings of the 2025 Confer-
+  Scaling inference compute with repeated sampling. arXiv              ence on Empirical Methods in Natural Language Pro-
+  preprint arXiv:2407.21787, 2024.                                     cessing, pp. 32930–32942, Suzhou, China, November
+                                                                       2025a. Association for Computational Linguistics. ISBN
+Carbonneaux, Q., Cohen, G., Gehring, J., Kahn, J., Kossen,             979-8-89176-332-6. doi: 10.18653/v1/2025.emnlp-main.
+  J., Kreuk, F., McMilin, E., Meyer, M., Wei, Y., Zhang,               1672. URL https://aclanthology.org/2025.
+  D., et al. Cwm: An open-weights llm for research                     emnlp-main.1672/.
+  on code generation with world models. arXiv preprint
+  arXiv:2510.02387, 2025.                                            Ding, Y., Le, H., Han, S., Ruan, K., Jin, Z., Kumar, V., Wang,
+                                                                       Z., and Deoras, A. Empowering multi-turn tool-integrated
+Chen, M., Tworek, J., Jun, H., Yuan, Q., de Oliveira Pinto,            reasoning with group turn policy optimization, 2025b.
+  H. P., Kaplan, J., Edwards, H., Burda, Y., Joseph, N.,               URL https://arxiv.org/abs/2511.14846.
+  Brockman, G., Ray, A., Puri, R., Krueger, G., Petrov,
+  M., Khlaaf, H., Sastry, G., Mishkin, P., Chan, B., Gray,           Ehrlich, R., Brown, B., Juravsky, J., Clark, R., Ré, C.,
+  S., Ryder, N., Pavlov, M., Power, A., Kaiser, L., Bavar-             and Mirhoseini, A. Codemonkeys: Scaling test-time
+  ian, M., Winter, C., Tillet, P., Such, F. P., Cummings, D.,          compute for software engineering. arXiv preprint
+  Plappert, M., Chantzis, F., Barnes, E., Herbert-Voss, A.,            arXiv:2501.14723, 2025.
+  Guss, W. H., Nichol, A., Paino, A., Tezak, N., Tang,
+  J., Babuschkin, I., Balaji, S., Jain, S., Saunders, W.,            Gao, P., Tian, Z., Meng, X., Wang, X., Hu, R., Xiao, Y., Liu,
+  Hesse, C., Carr, A. N., Leike, J., Achiam, J., Misra,                Y., Zhang, Z., Chen, J., Gao, C., et al. Trae agent: An
+  V., Morikawa, E., Radford, A., Knight, M., Brundage,                 llm-based agent for software engineering with test-time
+  M., Murati, M., Mayer, K., Welinder, P., McGrew, B.,                 scaling. arXiv preprint arXiv:2507.23370, 2025.
+  Amodei, D., McCandlish, S., Sutskever, I., and Zaremba,            Jimenez, C. E., Yang, J., Wettig, A., Yao, S., Pei, K., Press,
+  W. Evaluating large language models trained on code.                 O., and Narasimhan, K. Swe-bench: Can language mod-
+  arXiv preprint arXiv:2107.03374, 2021.                               els resolve real-world github issues? arXiv preprint
+                                                                       arXiv:2310.06770, 2023.
+Chen, X., Lin, M., Schärli, N., and Zhou, D. Teaching
+  large language models to self-debug. arXiv preprint                Kim, J., Shin, B., Chung, J., and Rhu, M. The cost of
+  arXiv:2304.05128, 2023.                                              dynamic reasoning: Demystifying ai agents and test-time
+                                                                       scaling from an ai infrastructure perspective, 2026. URL
+Comanici, G., Bieber, E., Schaekermann, M., Pasupat, I.,               https://arxiv.org/abs/2506.04301.
+  Sachdeva, N., Dhillon, I., Blistein, M., Ram, O., Zhang,
+  D., Rosen, E., et al. Gemini 2.5: Pushing the frontier             Li, Y., Choi, D., Chung, J., Kushman, N., Schrittwieser, J.,
+  with advanced reasoning, multimodality, long context,                Leblond, R., Eccles, T., Keeling, J., Gimeno, F., Lago,
+  and next generation agentic capabilities. arXiv preprint             A. D., Hubert, T., Choy, P., de Masson d’Autume, C.,
+  arXiv:2507.06261, 2025.                                              Babuschkin, I., Chen, X., Huang, P.-S., Welbl, J., Gowal,
+
+                                                                 9
+                         SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+  S., Cherepanov, A., Molloy, J., Mankowitz, D. J., Rob-            Zhang, Q., Lyu, F., Sun, Z., Wang, L., Zhang, W., Hua,
+  son, E. S., Kohli, P., de Freitas, N., Kavukcuoglu, K.,             W., Wu, H., Guo, Z., Wang, Y., Muennighoff, N., et al.
+  and Vinyals, O. Competition-level code generation with              A survey on test-time scaling in large language mod-
+  alphacode. arXiv preprint arXiv:2203.07814, 2022.                   els: What, how, where, and how well? arXiv preprint
+                                                                      arXiv:2503.24235, 2025b.
+Liu, J., Wang, K., Chen, Y., Peng, X., Chen, Z., Zhang,
+  L., and Lou, Y. Large language model-based agents                 Zhang, Y., Ruan, H., Fan, Z., and Roychoudhury, A. Au-
+  for software engineering: A survey. arXiv preprint                  tocoderover: Autonomous program improvement. In
+  arXiv:2409.02977, 2024.                                             Proceedings of the 33rd ACM SIGSOFT International
+                                                                      Symposium on Software Testing and Analysis, pp. 1592–
+Ma, Y., Li, Y., Dong, Y., Jiang, X., Cao, R., Chen, J.,               1604, 2024.
+ Huang, F., and Li, B. Thinking longer, not larger: En-
+ hancing software engineering agents via scaling test-time
+ compute, 2025. URL https://arxiv.org/abs/
+ 2503.23803.
+Son, G., Ko, H., Lee, H., Kim, Y., and Hong, S. Llm-as-
+  a-judge & reward model: What they can and cannot do.
+  arXiv preprint arXiv:2409.11239, 2024.
+Wang, X., Li, B., Song, Y., Xu, F. F., Tang, X., Zhuge, M.,
+ Pan, J., Song, Y., Li, B., Singh, J., Tran, H. H., Li, F.,
+ Ma, R., Zheng, M., Qian, B., Shao, Y., Muennighoff, N.,
+ Zhang, Y., Hui, B., Lin, J., Brennan, R., Peng, H., Ji, H.,
+ and Neubig, G. Openhands: An open platform for ai
+ software developers as generalist agents. arXiv preprint
+ arXiv:2407.16741, 2024.
+Xia, C. S. and Zhang, L. Automated program repair via
+  conversation: Fixing 162 out of 337 bugs for $0.42 each
+  using chatgpt. In Proceedings of the 33rd ACM SIG-
+  SOFT International Symposium on Software Testing and
+  Analysis, pp. 819–831, 2024.
+Xia, C. S., Deng, Y., Dunn, S., and Zhang, L. Agentless: De-
+  mystifying llm-based software engineering agents. arXiv
+  preprint arXiv:2407.01489, 2024.
+Xia, C. S., Wang, Z., Yang, Y., Wei, Y., and Zhang, L. Live-
+  swe-agent: Can software engineering agents self-evolve
+  on the fly? arXiv preprint arXiv:2511.13646, 2025.
+Yang, J., Jimenez, C. E., Wettig, A., Lieret, K., Yao,
+  S., Narasimhan, K., and Press, O. Swe-agent: Agent-
+  computer interfaces enable automated software engineer-
+  ing. Advances in Neural Information Processing Systems,
+  37:50528–50652, 2024.
+Zeng, G., Shen, M., Chen, D., Qi, Z., Das, S., Gutfreund,
+  D., Cox, D., Wornell, G., Lu, W., Hong, Z.-W., and Gan,
+  C. Satori-swe: Evolutionary test-time scaling for sample-
+  efficient software engineering, 2025. URL https://
+  arxiv.org/abs/2505.23604.
+Zhang, J., Hu, S., Lu, C., Lange, R., and Clune, J. Darwin
+  godel machine: Open-ended evolution of self-improving
+  agents, 2025a. URL https://arxiv.org/abs/
+  2505.22954.
+
+                                                               10
+                          SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+A. Appendix
+
+Algorithm 1 SWE-Replay
+Require: Issue Description D, Agent A, Budget N
+Ensure: Final Patch P ∗
+ 1: Initialize Trajectory Archive T ← ∅
+ 2: for i = 1 to N do
+ 3:    mode ← EXPLORE
+ 4:    if i > 1 then
+ 5:       mode ← Bernoulli(0.5) ? EXPLORE : EXPLOIT
+ 6:    end if
+ 7:    if mode = EXPLORE then
+ 8:       Sstart ← InitializeEnv(D)
+ 9:       τnew ← A.Run(Sstart , context = ∅)
+10:    else
+11:       sselected ← SelectStep(T )
+12:       Sresumed ← RestoreEnv(sselected )
+13:       Cresumed ← GetContext(sselected )
+14:       τsuf f ix ← A.Run(Sresumed , Cresumed )
+15:       τnew ← Concatenate(Cresumed , τsuf f ix )
+16:    end if
+17:    T ← T ∪ {τnew }
+18: end for
+19: Pcandidates ← {GetPatch(τ ) | τ ∈ T }
+20: Pvalid ← FilterTestFailures(Pcandidates )
+21: P ∗ ← MajorityVote(Pvalid )
+
+
+A.1. Implementation Details
+Following the default setting of mini-SWE-agent (Yang et al., 2024), we set a maximum step limit of 250 for Gemini-2.5-Pro
+and Gemini-3-Pro. For Devstral-Small-2, we set a maximum step limit of 128 to accelerate the experiments. We ignore
+the cost limit in our experiments to ensure that the agents have enough opportunities to explore the repositories without
+being affected by the external model pricing. Based on our experience, we set a temperature of 0.8 for Gemini-2.5-Pro
+and a temperature of 0.2 for Devstral-Small-2 and Gemini-3-Pro to achieve the best performance. This also gives us a
+chance to observe the performance of SWE-Replay under different levels of temperatures. We sample ten trajectories per
+problem during scaling for all the experiments on SWE-Bench Verified and SWE-Bench Multilingual. Due to the large size
+of SWE-Bench Pro, we sample five trajectories per problem on this benchmark.
+While we follow the Agentless (Xia et al., 2024) pipeline to select the final patch, we remove LLM-generated reproduction
+tests in the pipeline to remove any potential noise. So our final selection pipeline is: (1) run the regression tests for all the
+candidate patches, (2) filter out all the candidate patches with regression failures, and (3) select the final patch out of the
+remaining ones using majority voting.
+
+A.2. Benchmark Details
+The SWE-Bench Verified benchmark comprises 500 SWE tasks, where the objective is to modify a repository based on
+a provided description. These instances are human-validated to ensure that the problem descriptions contain sufficient
+information for a solution. To further test the agent on realistic, enterprise-level complexity, we also employ SWE-Bench Pro
+and SWE-Bench Multilingual. SWE-Bench Pro comprises 731 publicly available problems and differs from SWE-Bench
+Verified by presenting higher difficulty levels across a diverse range of repositories and programming languages. Similarly,
+SWE-Bench Multilingual is a benchmark of 300 software engineering tasks across 9 programming languages (JavaScript,
+TypeScript, Rust, Ruby, Go, C/C++, PHP, and Java).
+SWE-Bench Verified mini is a subset of SWE-Bench Verified that uses 50 instead of 500 data points, requires 5GB instead of
+130GB of storage, and has approximately the same distribution of performance, test pass rate, and difficulty as the original
+
+                                                               11
+                          SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+dataset. It includes the following problems from SWE-Bench Verified:
+
+   • django django-11790                        • django django-12304                        • sphinx-doc sphinx-8035
+   • django django-11815                        • django django-12308                        • sphinx-doc sphinx-8056
+   • django django-11848                        • django django-12325                        • sphinx-doc sphinx-8265
+   • django django-11880                        • django django-12406                        • sphinx-doc sphinx-8269
+   • django django-11885                        • django django-12708
+                                                                                             • sphinx-doc sphinx-8475
+   • django django-11951                        • django django-12713
+                                                                                             • sphinx-doc sphinx-8548
+   • django django-11964                        • django django-12774
+                                                                                             • sphinx-doc sphinx-8551
+   • django django-11999                        • django django-9296
+                                                                                             • sphinx-doc sphinx-8638
+   • django django-12039                        • sphinx-doc sphinx-10323
+                                                                                             • sphinx-doc sphinx-8721
+   • django django-12050                        • sphinx-doc sphinx-10435
+                                                                                             • sphinx-doc sphinx-9229
+   • django django-12143                        • sphinx-doc sphinx-10466
+                                                                                             • sphinx-doc sphinx-9230
+   • django django-12155                        • sphinx-doc sphinx-10673
+                                                                                             • sphinx-doc sphinx-9281
+   • django django-12193                        • sphinx-doc sphinx-11510
+   • django django-12209                        • sphinx-doc sphinx-7590                     • sphinx-doc sphinx-9320
+
+   • django django-12262                        • sphinx-doc sphinx-7748                     • sphinx-doc sphinx-9367
+
+   • django django-12273                        • sphinx-doc sphinx-7757                     • sphinx-doc sphinx-9461
+
+   • django django-12276                        • sphinx-doc sphinx-7985                     • sphinx-doc sphinx-9698
+
+
+A.3. Metric Details
+To evaluate computational efficiency, we record the cumulative number of input and output tokens across all ten trajectories
+for each problem. However, raw token counts fail to capture the practical benefits of prompt caching, an inference
+optimization that stores the processed states of repeated text sequences to reduce latency and cost.
+The branching mechanism of SWE-Replay, which resumes execution from intermediate steps, naturally yields substantial
+shared prefixes, thereby maximizing the utility of prompt caching. Although current commercial LLM backends (e.g.,
+Gemini-2.5-Pro, Gemini-3-Pro) support caching, their default implicit prompt caching policies do not always guarantee
+deterministic cost savings. Consequently, to provide a precise assessment of the cost reductions enabled by our method, we
+report the cost after enabling explicit prompt caching. Specifically, we store all the prior generations in the prompt cache
+during scaling and report the cost of input/output tokens from LLMs.
+
+A.4. Ablation Details for LLM-as-a-Judge Variant
+To replace the original step selection mechanism with LLM-as-a-Judge in SWE-Replay, we use the same LLM that the
+agent is using (i.e., Devstral-Small-2 in this experiment) to generate a quality score qi ∈ [0, 1] for each step si in the archive.
+Then, similar to §2.1.3, we assign sampling probabilities for each step as follows:
+
+                                                                        eqi
+                                               p(si ) = softmax(qi ) = P qj .                                                  (7)
+                                                                        je
+
+
+In our experiment, we use Devstral-Small-2 to estimate a quality score for each step based on the following prompt:
+
+
+                                                               12
+                          SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+  Quality estimate prompt for LLM-as-a-Judge
+  Your task is to evaluate the quality of a middle step generated by an AI
+   ,→ agent in a long trajectory. Your evaluation will focus on whether the
+   ,→ step was well-constructed, whether the resulting execution outcome is
+   ,→ relevant and useful for solving the problem at hand, and whether the
+   ,→ analysis in the step is appropriate and helpful.
+
+  Here is the full trajectory:
+  """
+  {trajectory}
+  """
+
+  Here is the step you need to evaluate:
+  """
+  {step}
+  """
+
+  On the scale of 0 to 1 with a scale of 0.01, where 0 is extremely bad and 1
+   ,→ is extremely good, rate the quality of this step in the format of "score:
+   ,→ ".
+
+        Figure 8. Prompt for Devstral-Small-2 to estimate the quality score for each step in the mini-SWE-agent trajectories.
+
+A.5. Effectiveness of File-Level Abstraction
+We evaluate different levels of granularity for the abstract representation of steps (§2.1.2): (1) Line: the set of all raw
+observations before the step; (2) Method: the set of all explored methods before the step; and (3) File: the set of all explored
+repository files before the step. As shown in Table 5, the file-level abstraction yields the highest resolve rate (60.0%) and the
+lowest cost ($1.52). In contrast, both method-level and line-level abstraction perform worse than file-level. This suggests that
+line-level and method-level representations are too granular and sparse, leading to fragmented groups that hinder effective
+reuse. File-level abstraction offers the optimal balance, grouping semantically related steps to maximize the benefits of
+exploration-exploitation.
+
+                                         Table 5. Ablation on different step representations.
+
+                                    Abstraction Level      % Resolved ↑       Avg. Cost ($) ↓
+                                          Line                  58.0%                1.58
+                                         Method                 60.0%                1.57
+                                            File                60.0%                1.52
+
+A.6. Impact of Reasoning Intensity Representation
+We verify our design choice for representing reasoning intensity (§2.1.3) by comparing two variants: using the raw length of
+reasoning content and our proposed method, which uses the number of reasoning paragraphs. As shown in Table 6, using
+the number of paragraphs yields the largest performance gains (60.0%) while minimizing cost ($1.52). This suggests that
+raw length is a noisy proxy for reasoning quality. In contrast, paragraph count serves as a lightweight yet accurate heuristic
+for identifying reasoning-intensive steps that are worthy of replay.
+
+                                 Table 6. Ablation on different reasoning intensity representations.
+
+                                  Reasoning Intensity       % Resolved ↑       Avg. Cost ($) ↓
+                                         Length                 58.0%                 1.55
+                                      # Paragraphs              60.0%                 1.52
+
+
+                                                                 13
+                        SWE-Replay : Efficient Test-Time Scaling for Software Engineering Agents
+
+A.7. Impact of Softmax Normalization
+SWE-Replay utilizes a normalized probability distribution to balance exploration and exploitation during step selection.
+                                                                                 vi
+We compare two normalization techniques: Unit Sum ( Pvivi ) and Softmax ( Pe evi ). In the context of our step selection
+mechanism, Unit Sum tends to produce a sharper distribution that may prematurely converge on specific steps. In contrast,
+Softmax produces a flatter distribution that better preserves diversity. As shown in Table 7, replacing Softmax with Unit
+Sum results in a marked reduction in both performance (56.0% vs. 60.0%) and efficiency ($1.63 vs. $1.52), confirming that
+Softmax normalization is critical for maintaining an effective diversity of sampling candidates.
+
+                                Table 7. Ablation on normalization methods for step selection.
+
+                                  Normalization      % Resolved ↑      Avg. Cost ($) ↓
+                                    Unit Sum             56.0%                1.63
+                                     Softmax             60.0%                1.52
+
+
+
+
+                                                             14
+

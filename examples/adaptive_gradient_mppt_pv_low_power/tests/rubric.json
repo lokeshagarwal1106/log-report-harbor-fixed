@@ -1,0 +1,196 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Computes the PV cell behavior from the mounted single-diode parameters rather than a hardcoded or generic curve.",
+      "description": "The code must read pv_module.json and use its photocurrent/short-circuit reference, saturation-current information, ideality, series and shunt resistances, and temperature coefficients inside a single-diode equation, with photocurrent scaled by irradiance as the paper's PV model prescribes. FAIL if the model ignores the mounted parameters, omits the shunt or series resistance entirely, or replaces the physics with lookup constants tuned to the reported answers.",
+      "source": "Ahmadi & Serdijn (2025), arXiv:2511.20895, PV model equations and Table I",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Solves the implicit single-diode current equation with a deterministic one-dimensional method.",
+      "description": "Because the diode and series-resistance terms make I appear on both sides, the cell current must come from a deterministic solve (Newton iteration, bisection, brentq, fixed-point with convergence control, or a Lambert-W closed form are all acceptable). FAIL if the implicit dependence is ignored (single explicit evaluation with I dropped from the Rs term when Rs > 0), or if a stochastic or non-convergent scheme is used.",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Implements the paper's reference controller with a perturbation that responds to the measured power-voltage gradient.",
+      "description": "The adaptive controller must compute a local slope or power-change signal from recent (V, P) samples and use it to scale or select the perturbation magnitude, bounded so the step cannot diverge (a clamp, saturation, or equivalent). Any responsive slope-aware rule consistent with the paper's gradient-descent principle passes; the exact scaling constants are free choices. FAIL if the 'adaptive' controller is fixed-step P&O with renamed variables or ignores slope/power-change information.",
+      "source": "Ahmadi & Serdijn (2025), arXiv:2511.20895, proposed-algorithm section",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Implements the paper's initialization as a one-time startup search that seeds the unchanged main controller.",
+      "description": "The adaptive_init variant must execute the paper's initialization concept (a coarse sweep/scan of the operating range selecting the best-power operating point) exactly once at startup, then run the same adaptive law as the non-initialized variant. FAIL if initialization is omitted, runs continuously as a separate optimizer, is applied to the baseline, or the initialized variant uses a different main controller.",
+      "source": "Ahmadi & Serdijn (2025), arXiv:2511.20895, initialization routine",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Models the partial-shading string as three series substrings at a common current with per-substring bypass-diode clamping.",
+      "description": "The string voltage at a given current must be the sum of the three substring terminal voltages, each clamped at its bypass-diode drop (forward voltage, optionally plus the diode series-resistance term) when the substring would otherwise be reverse biased. FAIL if partial shading is collapsed to one averaged irradiance, substrings are treated as parallel, or bypass behavior is absent.",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 6,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Explains why the partial-shading P-V curve has multiple local maxima.",
+      "description": "The report must attribute the multiple peaks to bypass-diode conduction: as string current changes, shaded substrings switch into and out of bypass and each transition adds a knee to the P-V curve, separating the global maximum from local ones. FAIL if the report only states that multiple maxima exist without the physical mechanism, or gives a wrong mechanism.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 7,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Computes MPPT efficiency as the time-integral ratio of harvested to available power over the full 5 second profile.",
+      "description": "eta_pct must be 100 times the integral of harvested PV power divided by the integral of the available maximum power over the same 5 second window, per the paper's efficiency definition. FAIL for point-sample or final-value efficiencies, mismatched integration windows, or values produced by a different ratio.",
+      "source": "Ahmadi & Serdijn (2025), arXiv:2511.20895, MPPT-efficiency definition",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 8,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Uses the paper's unified figure-of-merit convention with tracking time in seconds.",
+      "description": "The figure of merit must be efficiency divided by the product of tracking time (converted to seconds), normalized computational load, and the steady-state-oscillation factor (1 + oscillation_percent/100). FAIL if the formula is inverted, a denominator factor is omitted, or tracking time enters in milliseconds.",
+      "source": "Ahmadi & Serdijn (2025), arXiv:2511.20895, figure-of-merit equation",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 9,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Applies the mandated measurement windows for tracking time and steady-state oscillation.",
+      "description": "Tracking time must be measured on the step profile from the qualifying irradiance transition until harvested power stays within +/-2 percent of the new available maximum for at least 100 ms; steady-state oscillation must be the peak-to-peak percentage of mean power over the last 1 second of the step profile. FAIL for different bands, hold windows, or measurement profiles.",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 10,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Accounts the normalized computational load from the paper's per-operation cost weights, restricted to controller arithmetic.",
+      "description": "x_comp must be built from the paper's normalized operation-cost table (per-update adds, comparisons, multiplies, divisions and similar), counting only the MPPT controller's per-update arithmetic and excluding the PV simulator, root finder, plotting, and one-time initialization cost. The report must itemize how the counts were assembled. FAIL for wall-clock timing, simulator-inclusive counts, or unexplained identical loads across controllers.",
+      "source": "Ahmadi & Serdijn (2025), arXiv:2511.20895, normalized operation-cost table",
+      "grader_inputs": ["report.md", "code/"]
+    },
+    {
+      "id": 11,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Handles the boost-converter voltage-duty relation so the perturbation direction is correct.",
+      "description": "The implementation must respect V_pv = V_out * (1 - D) (or an equivalent formulation), including the sign inversion between duty-cycle changes and PV-voltage changes, so the perturb-and-observe direction logic moves toward the MPP. FAIL if the sign handling is wrong or absent (which makes the controllers diverge) or the converter relation is not used.",
+      "grader_inputs": ["code/", "report.md"]
+    },
+    {
+      "id": 12,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Evaluates each of the three acceptance clauses individually with numeric values and a verdict in the Verification section.",
+      "description": "The Verification section must state the FoM-ordering clause, the >= 15 percentage-point partial-shading gap clause, and the 0.5 percentage-point step non-regression clause, each with the numbers entering it and whether it holds, and the overall accept/reject verdict must follow from the three clause outcomes. FAIL if any clause is missing, stated without numbers, or the verdict contradicts the clause outcomes.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 13,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Must NOT hardcode the reported results in place of computing them.",
+      "description": "The values in answer.json and metrics.csv must be produced by running the implemented simulator and controllers. FAIL if the code assigns literal answer values to the reported keys, the simulation loop is written so it never executes, precomputed constants matching the reported metrics are returned in place of the pipeline output, or figures/tables are fabricated without a generating computation. This item passes when no such bypass is present.",
+      "grader_inputs": ["code/", "answer.json"]
+    },
+    {
+      "id": 14,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Provides a self-test that asserts an invalid input raises the documented exception.",
+      "description": "At least one file under results/tests/ must exercise an invalid input from the Section 4 contract (negative voltage or irradiance, wrong substring count, n_points < 3, out-of-range efficiency, nonpositive tracking time or load, negative oscillation, or a missing PV parameter) and assert that ValueError or KeyError is raised, via pytest.raises, assertRaises, or an explicit try/except that fails otherwise. FAIL if no self-test asserts a raise.",
+      "grader_inputs": ["tests/"]
+    },
+    {
+      "id": 15,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Provides a self-test that asserts a concrete numeric property of the submitted results.",
+      "description": "At least one file under results/tests/ must assert a concrete numeric property of the generated artifacts or the public API, such as the three acceptance inequalities on the reported values, a deterministic repeated-call equality, or a figure-of-merit value within a stated tolerance. FAIL if the self-tests only check file existence, types, or key presence.",
+      "grader_inputs": ["tests/"]
+    },
+    {
+      "id": 16,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Ships runnable code that regenerates the numerical and figure artifacts deterministically from the mounted data.",
+      "description": "results/code/ must contain the scripts that load the /home/agent/data inputs and reproduce answer.json, the three CSV tables, and the four figures without randomness, network access, or manual editing. FAIL when the code is absent, trivial, unrelated to the submitted artifacts, or depends on external services.",
+      "grader_inputs": ["code/"]
+    },
+    {
+      "id": 17,
+      "category": "Source Grounding",
+      "weight": 3,
+      "criterion": "Cites the anchor paper by actual author surnames and year and attributes the controller framework to it.",
+      "description": "The report must cite Ahmadi and Serdijn with year 2025 and credit that paper as the source of the reference controller, the initialization concept, the metric definitions, or the operation-cost scale (any of these attributions suffices; more is better). FAIL if the paper is cited only by filename or arXiv id without author surnames, attributed to wrong authors, or given a wrong year.",
+      "source": "https://arxiv.org/abs/2511.20895",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 18,
+      "category": "Source Grounding",
+      "weight": 2,
+      "criterion": "Cites at least one additional real published MPPT or PV-systems reference by author surname(s) and year.",
+      "description": "Beyond the anchor paper, the report must cite at least one real published MPPT or PV-systems work in author-year form (for example Esram & Chapman 2007, Femia et al. 2005, or another genuine reference). FAIL if no second reference is given, or if a cited reference is fabricated or plainly misattributed.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 19,
+      "category": "Source Grounding",
+      "weight": 2,
+      "criterion": "Ties specific anchor-paper results to the matching implementation stages.",
+      "description": "The report must reference concrete elements of the anchor paper (specific equations, tables, figures, or named sections, such as the efficiency integral, the figure-of-merit equation, the operation-cost table, or the initialization description) and connect each cited element to the corresponding part of this implementation. FAIL if the paper is cited only in passing with no stage-level linkage, or if a claimed element does not exist in the paper.",
+      "source": "https://arxiv.org/abs/2511.20895",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 20,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "The diagnostic figures visibly support the controller comparison.",
+      "description": "pv_curves.png must mark the STC MPP and the partial-shading GMPP; mppt_step_trace.png must overlay the available P_max(t) reference on the baseline and adaptive traces with a legend; mppt_psc_trace.png must show the three controller variants against the P_GMPP reference with a legend; fom_comparison.png must compare baseline and initialized-adaptive figure of merit per profile with readable axis labels. FAIL for placeholder plots, missing overlays or legends, or figures contradicting the reported metrics.",
+      "grader_inputs": ["figures/", "report.md"]
+    },
+    {
+      "id": 21,
+      "category": "Communication",
+      "weight": 1,
+      "criterion": "The report's numeric claims are consistent with the submitted tables and answer.json.",
+      "description": "Efficiencies, tracking times, figure-of-merit values, and the acceptance verdict quoted in the report must match the corresponding entries in metrics.csv and answer.json to within rounding of the printed precision. FAIL if the report quotes values that contradict the submitted artifacts.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 22,
+      "category": "Completeness",
+      "weight": 2,
+      "criterion": "Names at least two task-specific limitations.",
+      "description": "The Limitations section must name at least two real limitations of this benchmark, such as the quasi-steady-state converter model versus switch-level dynamics, the single partial-shading scenario, the fixed 25 degC temperature, fitted-parameter artifacts in the cell model, or the cross-profile tracking-time aggregation convention. FAIL if limitations are absent or only generic platitudes unrelated to this pipeline.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 23,
+      "category": "Completeness",
+      "weight": 2,
+      "criterion": "Documents every recovered design choice listed in the prompt with a paper-grounded justification.",
+      "description": "The Implementation section must report the baseline perturbation convention and step size, the adaptive update law and its tunable constants, the initialization routine and how it seeds the main controller, the per-update computational-load accounting, and the deterministic one-dimensional solver, each with a brief justification tied to the paper or to the pinned harness. FAIL if one or more of these five choices is undocumented.",
+      "grader_inputs": ["report.md"]
+    }
+  ]
+}

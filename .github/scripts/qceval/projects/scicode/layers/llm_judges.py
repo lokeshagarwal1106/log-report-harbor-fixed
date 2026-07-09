@@ -41,7 +41,7 @@ _INSTRUCTION_CRITICAL = {
 def instruction_quality(ctx: Context) -> LayerResult:
     """Full instruction QC: the 19-dimension SciCode rubric (data alignment, framing,
     deliverable contract, leakage, determinism, consistency, scope, novelty, ...),
-    grounded in instruction.md + task.toml + browsing_sources + the data inventory."""
+    grounded in instruction.md + task.toml + README.md + the data inventory."""
     prompt = _prompt(ctx, "instruction/default.md")
     if prompt is None:
         return skip("no instruction prompt")
@@ -51,7 +51,7 @@ def instruction_quality(ctx: Context) -> LayerResult:
         targets={
             "instruction": ctx.task.instruction,
             "task_toml": ctx.task.toml_text,
-            "browsing_sources": ctx.task.text("browsing_sources.md"),
+            "readme": ctx.task.text("README.md"),
             "data_inventory": ctx.task.data_inventory(),
         },
         dimensions=_INSTRUCTION_DIMS,
@@ -60,9 +60,14 @@ def instruction_quality(ctx: Context) -> LayerResult:
     )
 
 
-@layer(phase="llm", blocking=True)
+@layer(phase="llm", blocking=True,
+       task_types={"code_generation", "end_to_end", "hypothesis_validation",
+                   "tool_orchestration"})
 def source_suitability(ctx: Context) -> LayerResult:
-    """The source (paper/dataset/repo/expert) is suitable and in policy."""
+    """The source (paper/dataset/repo/expert) is suitable and in policy. Scoped to
+    the method-reproduction types: its single-paper suitability/novelty dimensions
+    do not fit literature_synthesis (multi-paper), error_diagnosis, or
+    result_interpretation, whose sourcing is covered by their own static layers."""
     stype = None
     if ctx.adapter is not None and hasattr(ctx.adapter, "classify_source_type"):
         try:
@@ -78,7 +83,7 @@ def source_suitability(ctx: Context) -> LayerResult:
         prompt=prompt,
         targets={
             "instruction": ctx.task.instruction,
-            "browsing_sources": ctx.task.text("browsing_sources.md"),
+            "readme": ctx.task.text("README.md"),
             "data_inventory": ctx.task.data_inventory(),
         },
         dimensions=["suitability", "novelty", "in_policy"],
@@ -110,21 +115,63 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
     prompt = _prompt(ctx, "verifier/default.md")
     if prompt is None:
         return skip("no verifier prompt")
-    tests = {p.name: p.read_text(encoding="utf-8", errors="ignore")[:8000]
-             for p in ctx.task.files("tests/*.py", "tests/*.sh")}
+    # The verifier judges the task-authored checkers (coverage, tolerances,
+    # discrimination), so it needs them whole (real check_programmatic.py is
+    # 25-45 KB); the old 8 KB cut left it judging a fragment. Skip llm_judge.py:
+    # it is the canonical byte-identical judge, not something this layer assesses.
+    tests = {p.name: p.read_text(encoding="utf-8", errors="ignore")[:50000]
+             for p in ctx.task.files("tests/*.py", "tests/*.sh")
+             if p.name != "llm_judge.py"}
     return llm_judge(
         ctx,
         prompt=prompt,
         targets={
             "instruction": ctx.task.instruction,
             "task_toml": ctx.task.toml_text,
-            "golden_solution": (ctx.task.text("golden_solution.md") or "")[:8000] or None,
+            "golden_report": (ctx.task.text("solution/report.md") or "")[:60000] or None,
             "answer_json": ctx.task.text("solution/answer.json"),
             "tests": tests,
             "rubric": ctx.task.rubric,
         },
         dimensions=_VERIFIER_DIMS,
         critical=_VERIFIER_CRITICAL,
+        pass_at=7,
+    )
+
+
+# Static rubric-quality dimensions in prompts/rubric/default.md. These fold the
+# rubric-pipeline's pre-eval stages (destack, validity, graderability, dedup,
+# overfit_check) in as detect-and-flag QC checks. Critical (below pass_at=7
+# rejects): valid_and_golden_passes, deterministic_gradability.
+_RUBRIC_QUALITY_DIMS = [
+    "atomicity", "valid_and_golden_passes", "deterministic_gradability",
+    "no_redundant_criteria", "no_overfit_criteria", "weight_calibration",
+]
+_RUBRIC_QUALITY_CRITICAL = {"valid_and_golden_passes", "deterministic_gradability"}
+
+
+@layer(phase="llm", blocking=True)
+def rubric_quality(ctx: Context) -> LayerResult:
+    """Static QC of tests/rubric.json: each criterion atomic, valid against the
+    spec and satisfied by the golden, deterministically gradable, non-redundant,
+    not overfit to one implementation, and sensibly weighted. Does NOT do the
+    data-driven weight calibration that needs eval trajectories."""
+    if not ctx.task.rubric:
+        return skip("no rubric to QC")
+    prompt = _prompt(ctx, "rubric/default.md")
+    if prompt is None:
+        return skip("no rubric prompt")
+    return llm_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "rubric": ctx.task.rubric,
+            "golden_report": (ctx.task.text("solution/report.md") or "")[:60000] or None,
+            "answer_json": ctx.task.text("solution/answer.json"),
+        },
+        dimensions=_RUBRIC_QUALITY_DIMS,
+        critical=_RUBRIC_QUALITY_CRITICAL,
         pass_at=7,
     )
 
@@ -164,7 +211,7 @@ def solution_trajectory_match(ctx: Context) -> LayerResult:
 def instruction_captures_novelty(ctx: Context) -> LayerResult:
     """The instruction's central task must be the paper's NOVEL contribution, not a
     sub-problem or a standard technique the paper merely uses. Judged against the
-    reviewer-only provenance (browsing_sources.md + golden_solution.md). Restricted to
+    reviewer-only provenance (README.md). Restricted to
     task types where reproducing the paper's method is the goal."""
     t = ctx.task
     # Novelty only applies to paper/repo-sourced tasks. Expert-designed synthetic
@@ -178,10 +225,9 @@ def instruction_captures_novelty(ctx: Context) -> LayerResult:
             stype = None
     if stype in ("dataset", "expert"):
         return skip(f"source type {stype!r} has no source paper; novelty not applicable")
-    bs = t.text("browsing_sources.md")
-    gs = t.text("golden_solution.md")
-    if not (bs or gs):
-        return skip("no provenance (browsing_sources/golden_solution) to judge novelty against")
+    readme = t.text("README.md")
+    if not readme:
+        return skip("no provenance (README.md) to judge novelty against")
     prompt = _prompt(ctx, "novelty.md")
     if prompt is None:
         return skip("no novelty prompt")
@@ -190,8 +236,7 @@ def instruction_captures_novelty(ctx: Context) -> LayerResult:
         prompt=prompt,
         targets={
             "instruction": t.instruction,
-            "browsing_sources": bs,
-            "golden_solution": (gs or "")[:12000],
+            "readme": readme[:12000],
             "papers": t.data_inventory(),
         },
         dimensions=["targets_central_novelty", "not_peripheral_subproblem",

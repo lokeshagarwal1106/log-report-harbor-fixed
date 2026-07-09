@@ -107,7 +107,8 @@ jobs:
           set -euo pipefail
           TASK=$(gh pr diff "$PR" --repo "$REPO" --name-only \
             | grep '^tasks/' | grep -v '^tasks/_template/' \
-            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u | head -1 || true)
+            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u \
+            | while read -r t; do [ -d "$t" ] && echo "$t"; done | head -1 || true)
           echo "task=$TASK" >> "$GITHUB_OUTPUT"
           # Which downstream stages are still expected to (re)run for this change:
           # the chain is Auto QC -> Eval Baseline -> Rubric Pipeline, so a successful
