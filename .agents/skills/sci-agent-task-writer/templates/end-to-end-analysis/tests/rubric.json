@@ -28,7 +28,7 @@
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Trajectory shows the pipeline was actually executed on /home/agent/data and its outputs observed before the report was written.",
-      "description": "Check trajectory.jsonl for pipeline runs whose output the agent inspected. Do not award if results appear in the report without a producing run."
+      "description": "Check trajectory.json for pipeline runs whose output the agent inspected. Do not award if results appear in the report without a producing run."
     },
     {
       "id": 5,

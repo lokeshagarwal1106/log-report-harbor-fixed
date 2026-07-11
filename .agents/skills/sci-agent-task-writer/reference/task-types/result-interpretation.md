@@ -82,6 +82,7 @@ Inside `/home/agent/results/`:
 * Asking the agent to build the primary study from raw data → that's **End-to-end Analysis**
 * Generic "discuss limitations" without tying to specific results
 * Literature search or multi-paper synthesis
+* Negative warnings ("do not merely summarize the results"). State the required interpretation behavior positively; negative phrasing implies the shallow behavior is the default
 
 ## answer.json — keep it small
 
@@ -113,7 +114,7 @@ Use controlled vocabularies for verdicts. Give numeric values clear units and to
 
 ## Reviewer notes (README.md)
 
-The previous layout had a separate golden_solution.md; it is merged away. solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
+solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
 
 1. Study framing: what result is being interpreted and why it matters
 2. Artifact inventory: which tables, figures, model outputs, or source notes matter

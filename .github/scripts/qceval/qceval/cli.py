@@ -85,7 +85,7 @@ def main(argv=None) -> int:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--project")
     common.add_argument("--json", action="store_true")
-    common.add_argument("--model", help="LLM judge model (default gpt-5.4; claude* uses Anthropic)")
+    common.add_argument("--model", help="LLM judge model (default gpt-5.6-terra; claude* uses Anthropic)")
     common.add_argument("--fallback", help="fallback LLM model if the primary fails")
     common.add_argument("--phase", nargs="*",
                         help="run only these phases (static/llm/docker/harness/post/corpus)")

@@ -81,6 +81,7 @@ Inside `/home/agent/results/`:
 * The full analysis recipe (every threshold, every figure panel)
 * Asking the agent to invent the hypothesis
 * Only a written proposal with no executed evidence
+* Negative warnings ("do not merely summarize the paper"). State the required validation behavior positively; negative phrasing implies the shallow behavior is the default
 
 ## design.md — the pre-registration
 
@@ -124,7 +125,7 @@ Use controlled vocabularies for verdicts and sensitivity impacts. Do not build e
 
 ## Reviewer notes (README.md)
 
-The previous layout had a separate golden_solution.md; it is merged away. solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
+solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
 
 1. Hypothesis framing: the stated hypothesis and what would count as evidence
 2. Validation design rationale: variables, controls, comparison groups, metric, decision rule

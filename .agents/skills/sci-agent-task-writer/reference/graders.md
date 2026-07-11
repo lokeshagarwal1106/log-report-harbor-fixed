@@ -1,13 +1,22 @@
 # Writing the graders (tests/)
 
 Every task ships its graders in `tests/`. At grade time the verifier container
-has `/tests/` (read-only), the agent's `/home/agent/results/`, the trajectory
-log, and `/home/agent/data/` (read-only, the same `environment/data/` the agent
+has `/tests/` (read-only), the agent's `/home/agent/results/`, the agent's ATIF
+trajectory at `/logs/agent/trajectory.json` (written by Harbor before the
+verifier runs; the agent's raw session logs are under `/logs/agent/sessions/`),
+and `/home/agent/data/` (read-only, the same `environment/data/` the agent
 saw). It does NOT contain task.toml, README.md, or solution/, so any golden value
 a checker compares against must be baked into the checker itself, produced by
 running solve.py; never type expected values by hand. A checker MAY read the
 task's input data from `/home/agent/data/` (e.g. to recompute an expected value
 or rerun the agent's code against it).
+
+To grade a trajectory-aware rubric item, wire the trajectory into `judge_config.json`
+as a `text_deliverables` entry with `"path": "/logs/agent/trajectory.json"`,
+`"trajectory": true`, and `"optional": true`. The `trajectory: true` flag makes the
+judge parse the ATIF log (object with a `steps` array), compact each event, and
+truncate head+tail so a long run's start and end both reach the judge. Without that
+entry the trajectory rubric items have no evidence and fail closed.
 
 ## Files
 
@@ -72,3 +81,5 @@ the task. Before submitting, verify every rule:
 - Sanity-check both directions before submitting: the golden solution scores
   full marks, and a degenerate submission (empty results, copied prompt
   examples) scores near zero.
+
+To run the verifier end-to-end on your machine before pushing, see `reference/local-testing.md`.

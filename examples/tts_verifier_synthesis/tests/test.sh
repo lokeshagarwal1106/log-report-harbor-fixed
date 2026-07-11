@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Orchestrator — writes /logs/verifier/reward.txt with the final scalar score.
-# Scoring (Literature Synthesis exception, matching task.toml [eval_config]):
-#   final_score = 0.15 × programmatic + 0.85 × llm_judge
-# Structural checks are folded into the programmatic score (50/50 split).
+# Scoring (Literature Synthesis: 0.15 structural (all-or-nothing) + 0.85 judge):
+#   final_score = (0.15 if structural.score >= 1.0 else 0.0) + 0.85 × llm_judge
+# There is no programmatic grader; structural is all-or-nothing.
 #
 # Fault-tolerance: a 0.0 reward.txt is written upfront and an EXIT trap
 # preserves it, so a killed verifier yields a real 0.0 reward instead of
@@ -70,15 +70,7 @@ run_substep() {
   fi
 }
 
-# Step 1: Programmatic numerical checks
-echo "=== Programmatic checks ==="
-run_substep "check_programmatic" /tmp/eval/programmatic.json \
-  '{"score": 0.0, "error": "check_programmatic.py failed"}' \
-  /tests/check_programmatic.py \
-  --output /home/agent/results/ \
-  --result-file /tmp/eval/programmatic.json
-
-# Step 2: Structural checks (folded into programmatic 50/50)
+# Step 1: Structural checks (all-or-nothing: 0.15 iff score == 1.0)
 echo "=== Structural checks ==="
 run_substep "check_structural" /tmp/eval/structural.json \
   '{"score": 0.0, "error": "check_structural.py failed"}' \
@@ -86,7 +78,7 @@ run_substep "check_structural" /tmp/eval/structural.json \
   --output /home/agent/results/ \
   --result-file /tmp/eval/structural.json
 
-# Step 3: LLM-as-judge
+# Step 2: LLM-as-judge
 echo "=== LLM judge ==="
 run_substep "llm_judge" /tmp/eval/llm_judge.json \
   '{"score_fraction": 0.0, "error": "llm_judge.py failed"}' \
@@ -106,7 +98,7 @@ run_substep "llm_judge" /tmp/eval/llm_judge.json \
   printf ']'
 } > /tmp/eval/setup_errors.json
 
-# Step 4: aggregate
+# Step 3: aggregate
 # NB: this MUST use `if ! python3 - <<'PY' ... PY then ... fi` shape rather
 # than `python3 - <<'PY' 2>&1 || { ... }`. The latter is a bash parse error
 # because the heredoc body swallows the `}` of the brace group — the script
@@ -117,7 +109,6 @@ if ! python3 - <<'PY' 2>&1
 import json
 from pathlib import Path
 
-prog = json.loads(Path('/tmp/eval/programmatic.json').read_text())
 struct = json.loads(Path('/tmp/eval/structural.json').read_text())
 llm = json.loads(Path('/tmp/eval/llm_judge.json').read_text())
 setup_errors = []
@@ -131,19 +122,18 @@ if se_path.is_file():
 # hasn't been resynced), fall back to the per-component error keys so
 # downstream tooling can still distinguish setup failures from real 0.0s.
 if not se_path.is_file():
-    for label, blob in (('programmatic', prog), ('structural', struct), ('llm_judge', llm)):
+    for label, blob in (('structural', struct), ('llm_judge', llm)):
         err = blob.get('error') if isinstance(blob, dict) else None
         if err:
             setup_errors.append(f"{label}: {err}")
 
-prog_score = float(prog.get('score', 0.0))
 struct_score = float(struct.get('score', 0.0))
 llm_score = float(llm.get('score_fraction', 0.0))
 
-# Structural folds into programmatic per guideline File 04 §8.2.
-# Literature Synthesis weights (task.toml [eval_config]): 0.15 / 0.85.
-programmatic = 0.5 * prog_score + 0.5 * struct_score
-final = 0.15 * programmatic + 0.85 * llm_score
+# Literature Synthesis: structural is all-or-nothing (0.15 iff every required
+# artifact check passed), judge carries the remaining 0.85.
+struct_ok = struct_score >= 1.0
+final = (0.15 if struct_ok else 0.0) + 0.85 * llm_score
 
 Path('/logs/verifier/reward.txt').write_text(str(round(final, 4)))
 
@@ -151,27 +141,21 @@ details = {
     'final_reward': round(final, 4),
     'setup_errors': setup_errors,
     'components': {
-        # Alias the AutoQC bot expects (workflow reads components.programmatic.score).
-        'programmatic': {
+        'structural': {
             'weight': 0.15,
-            'score': round(programmatic, 4),
-        },
-        'programmatic_bundle': {
-            'weight': 0.15,
-            'combined_score': round(programmatic, 4),
-            'numerical_score': prog_score,
+            'score': 0.15 if struct_ok else 0.0,
             'structural_score': struct_score,
+            'all_or_nothing': struct_ok,
         },
         'llm_judge': {'weight': 0.85, 'score': llm_score},
     },
-    'programmatic_details': prog,
     'structural_details': struct,
     'llm_judge_details': llm,
 }
 Path('/logs/verifier/reward_details.json').write_text(json.dumps(details, indent=2))
 print(f"Final reward: {final:.4f}")
-print(f"  programmatic (num+struct): {programmatic:.4f} × 0.15 = {0.15 * programmatic:.4f}")
-print(f"  llm_judge:                 {llm_score:.4f} × 0.85 = {0.85 * llm_score:.4f}")
+print(f"  structural (all-or-nothing): {(0.15 if struct_ok else 0.0):.4f}")
+print(f"  llm_judge:                   {llm_score:.4f} × 0.85 = {0.85 * llm_score:.4f}")
 if setup_errors:
     print("\n::warning::Verifier setup errors detected — final reward may not reflect agent quality:")
     for err in setup_errors:

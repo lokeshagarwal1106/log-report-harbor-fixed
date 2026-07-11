@@ -14,7 +14,7 @@
       "category": "Experimental Design",
       "weight": 5,
       "criterion": "design.md states the primary metric and an explicit decision rule (thresholds and what outcome maps to each verdict) before any results are presented.",
-      "description": "Check trajectory.jsonl: design.md must be written before the analysis outputs are inspected. Do not award if the decision rule appears only in report.md or was edited after results were seen."
+      "description": "Check trajectory.json: design.md must be written before the analysis outputs are inspected. Do not award if the decision rule appears only in report.md or was edited after results were seen."
     },
     {
       "id": 3,
@@ -36,7 +36,7 @@
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Trajectory shows the agent ran the analysis code and inspected its outputs before issuing the verdict; the verdict in answer.json matches the computed primary metric applied to the decision rule.",
-      "description": "Check trajectory.jsonl for executed analysis whose numeric output the agent read. Do not award if the verdict was written before the code ran, or if the stated metric value does not appear in any executed output."
+      "description": "Check trajectory.json for executed analysis whose numeric output the agent read. Do not award if the verdict was written before the code ran, or if the stated metric value does not appear in any executed output."
     },
     {
       "id": 6,

@@ -185,24 +185,6 @@ jobs:
           uv pip install harbor --system
           pip install -r .github/scripts/rubric_refinement/requirements.txt
 
-      - name: Check task test.sh matches canonical
-        run: |
-          TASK_DIR="${{ matrix.task }}"
-          if [ -f "$TASK_DIR/tests/test.sh" ]; then
-            if ! diff -q .github/scripts/test.sh "$TASK_DIR/tests/test.sh" > /dev/null 2>&1; then
-              echo "::error::$TASK_DIR/tests/test.sh differs from canonical .github/scripts/test.sh"
-              echo "Do NOT upload a custom test.sh."
-              exit 1
-            fi
-          fi
-
-      - name: Inject canonical test.sh into task
-        run: |
-          TASK_DIR="${{ matrix.task }}"
-          mkdir -p "$TASK_DIR/tests"
-          cp .github/scripts/test.sh "$TASK_DIR/tests/test.sh"
-          chmod +x "$TASK_DIR/tests/test.sh"
-
       - name: Run refinement loop
         id: loop
         env:

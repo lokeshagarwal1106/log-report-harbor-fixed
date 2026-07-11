@@ -13,8 +13,8 @@ module on held-out inputs:
      T < 0, and T not an integer multiple of dt each raise ValueError.
   5. Compare the six golden values from solution/answer.json against the
      agent's results/answer.json. Matrix keys are checked element-wise within
-     --tolerance (default 5%, rtol=tol) with partial credit; the scalar Q is
-     checked at Q_RTOL = 0.01; n_stable_modes must match exactly.
+     MATRIX_RTOL (5%) with partial credit; the scalar Q is checked at
+     Q_RTOL = 0.01; n_stable_modes must match exactly.
 
 Reference values are INLINED from the golden artifacts and never imported
 from solve.py. The structural gates (file existence, schema, types) are
@@ -22,7 +22,6 @@ owned by check_structural.py; this script grades correctness.
 
 CLI:
     python3 check_programmatic.py --output <results_dir> --result-file <out>
-        [--reference <path>] [--tolerance <float>]
 """
 
 from __future__ import annotations
@@ -105,12 +104,16 @@ CALLABLE_NAME = "projected_tensorial_mkct_expectation_value"
 REQUIRED_KEYS = ("K1_0", "K2_0", "n_stable_modes", "K1_final", "C_final", "Q")
 EXPECTED_CALLABLE_PARAMS = 7  # (omega1, omega2, omega3, dt, T, A, sigma0)
 
+# Matrix keys are compared at MATRIX_RTOL, the 5% relative tolerance stated in
+# instruction.md §4 (test.sh passes no tolerance; this constant is the operative value).
+MATRIX_RTOL: float = 0.05
+
 # Q is the scalar observable that pins the paper's headline contribution
 # (projection-based stabilization). The matrix gates K1_final and C_final at
-# rtol = --tolerance reject the no-projection baseline; Q at the default 5%
-# tolerance does not (the no-projection baseline lands 1.9% off). Tighten Q to
-# 1% so the scalar gate alone also discriminates. Justified hardcoded override
-# of --tolerance.
+# MATRIX_RTOL reject the no-projection baseline; Q at 5% does not (the
+# no-projection baseline lands 1.9% off). Tighten Q to 1% so the scalar gate
+# alone also discriminates — a deliberate per-field override, stated in
+# instruction.md §4.
 Q_RTOL: float = 0.01
 
 # Weights of the per-check breakdown (sum to 1.0). Three groups:
@@ -262,7 +265,7 @@ def run_execution_probe(results_dir: Path, agent_answer: dict | None,
     independent and contributes 0..1 to its slot; failures are silent (the
     component score reflects them). The hidden-input checks score per the
     same tolerance scheme as the visible numeric checks (Q at Q_RTOL,
-    matrix keys at the CLI --tolerance, n_stable_modes exact)."""
+    matrix keys at MATRIX_RTOL, n_stable_modes exact)."""
     code_dir = results_dir / "code"
     scores: dict[str, float] = {
         "callable_exposed": 0.0,
@@ -415,14 +418,11 @@ def main() -> None:
                         help="Agent results directory.")
     parser.add_argument("--result-file", required=True, type=Path,
                         help="Path to write the JSON result.")
-    parser.add_argument("--reference", type=Path, default=None,
-                        help="Optional path to a reference answer.json. Accepted "
-                             "for CLI compatibility; the golden values are inlined.")
-    parser.add_argument("--tolerance", type=float, default=0.05,
-                        help="Relative tolerance for the numeric checks (default 5%%).")
     args = parser.parse_args()
 
-    rtol = float(args.tolerance)
+    # test.sh passes no tolerance; the operative values live here (MATRIX_RTOL for the
+    # matrix keys, tighter Q_RTOL for the headline scalar) so the interface cannot drift.
+    rtol = MATRIX_RTOL
     agent = _load_json(args.output / "answer.json") or {}
 
     components: dict[str, float] = {}

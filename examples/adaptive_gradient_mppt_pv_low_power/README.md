@@ -192,7 +192,7 @@ only that probe's weight, not the whole programmatic score.
 
 ### Tolerances (single-sourced)
 
-instruction.md Section 6, task.toml `programmatic_tolerance = 0.05`, and the
+instruction.md Section 6 and the
 checker CLI default all state the same bands: 5 percent relative on
 pmpp/vmpp/p_gmpp and the behavioral power probes, 5.0 pp absolute on every
 eta key, 100 ms absolute on tracking times, 30 percent relative on the FoM

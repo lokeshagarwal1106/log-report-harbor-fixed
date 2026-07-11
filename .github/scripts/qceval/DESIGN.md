@@ -155,7 +155,7 @@ a dimension below `pass_at` fails, a critical dimension below `pass_at` rejects.
 dimensions fail closed; if the judge returns none of the declared dimensions the layer
 returns `ERROR` (prompt drift), not a content rejection.
 
-Model selection (`services/llm.py`): `--model` or `QCEVAL_LLM_MODEL`, default `gpt-5.4`.
+Model selection (`services/llm.py`): `--model` or `QCEVAL_LLM_MODEL`, default `gpt-5.6-terra`.
 A name starting with `claude` uses Anthropic, otherwise OpenAI. Keys come from the
 environment (CI injects `OPENAI_API_KEY`); a local `.env` is auto-loaded if present.
 
@@ -240,7 +240,7 @@ Optional project hooks the engine calls if present:
 | `task_types` | per-type dispatch | the valid task types |
 | `attribution_terms` | provenance_scrub | harness author tells to flag |
 | `tolerance` | determinism | numeric tolerance for reruns |
-| `calibration_band` | calibration_band | acceptable mean-reward band, e.g. [0.35, 0.65] |
+| `calibration_band` | calibration_band | one-sided ceiling on mean reward (e.g. [_, 0.5]); a task is a keeper if any model's mean is below the upper bound, rejected as too easy only when every model is at/above it. Lower bound unused (no too-hard floor). |
 | `target_models`, `eval_run_subdirs`, `runs_per_cell` | post stage | expected run grid shape |
 | `agent_timeout_sec` | post classify | budget used to detect timeouts |
 | `canonical_test_sh` | oracle | a test.sh to inject before running the verifier |

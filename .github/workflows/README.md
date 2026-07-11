@@ -96,6 +96,17 @@ land in a `rubric-payload-<task_id>-<run_id>` artifact, and are POSTed to
 `callback_url` (status + `rubric.final.json` + `calibrate_analysis.json`) when one is given. The PR-chain
 jobs skip on this event.
 
+## Overriding a QC REJECT (reviewer escape hatch)
+
+LLM-judge layers can occasionally REJECT on a hallucinated finding. A reviewer
+(triage/write permission) can adjudicate: apply the **`qc-override`** label to
+the PR and re-run the Auto QC workflow. When that run completes, eval-baseline's
+QC-pass gate proceeds despite the failing verdict (with a `::warning::` naming
+the override) and results commit back normally. Scope: only the QC-verdict gate
+is overridable — the docker-build and runnable-preflight gates stay hard, and
+the Auto QC check itself remains red on the PR so the disputed verdict stays
+visible. The label application is the audit trail.
+
 ## Manual dispatch
 
 ```sh

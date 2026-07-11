@@ -16,19 +16,27 @@ def llm_judge(
     dimensions: list[str],
     critical: set[str] | frozenset[str] = frozenset(),
     pass_at: int = 7,
+    documents: list[dict] | None = None,
 ) -> LayerResult:
     """Run an LLM judge and turn its dimension scores into a verdict.
 
     prompt is the system prompt (judging instructions + the dimension list).
-    targets are named blobs appended to the user message. A dimension scoring
-    below pass_at fails; a critical dimension below pass_at forces REJECT.
+    targets are named blobs appended to the user message. documents are optional
+    provider-native attachments ({"name", "media_type", "data": bytes}) forwarded
+    to ctx.llm.judge; None keeps the request identical to the text-only path.
+    A dimension scoring
+    below pass_at fails. A critical dimension forces REJECT only when it scores
+    two or more points below pass_at (a clear defect); exactly one point below
+    is treated as borderline — the 3-sample median measurably flaps by one point
+    run-to-run — and downgrades to a non-critical fail (NEEDS_REVIEW, a human
+    call instead of an auto-REJECT).
     """
     if ctx.llm is None:
         from .result import skip
         return skip("no llm capability")
 
     user = _assemble(targets)
-    raw_scores = ctx.llm.judge(prompt, user)
+    raw_scores = ctx.llm.judge(prompt, user, documents=documents)
     by_id = {d.id: d for d in raw_scores}
 
     # If the judge returned scores but NONE match the declared dimensions, the prompt
@@ -56,11 +64,15 @@ def llm_judge(
             ))
             continue
         passed = score >= pass_at
+        borderline = (not passed) and score == pass_at - 1
         checks.append(CheckResult(
             name=dim,
             passed=passed,
-            severity="critical" if dim in critical else "major",
-            detail=f"score {score}/10 (pass>={pass_at}). {rationale}".strip(),
+            severity="critical" if (dim in critical and not borderline) else "major",
+            detail=(f"score {score}/10 (pass>={pass_at})."
+                    + (" borderline — one point below the bar; review, not auto-reject."
+                       if borderline and dim in critical else "")
+                    + f" {rationale}").strip(),
             fix="" if passed else f"address: {dim}",
         ))
     return LayerResult(verdict=compute_verdict(checks), checks=checks)

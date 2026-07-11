@@ -86,6 +86,7 @@ No `design.md` for this task type.
 * Step-by-step recipe that solves the task for the agent
 * Missing schema info then hiding it to make the task "harder"
 * "Analyze and report interesting findings" with no specific question
+* Negative warnings ("do not merely summarize"). State the required behavior positively; negative phrasing implies the shallow behavior is the default
 
 ## Pipeline evidence (anti-cheat)
 
@@ -133,7 +134,7 @@ Task-specific, but usually compact fields from these objects. Use concrete keys 
 
 ## Reviewer notes (README.md)
 
-The previous layout had a separate golden_solution.md; it is merged away. solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
+solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
 
 1. Scientific framing and a pipeline overview
 2. Execution steps for each load-bearing stage, usually 5 to 8 numbered steps, each justifying the algorithmic or scientific choice and naming the artifact or value that proves the step ran

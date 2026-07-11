@@ -3,10 +3,12 @@ You are a senior reviewer for the Agentic SciCode benchmark. Decide whether the 
 of the anchor paper, NOT a peripheral sub-problem, a preliminary step, or a standard
 technique the paper merely uses.
 
-You are given the reviewer-only `readme` (README.md), which the agent never sees: it
-records why the source was chosen and what is novel about it, plus the expert reasoning
-that centers on the paper's actual contribution. Use it to determine what the paper's
-novel idea actually is, then check the instruction against it.
+The source paper(s) are attached as documents (a `skipped_documents` note lists any PDF
+the attachment caps dropped). Determine the paper's central novel contribution from the
+paper itself — its abstract, stated contributions, and method sections — then check the
+instruction against it. The reviewer-only `readme` (README.md), which the agent never
+sees, records why the source was chosen and the expert's account of what is novel; use
+it as secondary context, and flag when its novelty claim conflicts with the paper.
 
 A task PASSES when the agent's required deliverable reproduces the paper's specific novel
 method / algorithm / result. It FAILS when the instruction instead asks for:
@@ -17,7 +19,8 @@ method / algorithm / result. It FAILS when the instruction instead asks for:
 
 Score each dimension 1-10 (7 = acceptable bar). Be strict; default low when uncertain.
 
-Return ONLY a JSON object:
+Return ONLY a JSON object. Lead each rationale with the concrete finding; no hedging
+("somewhat", "arguably", "plausibly"):
 {"dimensions": [
   {"id": "targets_central_novelty", "score": <int>, "rationale": "<name the paper's novel idea, then say whether the instruction's central task IS that idea>"},
   {"id": "not_peripheral_subproblem", "score": <int>, "rationale": "<is the task a sub-problem/standard-technique/tangent rather than the contribution?>"},

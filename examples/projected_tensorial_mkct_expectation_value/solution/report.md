@@ -44,8 +44,7 @@ the lower-right zero block implements the second-order truncation.
 eigenvalues satisfy `Re(lambda) <= 0` are collected as the columns of `V_S`. The
 orthogonal projector `P_S = V_S (V_S^dagger V_S)^{-1} V_S^dagger` is constructed, and the
 stabilized generator is then formed as the explicit 8x8 operator `M_S = P_S M P_S`
-following Liu, Bi, Su, Xu, Zhou, Wang, and Dou (2026, arXiv:2602.10629, Eqs. 11 and 12,
-where Eq. 11 defines the orthogonal projector `P_S` and Eq. 12 the stabilized generator). It is
+following Liu, Bi, Su, Xu, Zhou, Wang, and Dou (2026, arXiv:2602.10629, Eq. 11). It is
 `M_S` itself — not `M`, and not a filtered propagator — that drives the stabilized kernel
 dynamics `dk/dt = M_S k`. For this problem 4 of the eight eigenmodes are retained; the
 discarded four carry positive real parts and are pure truncation artifacts.

@@ -7,6 +7,9 @@ reproducible with docker alone.
 """
 from __future__ import annotations
 
+import json
+import math
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -82,6 +85,36 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
         return None
 
 
+def _build_failure_fix(err: str, task_dir: Path) -> str:
+    """Turn a raw docker build error tail into one actionable line."""
+    e = err.lower()
+    if ("failed to compute cache key" in e or "failed to calculate checksum" in e
+            or ("copy" in e and "not found" in e)):
+        m = re.search(r">>>\s*(?:COPY|ADD)\s+(\S+)", err, re.IGNORECASE)
+        src = m.group(1) if m else None
+        if src:
+            rel = src.lstrip("./")
+            want = "environment/" + rel
+            if (task_dir / rel).exists():
+                return (f"environment/Dockerfile copies {src}, but the source is at the task "
+                        f"root ({src}), not {want}. Move {src} into environment/ so it becomes "
+                        f"{want} — Docker builds from environment/ and cannot see task-root "
+                        "files. Do not delete the COPY line or the agent loses its inputs.")
+            return (f"environment/Dockerfile copies {src}, which does not exist at {want}. "
+                    f"Either create {want} (with the files the task needs) or delete that "
+                    "COPY line. Docker copies from environment/, so a Dockerfile path like "
+                    f"'{src}' means '{want}'.")
+        return ("a COPY/ADD line points at a path that does not exist under environment/. "
+                "Create the missing path under environment/, or delete the COPY line.")
+    if ("no matching distribution" in e or "could not find a version" in e
+            or "no such package" in e):
+        return "a pip install failed; check the package name and version pinned in the Dockerfile"
+    if ("failed to resolve" in e or "pull access denied" in e or "manifest unknown" in e
+            or "not found: manifest" in e):
+        return "the base image could not be pulled; check the FROM line in the Dockerfile"
+    return "the image failed to build from environment/; see the error tail above"
+
+
 # --------------------------------------------------------------------------- #
 @layer(phase="docker", blocking=True)
 def build_reproducible(ctx: Context) -> LayerResult:
@@ -104,7 +137,8 @@ def build_reproducible(ctx: Context) -> LayerResult:
         items.append(CheckResult(
             f"builds_{suffix}", res.ok, severity="critical",
             detail=(res.stderr or res.stdout)[-400:] if not res.ok else "ok",
-            fix="image must build from environment/ on this platform",
+            fix=("image builds from environment/ on this platform" if res.ok
+                 else _build_failure_fix(res.stderr or res.stdout, t.dir)),
         ))
     # share a built image with the downstream docker layers (avoids rebuild)
     if last_ok_tag is not None:
@@ -189,9 +223,55 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
     return checks(items)
 
 
+# Determinism is near-exact, NOT the (loose) grading tolerance: a deterministic
+# solution reproduces answer.json bit-for-bit. This tiny rel tolerance only absorbs
+# float non-associativity from BLAS threading; it still catches timings/RNG.
+_DETERMINISM_TOL = 1e-9
+
+
+def _answer_divergences(a_text: str, b_text: str, tol: float) -> tuple[bool, list[str]]:
+    """Compare two answer.json texts field-by-field. Returns (parsed_ok, divergences).
+    Numbers must agree within tol (relative or absolute); everything else exactly.
+    Each divergence names the JSON path and the two values (and the delta for numbers)."""
+    try:
+        a = json.loads(a_text)
+        b = json.loads(b_text)
+    except (json.JSONDecodeError, ValueError) as exc:
+        return False, [f"answer.json did not parse as JSON on a run: {exc}"]
+
+    out: list[str] = []
+
+    def is_num(x: object) -> bool:
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+    def walk(path: str, x: object, y: object) -> None:
+        if is_num(x) and is_num(y):
+            if not math.isclose(float(x), float(y), rel_tol=tol, abs_tol=tol):
+                out.append(f"{path} = {x} vs {y} (Δ={abs(float(x) - float(y)):.4g} > tol {tol})")
+        elif isinstance(x, dict) and isinstance(y, dict):
+            for k in dict.fromkeys([*x, *y]):
+                if k not in x or k not in y:
+                    out.append(f"{path}.{k} present in only one run")
+                else:
+                    walk(f"{path}.{k}", x[k], y[k])
+        elif isinstance(x, list) and isinstance(y, list):
+            if len(x) != len(y):
+                out.append(f"{path} list length {len(x)} vs {len(y)}")
+            else:
+                for i, (xi, yi) in enumerate(zip(x, y)):
+                    walk(f"{path}[{i}]", xi, yi)
+        elif x != y:
+            out.append(f"{path} = {x!r} vs {y!r}")
+
+    walk("answer", a, b)
+    return True, out
+
+
 @layer(phase="docker", blocking=True)
 def determinism(ctx: Context) -> LayerResult:
-    """Running the solution twice yields answer.json within tolerance."""
+    """Running the solution twice yields answer.json within tolerance. A field
+    diverging beyond tolerance is a critical FAIL — non-determinism makes the
+    tolerance-based grading unreliable."""
     t = ctx.task
     if not t.exists("solution/solve.sh"):
         return skip("no solution/solve.sh")
@@ -225,11 +305,83 @@ def determinism(ctx: Context) -> LayerResult:
             return out.split(sentinel, 1)[1] if sentinel in out else None
 
     a, b = one_run(), one_run()
-    same = a is not None and b is not None and a.strip() == b.strip()
-    return check("deterministic", same,
-                 detail="identical answer.json across 2 runs" if same else
-                        ("answer.json missing" if a is None or b is None else "answer.json diverged"),
-                 fix=f"seed all randomness; outputs must match within {ctx.manifest.tolerance}")
+    tol = _DETERMINISM_TOL
+    if a is None or b is None:
+        return check("deterministic", False, critical=True,
+                     detail="answer.json missing from at least one run (solve.sh failed or wrote nothing)",
+                     fix="make solve.sh run cleanly and write answer.json on every run")
+    parsed_ok, divs = _answer_divergences(a, b, tol)
+    if not parsed_ok:
+        return check("deterministic", False, critical=True, detail=divs[0],
+                     fix="answer.json must be valid JSON on every run")
+    if not divs:
+        return check("deterministic", True,
+                     detail=f"answer.json matches within tol {tol} across 2 runs")
+    shown = "; ".join(divs[:6]) + (f" (+{len(divs) - 6} more)" if len(divs) > 6 else "")
+    return check("deterministic", False, critical=True,
+                 detail=f"answer.json diverged across 2 runs: {shown}",
+                 fix="answer.json must reproduce exactly. Seed all randomness "
+                     "(numpy/torch/random, PYTHONHASHSEED), and do NOT write "
+                     "non-reproducible values into answer.json — wall-clock timings "
+                     "(e.g. *_runtimes_ms), timestamps, or unsorted set/dict output. "
+                     "Move incidental timings to the report, not the graded answer.")
+
+
+_GRADER_SENTINEL = "===QCEVAL_GRADER_JSON==="
+
+
+@layer(phase="docker", blocking=True)
+def grader_robustness(ctx: Context) -> LayerResult:
+    """Each shipped grader (check_programmatic.py / check_structural.py) must handle
+    a degenerate results dir: run against an EMPTY output dir it must exit 0 and
+    write parseable JSON scoring 0.0. A grader that crashes on missing output is
+    indistinguishable from a legitimate 0.0 under test.sh's fallback, so a crash is
+    a critical defect. Runs in the built image with tests/ mounted ro; never runs
+    llm_judge.py, so no API keys are needed."""
+    t = ctx.task
+    graders = [g for g in ("check_programmatic.py", "check_structural.py")
+               if t.exists(f"tests/{g}")]
+    if not graders:
+        return skip("no programmatic/structural graders shipped")
+    tag = _image(ctx, t)
+    if tag is None:
+        return skip("image did not build")
+    tests_c = ctx.manifest.mount_paths.get("tests", "/tests")
+    mounts = [f"{(t.dir / 'tests').resolve()}:{tests_c}:ro"]
+    items: list[CheckResult] = []
+    for g in graders:
+        name = f"{g.removesuffix('.py')}_handles_empty_output"
+        cmd = (f"mkdir -p /tmp/qceval-empty && "
+               f"python3 {tests_c}/{g} --output /tmp/qceval-empty "
+               f"--result-file /tmp/g.json >/tmp/grader.log 2>&1; ec=$?; "
+               f"printf '%s' '{_GRADER_SENTINEL}'; cat /tmp/g.json 2>/dev/null; exit $ec")
+        res = ctx.docker.run(tag, cmd, mounts=mounts)
+        out = res.stdout or ""
+        payload = out.split(_GRADER_SENTINEL, 1)[1] if _GRADER_SENTINEL in out else ""
+        fix = ("grader must score 0 without crashing on empty output; a crash is "
+               "indistinguishable from a legitimate 0.0 under test.sh's fallback")
+        if res.exit_code != 0:
+            items.append(CheckResult(
+                name, False, severity="critical",
+                detail=f"tests/{g} exited {res.exit_code} on an empty results dir",
+                fix=fix))
+            continue
+        try:
+            data = json.loads(payload)
+        except (json.JSONDecodeError, ValueError):
+            items.append(CheckResult(
+                name, False, severity="critical",
+                detail=f"tests/{g} wrote no parseable JSON result file on an empty results dir",
+                fix=fix))
+            continue
+        score = data.get("score", data.get("score_fraction")) if isinstance(data, dict) else None
+        ok = isinstance(score, (int, float)) and not isinstance(score, bool) and 0.0 <= score <= 0.05
+        items.append(CheckResult(
+            name, ok, severity="critical",
+            detail=f"tests/{g} on an empty results dir: exit 0, score={score!r} "
+                   "(need a numeric score <= 0.05)",
+            fix="" if ok else fix))
+    return checks(items)
 
 
 @layer(phase="harness", blocking=False)

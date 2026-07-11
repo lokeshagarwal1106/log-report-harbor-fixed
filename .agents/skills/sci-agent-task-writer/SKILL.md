@@ -85,7 +85,7 @@ Fill in `task.toml` from the template (the approved rich schema; keep exactly it
 - `[metadata]` — task_id, domain, domain_name, task_type exactly as claimed, and `tags` with at least one label from each of the five taxonomies (COG, TOOL, DATA, INT, TSK); two or three per taxonomy is typical. Propose labels from what the task actually tests, then confirm. Respect the per-label domain restrictions in `reference/labels.md`.
 - `[task].description` / `[input_data]` — one-sentence task and input summaries; list each input file under `files` with name, size_mb, format, description. `data_path` stays `/home/agent/data/`.
 - `[expected_output.schema]` — answer_json_keys, code_files, figures, report_sections. These must match the Deliverables section of instruction.md.
-- `[eval_config]` — weights are 0.30/0.70, except Literature Synthesis at 0.15/0.85. Leave `programmatic_tolerance`, `judge_model`, and `rubric_file = "tests/rubric.json"` as templated.
+- `[eval_config]` — weights are 0.30/0.70, except Literature Synthesis at 0.15/0.85. Leave `judge_model` and `rubric_file = "tests/rubric.json"` as templated. Numeric tolerances live as named constants in tests/check_programmatic.py and must match the instruction's tolerance language.
 - `[reference_solution]` — solve.py, answer.json, and figure paths.
 
 ## Step 5 — Write the content, in this order
@@ -113,9 +113,9 @@ Then run the pre-submit checklist at the end of `reference/task-types/<type>.md`
 - solve.py runs to reward = 1.0, deterministically.
 - Golden report scores > 90% on the rubric; a degenerate submission scores ≤ 30%.
 - Auto QC (qceval) verdict has no blocking REJECT/ERROR.
-- Calibration: 3× GPT-5 + 3× Sonnet 4.6 — at least one run ≥ 35% and every run < 65%.
+- Calibration: 1× per model over the 3-model matrix (codex/gpt-5.4, gemini-cli/google/gemini-3.1-pro-preview, claude-code/claude-sonnet-4-6) — at least one model scores below 50% (a keeper); rejected as too easy only if every model scores ≥ 50%. There is no too-hard floor.
 
-If calibration is out of range: too easy → move information from the prompt into the paper-retrieval burden, tighten rubric weights on failed criteria; too hard → check for missing schema/inputs (difficulty must come from the science, not confusion).
+If calibration is out of range: too easy → move information from the prompt into the paper-retrieval burden, tighten rubric weights on failed criteria.
 
 ## Distribution note
 

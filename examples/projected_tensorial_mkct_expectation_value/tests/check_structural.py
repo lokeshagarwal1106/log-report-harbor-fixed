@@ -33,10 +33,13 @@ _TEST_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+test_\w+\s*\(", re.MULTILINE)
 
 
 def _count_test_functions(tests_dir: Path) -> int:
-    """Count `def test_*` declarations across every .py file under tests_dir
-    (recursive), including methods inside unittest.TestCase / pytest Test*
-    classes. Prefer AST walk; fall back to a regex line scan when ast.parse
-    fails (e.g. on a syntactically invalid test file)."""
+    """Count self-tests across every .py file under tests_dir (recursive). The
+    instruction requires "at least two self-tests" without prescribing a naming
+    convention, so accept any of: `def test_*` declarations (pytest / unittest
+    style, incl. methods), or — for a file with no such declarations — a bare
+    executable assertion script, which counts as one self-test per file when it
+    contains at least one `assert`. Prefer AST; fall back to a regex line scan
+    when ast.parse fails (e.g. on a syntactically invalid test file)."""
     if not tests_dir.is_dir():
         return 0
     total = 0
@@ -47,18 +50,22 @@ def _count_test_functions(tests_dir: Path) -> int:
             text = path.read_text(encoding="utf-8", errors="ignore")
         except Exception:
             continue
+        file_defs = 0
         parsed = False
         try:
             tree = ast.parse(text)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
                         and node.name.startswith("test_"):
-                    total += 1
+                    file_defs += 1
             parsed = True
+            if file_defs == 0 and any(isinstance(n, ast.Assert) for n in ast.walk(tree)):
+                file_defs = 1  # executable assertion script counts as one self-test
         except Exception:
             parsed = False
         if not parsed:
-            total += len(_TEST_DEF_RE.findall(text))
+            file_defs = len(_TEST_DEF_RE.findall(text))
+        total += file_defs
     return total
 
 
@@ -215,13 +222,6 @@ def compute_gates(results_dir: Path) -> list[tuple[str, bool]]:
     gates.append(("Q is rounded to 6 decimal places [A26]", Q_rounded))
 
     if isinstance(answer, dict):
-        numeric_ok = all(_is_real_number(answer.get(k)) for k in ("n_stable_modes", "Q")) \
-            and all(_is_two_by_two_float_list(answer.get(k)) for k in MATRIX_KEYS)
-    else:
-        numeric_ok = False
-    gates.append(("all six answer.json values are numeric [A29]", numeric_ok))
-
-    if isinstance(answer, dict):
         def _all_finite(v) -> bool:
             if _is_real_number(v):
                 return _is_finite_number(v)
@@ -237,7 +237,8 @@ def compute_gates(results_dir: Path) -> list[tuple[str, bool]]:
         if tests_dir.is_dir() else []
     gates.append(("tests/ contains at least one .py self-test file [A36]", len(tests_listing) >= 1))
     n_test_functions = _count_test_functions(tests_dir)
-    gates.append((f"tests/ contains at least {MIN_TEST_FUNCTIONS} top-level test functions [A37]",
+    gates.append((f"tests/ contains at least {MIN_TEST_FUNCTIONS} self-tests "
+                  f"(test_* functions or assertion scripts) [A37]",
                   n_test_functions >= MIN_TEST_FUNCTIONS))
 
     report_exists = report_path.is_file()

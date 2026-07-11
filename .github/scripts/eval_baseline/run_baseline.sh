@@ -12,9 +12,8 @@
 # Env:
 #   OPENAI_API_KEY      required for `codex` agent
 #   ANTHROPIC_API_KEY   required for `claude-code` agent (and ALWAYS for the verifier)
-#   GEMINI_API_KEY      required for `gemini-cli` agent
-#   MOONSHOT_API_KEY    required for `kimi-cli` agent with moonshot/* models
-#   OPENROUTER_API_KEY  required for openrouter/* models (kimi-cli / opencode)
+#   GOOGLE_API_KEY      required for `gemini-cli` agent
+#   GEMINI_API_KEY      required for the gemini-cli agent (GOOGLE_API_KEY alone is not accepted)
 #   HARBOR_FLAGS        extra flags appended to `harbor run` (default --env docker -y --debug)
 #
 # Exits non-zero on infra failure (harbor crash, missing deps, validation
@@ -51,13 +50,10 @@ MISSING=()
 case "$AGENT" in
   codex)       [ -z "${OPENAI_API_KEY:-}" ]    && MISSING+=("OPENAI_API_KEY (agent=codex)") ;;
   claude-code) [ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (agent=claude-code)") ;;
-  gemini-cli)  [ -z "${GEMINI_API_KEY:-}${GOOGLE_API_KEY:-}" ] && MISSING+=("GEMINI_API_KEY (agent=gemini-cli)") ;;
+  gemini-cli)  [ -z "${GEMINI_API_KEY:-}" ] && MISSING+=("GEMINI_API_KEY (agent=gemini-cli; the CLI does not accept GOOGLE_API_KEY alone)") ;;
   kimi-cli|opencode)
     # Key depends on the model's provider prefix, not the agent.
     case "$MODEL" in
-      moonshot/*)   [ -z "${MOONSHOT_API_KEY:-}" ]   && MISSING+=("MOONSHOT_API_KEY (model=$MODEL)") ;;
-      kimi/*)       [ -z "${KIMI_API_KEY:-}${MOONSHOT_API_KEY:-}" ] && MISSING+=("KIMI_API_KEY or MOONSHOT_API_KEY (model=$MODEL)") ;;
-      openrouter/*) [ -z "${OPENROUTER_API_KEY:-}" ] && MISSING+=("OPENROUTER_API_KEY (model=$MODEL)") ;;
       openai/*)     [ -z "${OPENAI_API_KEY:-}" ]     && MISSING+=("OPENAI_API_KEY (model=$MODEL)") ;;
       anthropic/*)  [ -z "${ANTHROPIC_API_KEY:-}" ]  && MISSING+=("ANTHROPIC_API_KEY (model=$MODEL)") ;;
       */*) ;;  # unknown provider; let harbor surface the auth error
@@ -110,6 +106,26 @@ TASK_NAME=$(basename "$TASK_DIR")
 RUN_LABEL="${TASK_NAME}__${MODEL//[^a-zA-Z0-9._-]/-}"
 JOBS_DIR=$(mktemp -d -t harbor_jobs_${RUN_LABEL}_XXXXXX)
 HARBOR_STDOUT="/tmp/harbor_baseline_${RUN_LABEL}.log"
+# Publish paths for the workflow's failed-attempt salvage step (must happen
+# BEFORE the long harbor run so a step timeout still finds them).
+if [ -n "${GITHUB_ENV:-}" ]; then
+  {
+    echo "EB_HARBOR_STDOUT=$HARBOR_STDOUT"
+    echo "EB_JOBS_DIR=$JOBS_DIR"
+  } >> "$GITHUB_ENV"
+fi
+
+# gemini-cli ships a broken multimodal-functionResponse gate for gemini-3.1-*
+# models: binary tool results (PDF reads) make the model return an empty
+# candidate and the CLI aborts, zeroing the eval. Run our patched agent
+# subclass instead (see eval_agents/patched_gemini.py); the friendly name
+# stays in preflight, slugs, and meta.json.
+HARBOR_AGENT="$AGENT"
+if [ "$AGENT" = "gemini-cli" ]; then
+  export PYTHONPATH="${SELF_DIR}${PYTHONPATH:+:$PYTHONPATH}"
+  HARBOR_AGENT="eval_agents.patched_gemini:PatchedGeminiCli"
+  echo "gemini-cli: using PatchedGeminiCli (multimodal-FR fix)"
+fi
 
 echo "running harbor: agent=$AGENT model=$MODEL"
 echo "  staging:    $STAGING"
@@ -126,7 +142,7 @@ mkdir -p "$JOBS_DIR"
   cd "$JOBS_DIR" && \
   harbor run \
     -p "$STAGING" \
-    -a "$AGENT" \
+    -a "$HARBOR_AGENT" \
     -m "$MODEL" \
     $HARBOR_FLAGS \
     2>&1
@@ -186,5 +202,30 @@ if [ "$STORE_EXIT" -ne 0 ]; then
 fi
 if [ "$HARBOR_EXIT" -ne 0 ]; then
   echo "::warning::harbor exited non-zero ($HARBOR_EXIT); baseline artifacts still committed"
+fi
+
+# 6. A verifier component that crashed (llm_judge/check_* setup error) makes the
+# reward a silent partial score — test.sh's fault-tolerance records it in
+# reward.json setup_errors. That must red the row, never pass as a real 0.
+# (This is exactly how the always-keyless llm_judge went unnoticed for weeks.)
+MODEL_SAFE=$(printf '%s' "$MODEL" | tr -c 'a-zA-Z0-9._-' '-')
+REWARD_JSON="$TASK_DIR/eval/$MODEL_SAFE/run/reward.json"
+if [ -f "$REWARD_JSON" ]; then
+  SETUP_ERRS=$(python3 -c "
+import json, sys
+try:
+    d = json.load(open('$REWARD_JSON'))
+except Exception:
+    sys.exit(0)
+errs = d.get('setup_errors') or []
+for e in errs:
+    print(e)
+")
+  if [ -n "$SETUP_ERRS" ]; then
+    echo "::error::verifier setup errors — the reward is a partial score, not a real measurement:"
+    printf '%s\n' "$SETUP_ERRS" | sed 's/^/    /'
+    echo "  (artifacts are stored/uploaded; commit-back is withheld so a broken-verifier reward is never recorded as a baseline)"
+    exit 4
+  fi
 fi
 exit 0

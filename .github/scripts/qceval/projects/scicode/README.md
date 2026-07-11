@@ -4,7 +4,7 @@ QC for Agentic SciCode (sci-agent-260), built on the `qceval` engine. The engine
 project-agnostic; this folder is the entire SciCode-specific surface.
 
 ```
-manifest.toml   project values (layer_modules, 5 categories, 7 task types, band 0.35-0.65,
+manifest.toml   project values (layer_modules, 5 categories, 7 task types, one-sided ceiling 0.5,
                 tolerance 0.05, secret_files, target_models, eval_run_subdirs=[""])
 adapter.py      classify_source_type, mutate_solution (oracle broken direction)
 layers/         the project's QC checks (the engine runs these):

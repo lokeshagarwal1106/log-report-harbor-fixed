@@ -124,7 +124,7 @@ tags = [                                    # Secondary labels (COG/TOOL/DATA/IN
   "DATA-03",                                # Optional: DATA-01..DATA-06
   "INT-01",                                 # Optional: INT-01..INT-05
   "TSK-01", "TSK-06",                       # Optional: TSK-01..TSK-06
-  "BIO-EXP"                                 # Optional: BIO-EXP, PHY-EXP, CS-EXP, MATH, ENG, GEO
+  "BIO-EXP"                                 # Optional: BIO-EXP, PHY-EXP, CS-EXP, MATH, ENG
 ]
 
 author = "<your-mercor-expert-id>"          # Expert identifier; not a placeholder. Hex IDs and named slugs are both acceptable.
@@ -153,8 +153,7 @@ report_word_count_min = 1500
 [eval_config]
 programmatic_weight = 0.30                  
 llm_judge_weight = 0.70
-programmatic_tolerance = 0.05               # 5% relative tolerance per spec
-judge_model = "claude-sonnet-4-6"
+judge_model = "claude-sonnet-5"
 rubric_file = "tests/rubric.json"
 
 
@@ -224,7 +223,7 @@ The prompt is the text shown to the LLM. It must be challenging enough to **indu
 - [ ] **No typos or grammatical errors** in the prompt text.
 - [ ] **Unambiguous Ground Truth**: The problem is not ambiguously worded and it is not open ended or vague such that multiple meaningfully distinct solutions are valid.
 - [ ] **Timeless**: The answer to the problem does not change with time. This might happen if the problem construction depends on unanchored time references such as "yesterday", "last month", etc.
-- [ ] **Alignment with Domain**: The problem falls within the `domain` selected within the `task.toml` file. Here's a map of domain codes and domain names for your reference: SCI-01 / Bioinformatics, SCI-02 / Scientific Computation, SCI-03 / Chemistry, SCI-04 / Materials Science, SCI-05 / Data Science, SCI-06 / Physics Simulation, SCI-07 / Literature Research, SCI-08 / Biology Expansion, SCI-09 / Physics Expansion, SCI-10 / CS Expansion, SCI-11 / Mathematics, SCI-12 / Engineering, SCI-13 / Geoscience
+- [ ] **Alignment with Domain**: The problem falls within the `domain` selected within the `task.toml` file. Here's a map of domain codes and domain names for your reference: SCI-01 / Bioinformatics, SCI-02 / Scientific Computation, SCI-03 / Chemistry, SCI-04 / Materials Science, SCI-05 / Data Science, SCI-06 / Physics Simulation, SCI-07 / Literature Research, SCI-08 / Biology Expansion, SCI-09 / Physics Expansion, SCI-10 / CS Expansion, SCI-11 / Mathematics, SCI-12 / Engineering
 
 
 ---
@@ -492,7 +491,7 @@ Ensure prompt, papers/datasets/repository, golden solution, rubrics and tests ar
 - [ ] **No untested requirements** — Important behaviors in the golden solution are covered by rubric items or as programmatic checks in `tests/`
 - [ ] **Rubric → Golden solution coverage** — Every rubric criterion can be satisfied by the golden solution.
 - [ ] **Final answer consistency** — The numerical final answer in `golden_solution.md` matches the output of `solve.py`.
-- [ ] **Tolerance consistency** — task.toml [eval_config].programmatic_tolerance, the RTOL / ATOL constants in tests/check_programmatic.py, and any tolerance language in `instruction.md` (e.g. "5% relative", "1e-12") must agree for each parameter being evaluated.
+- [ ] **Tolerance consistency** — the RTOL / ATOL constants in tests/check_programmatic.py and the tolerance language in `instruction.md` (e.g. "5% relative", "1e-12") must agree for each parameter being evaluated. A per-field tolerance is acceptable only when `instruction.md` (the agent-facing contract) states it; a tolerance implemented only in the checker is an inconsistency.
 - [ ] **Metadata Consistency** — All the task metadata from `task.toml` must align with the rest of the task content (e.g., `instruction.md`, `data/`, etc.)
 
 ---

@@ -39,7 +39,11 @@ class Manifest:
     # no subdir (the model dir is the cell), expressed as [""].
     eval_run_subdirs: list[str] | None = None
     tolerance: float = 0.05
-    calibration_band: tuple[float, float] = (0.35, 0.65)
+    # One-sided ceiling: a task is a keeper if AT LEAST ONE model's mean reward is
+    # below the upper bound; it is rejected as too easy only when every model is at
+    # or above it. There is no too-hard floor, so the lower bound is unused. post.py
+    # reads calibration_band[1] as the ceiling.
+    calibration_band: tuple[float, float] = (0.0, 0.5)
     rubric_taxonomy: list[str] = field(default_factory=list)
     task_types: list[str] = field(default_factory=list)
     # run_validity uses this to tell TIMEOUT from a real miss, since the run

@@ -20,9 +20,8 @@ zeroes only the affected component slots, never the whole score:
      ValueError/KeyError invalid-input contract.
 
 Tolerances are single-sourced against instruction.md Section 6:
-  * pmpp/vmpp/p_gmpp and the behavioral power probes: --tolerance (default
-    0.05 == task.toml programmatic_tolerance == the 5 percent stated in the
-    prompt);
+  * pmpp/vmpp/p_gmpp and the behavioral power probes: DEFAULT_RTOL
+    (0.05, the 5 percent stated in the prompt);
   * eta keys: ETA_ATOL = 5.0 percentage points absolute;
   * ttrack keys: TTRACK_ATOL = 100.0 ms absolute;
   * FoM means: FOM_RTOL = 0.30 relative;
@@ -35,7 +34,6 @@ branch), and the figure_of_merit function probes use FOM_FUNC_RTOL = 1e-6
 
 CLI:
     python3 check_programmatic.py --output <results_dir> --result-file <out>
-        [--reference <path>] [--tolerance <float>]
 """
 
 from __future__ import annotations
@@ -148,6 +146,7 @@ ETA_ATOL = 5.0        # percentage points; instruction.md Section 6
 TTRACK_ATOL = 100.0   # ms; instruction.md Section 6
 FOM_RTOL = 0.30       # instruction.md Section 6
 CELL_RTOL = 0.02      # justified override, see module docstring
+DEFAULT_RTOL = 0.05   # physics scalars; the 5 percent stated in instruction.md Section 6
 FOM_FUNC_RTOL = 1e-6  # justified override, see module docstring
 
 API_FUNCTIONS = ("load_pv_params", "cell_current", "psc_power_curve", "figure_of_merit")
@@ -564,15 +563,11 @@ def main() -> None:
                         help="Agent results directory.")
     parser.add_argument("--result-file", required=True, type=Path,
                         help="Path to write the JSON result.")
-    parser.add_argument("--reference", type=Path, default=None,
-                        help="Optional reference answer.json path. Accepted for "
-                             "CLI compatibility; the golden values are inlined.")
-    parser.add_argument("--tolerance", type=float, default=0.05,
-                        help="Relative tolerance for the physics-scalar checks "
-                             "(default 5%%, matching task.toml).")
     args = parser.parse_args()
 
-    rtol = float(args.tolerance)
+    # test.sh passes no tolerance; the operative value lives here so the
+    # interface cannot drift from what actually runs.
+    rtol = DEFAULT_RTOL
     agent = _load_json(args.output / "answer.json")
     if not isinstance(agent, dict):
         agent = None

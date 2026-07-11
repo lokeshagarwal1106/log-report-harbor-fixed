@@ -22,7 +22,7 @@
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Trajectory shows the agent ran the reproduction command against the broken project and observed the symptom before patching.",
-      "description": "Check trajectory.jsonl for an execution of the reproduction command whose symptomatic output the agent inspected. Do not award if the agent patched without ever reproducing the symptom."
+      "description": "Check trajectory.json for an execution of the reproduction command whose symptomatic output the agent inspected. Do not award if the agent patched without ever reproducing the symptom."
     },
     {
       "id": 4,

@@ -37,10 +37,12 @@ VERDICT_ICON = {"APPROVE": "✅", "NEEDS_REVIEW": "⚠️", "REJECT": "❌",
                 "SKIPPED": "⏸", "ERROR": "🚫"}
 RANK = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
 
-STAGE_ORDER = ("sourcing", "instruction", "environment", "solution", "tests", "integration")
+STAGE_ORDER = ("sourcing", "instruction", "environment", "solution", "tests", "structure", "integration")
 STAGE_LABEL = {s: s.capitalize() for s in STAGE_ORDER}
+STAGE_LABEL["structure"] = "Structure"
 LAYER_STAGE = {
     "source_suitability": "sourcing", "provenance_scrub": "sourcing",
+    "paper_recency": "sourcing", "grader_robustness": "tests",
     "instruction_static": "instruction", "instruction_quality": "instruction",
     "instruction_captures_novelty": "instruction",
     "environment_static": "environment", "scicode_environment": "environment",
@@ -50,6 +52,7 @@ LAYER_STAGE = {
     "solution_static": "solution", "solution_docker": "solution",
     "solution_trajectory_match": "solution", "golden_figures_present": "solution",
     "tasktype_verifier": "tests", "rubric_quality": "tests",
+    "skill_validator": "structure",
     "code_generation_static": "tests",
     "literature_synthesis_static": "tests", "error_diagnosis_static": "tests",
     "result_interpretation_static": "tests", "hypothesis_validation_static": "tests",

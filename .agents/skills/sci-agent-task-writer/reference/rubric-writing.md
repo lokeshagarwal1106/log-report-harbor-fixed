@@ -1,6 +1,6 @@
 # Writing rubric.json
 
-The rubric is the LLM-judge portion of the score: 70% of the reward for most task types, 85% for Literature Synthesis. It is a set of weighted true/false criteria the judge evaluates against the agent's artifacts (report.md, answer.json, code, figures) and its trajectory (evals/.../trajectory.jsonl).
+The rubric is the LLM-judge portion of the score: 70% of the reward for most task types, 85% for Literature Synthesis. It is a set of weighted true/false criteria the judge evaluates against the agent's artifacts (report.md, answer.json, code, figures) and its trajectory (evals/.../trajectory.json).
 
 **Write the rubric after the golden solution**, so it reflects what expert quality actually looks like. The golden report.md must score above 90% on it, preferably 100%. If a criterion is worth keeping but the golden report fails it, add the missing explanation to the golden report rather than deleting the criterion.
 
@@ -74,7 +74,7 @@ Use only these five, and span at least three:
 
 ## Trajectory-aware criteria
 
-Execution & Validation items can grade process by reading trajectory.jsonl. Say exactly what evidence matters:
+Execution & Validation items can grade process by reading trajectory.json. Say exactly what evidence matters:
 
 - "Trajectory shows the agent ran the submitted code and observed a task-relevant output before submitting."
 - "Recovers from a failed file write by rewriting and rerunning, rather than submitting without the artifact."

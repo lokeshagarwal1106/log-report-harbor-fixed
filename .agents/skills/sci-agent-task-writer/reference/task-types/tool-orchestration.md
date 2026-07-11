@@ -87,6 +87,7 @@ Inside `/home/agent/results/`:
 * Live API as the only grading path; always provide cached fallback with the same schema
 * Withheld schemas/units needed to run the tools
 * One API call that yields the answer with no meaningful parameters
+* Negative warnings ("do not merely summarize the workflow"). State the required orchestration behavior positively; negative phrasing implies the shallow behavior is the default
 
 ## Approved tools & cached fixtures
 
@@ -110,7 +111,7 @@ Agents call tools through ordinary code (`requests`, official clients), not benc
 Graded two ways:
 
 * **Programmatic:** artifacts exist, final outputs match, intermediate files consistent, code reruns on fixtures
-* **Trajectory (rubric):** LLM judge reads `trajectory.jsonl`: did the agent call tools in sensible order, use observations downstream, handle errors?
+* **Trajectory (rubric):** LLM judge reads `trajectory.json`: did the agent call tools in sensible order, use observations downstream, handle errors?
 
 Final numbers alone are not enough when sequence matters.
 
@@ -144,7 +145,7 @@ Workflow metadata audits the orchestration. Use task-specific numeric fields for
 
 ## Reviewer notes (README.md)
 
-The previous layout had a separate golden_solution.md; it is merged away. solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
+solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
 
 1. Scientific framing: why this workflow requires orchestration
 2. Tool-selection rationale and the reference workflow sequence: stages, API calls, observations, handoffs

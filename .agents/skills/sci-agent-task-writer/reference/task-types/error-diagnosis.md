@@ -85,6 +85,7 @@ Inside `/home/agent/results/`:
 * The root cause or which line to fix
 * "Find the bug in file X" when X is the answer
 * Permission to delete tests, hardcode values, or replace with a clean upstream copy
+* Negative warnings ("do not just say there is an error"). State the required diagnostic workflow positively; negative phrasing implies the shallow behavior is the default
 
 ## Programmatic evaluation
 
@@ -164,7 +165,7 @@ Structured audit trail, not a substitute for a patched project and verification.
 
 ## Reviewer notes (README.md)
 
-The previous layout had a separate golden_solution.md; it is merged away. solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
+solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
 
 1. Symptom summary: the exact public failure and why it matters
 2. Expected diagnostic path: the sequence of checks that narrows the bug

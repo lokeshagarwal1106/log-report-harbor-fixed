@@ -76,7 +76,7 @@ qc task phase="static":
 #   just baseline-debug spin_mint_algorithm gemini          # keep the staging dir
 #
 # Web-search-blocked baseline.
-# Models: gpt | sonnet | gemini | kimi | glm | all (default).
+# Models: gpt | gemini | sonnet | all (default).
 baseline task model="all" keep_staging="0":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -84,26 +84,21 @@ baseline task model="all" keep_staging="0":
     run() {
         bash {{scripts}}/eval_baseline/run_baseline.sh "{{repo}}/tasks/{{task}}" "$1" "$2"
     }
-    run_kimi() {
-        HARBOR_FLAGS="--env docker -y --debug --ak base_url=https://api.moonshot.ai/v1" \
-            run kimi-cli moonshot/kimi-k2.5
+    run_sonnet() {
+        run claude-code claude-sonnet-4-6
     }
     case "{{model}}" in
         gpt)     run codex       gpt-5.4            ;;
-        sonnet)  run claude-code claude-sonnet-5    ;;
         gemini)  run gemini-cli  google/gemini-3.1-pro-preview ;;
-        kimi)    run_kimi                                      ;;
-        glm)     run opencode    openrouter/z-ai/glm-5         ;;
+        sonnet)  run_sonnet                                    ;;
         all)
             run codex       gpt-5.4
-            run claude-code claude-sonnet-5
             run gemini-cli  google/gemini-3.1-pro-preview
-            run_kimi
-            run opencode    openrouter/z-ai/glm-5
+            run_sonnet
             ;;
         *)
             echo "unknown model: {{model}}" >&2
-            echo "valid: gpt | sonnet | gemini | kimi | glm | all (default)" >&2
+            echo "valid: gpt | gemini | sonnet | all (default)" >&2
             exit 2
             ;;
     esac

@@ -1,8 +1,9 @@
 name: Eval Baseline
 
-# Produces a STATIC eval-baseline run per (task, model) pair after the
-# Validate Task Structure workflow passes. Triggered by that workflow's
-# successful completion so a broken task structure blocks eval visibly.
+# Produces a STATIC eval-baseline run per (task, model) pair after the Auto QC
+# workflow completes. A selected task that is not evaluated (QC did not pass, or
+# it cannot be built/run) reds this workflow instead of skipping green, so a
+# skip is never mistaken for a passing eval.
 #
 # Web search is blocked at the container level. Results get committed back to
 # the PR head branch under tasks/<task>/eval/<model>/.
@@ -96,14 +97,20 @@ jobs:
               --head "$HEAD_BRANCH" --state open --json number --jq '.[0].number')
           fi
           BASE_SHA=""
+          QC_OVERRIDE="false"
           if [ -n "$PR_NUM" ]; then
             BASE_SHA=$(gh pr view "$PR_NUM" --repo ${{ github.repository }} \
               --json baseRefOid --jq '.baseRefOid')
+            # Reviewer escape hatch: a 'qc-override' label (triage/write perm to
+            # apply) lets the eval proceed past a REJECTed Auto QC verdict.
+            QC_OVERRIDE=$(gh pr view "$PR_NUM" --repo ${{ github.repository }} \
+              --json labels --jq '[.labels[].name] | contains(["qc-override"])' 2>/dev/null || echo "false")
           fi
           echo "head_sha=$HEAD_SHA"     >> "$GITHUB_OUTPUT"
           echo "head_ref=$HEAD_BRANCH"  >> "$GITHUB_OUTPUT"
           echo "base_sha=$BASE_SHA"     >> "$GITHUB_OUTPUT"
           echo "pr_number=$PR_NUM"      >> "$GITHUB_OUTPUT"
+          echo "qc_override=$QC_OVERRIDE" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
         with:
@@ -129,13 +136,15 @@ jobs:
         env:
           # Model slugs as they land on disk (model_safe = re.sub '[^a-zA-Z0-9._-]' '-' model);
           # keep in lock-step with the baseline matrix below (matrix.agent.slug).
-          TRACKED_MODELS: "gpt-5.4 claude-sonnet-5 google-gemini-3.1-pro-preview moonshot-kimi-k2.5 openrouter-z-ai-glm-5"
+          TRACKED_MODELS: "gpt-5.4 google-gemini-3.1-pro-preview claude-sonnet-4-6"
         run: |
           set -uo pipefail
           BASE="${{ steps.ctx.outputs.base_sha }}"
           HEAD="${{ steps.ctx.outputs.head_sha }}"
 
           PRIMARY=""
+          NOEVAL=""          # set when a *selected* task ends up not evaluated -> reds the job.
+          NOEVAL_REASON=""   # (only "already evaluated" and "no task changed" stay green.)
           if [ -z "$BASE" ] || [ -z "$HEAD" ]; then
             echo "::error::could not resolve base/head SHA — skipping all tasks"
           else
@@ -158,6 +167,28 @@ jobs:
             [ -z "$PRIMARY" ] && echo "No primary task selected; skipping."
           fi
 
+          # QC-pass gate: only evaluate a task that passed Auto QC. Auto QC exits
+          # non-zero on a REJECT/ERROR verdict, so any non-success conclusion means QC
+          # blocked the task. A selected task that isn't evaluated must go red — a green
+          # eval-baseline would read as "eval ran" — so this sets NOEVAL (the QC failure
+          # is also red on the Auto QC run). An empty/unknown conclusion fails closed.
+          QC_CONCLUSION="${{ github.event.workflow_run.conclusion }}"
+          QC_OVERRIDE="${{ steps.ctx.outputs.qc_override }}"
+          if [ -n "$PRIMARY" ] && [ "$QC_CONCLUSION" != "success" ]; then
+            if [ "$QC_OVERRIDE" = "true" ]; then
+              # Human adjudication beats a (possibly hallucinated) judge REJECT.
+              # Only THIS verdict gate is overridable — the docker-build and
+              # runnable-preflight gates below stay hard. The Auto QC check
+              # remains red on the PR; the label is recorded in the PR timeline.
+              echo "::warning::qc-override label set on PR #${{ steps.ctx.outputs.pr_number }} — evaluating $PRIMARY despite Auto QC conclusion=${QC_CONCLUSION:-unknown}. The QC verdict stands; see the Auto QC run."
+            else
+              echo "::error::$PRIMARY not evaluated: Auto QC did not pass (conclusion=${QC_CONCLUSION:-unknown}). A reviewer can apply the 'qc-override' label and re-run Auto QC to evaluate anyway."
+              NOEVAL="true"
+              NOEVAL_REASON="$PRIMARY was not evaluated: Auto QC verdict was not a pass (conclusion=${QC_CONCLUSION:-unknown}); see the Auto QC run (or apply the qc-override label to evaluate anyway)"
+              PRIMARY=""
+            fi
+          fi
+
           # Gates: docker built, eval-affecting inputs changed OR missing model, runnable preflight.
           # Any failed gate clears PRIMARY so the final output is empty/false.
           if [ -n "$PRIMARY" ]; then
@@ -173,7 +204,9 @@ jobs:
               if [ "$MATCH" = "false" ]; then DOCKER_OK="false"; fi
             done
             if [ "$DOCKER_OK" = "false" ]; then
-              echo "skip $PRIMARY: dockerfile_builds failed in Phase 2"
+              echo "::error::$PRIMARY not evaluated: docker image failed to build (see Auto QC environment_docker)"
+              NOEVAL="true"
+              NOEVAL_REASON="$PRIMARY was not evaluated: docker image failed to build (see Auto QC environment_docker)"
               PRIMARY=""
             fi
           fi
@@ -195,14 +228,22 @@ jobs:
               fi
             done
             if [ "$HAS_INPUT_CHANGE" = "false" ] && [ "$MISSING_ANY_MODEL" = "false" ]; then
-              echo "skip $PRIMARY: eval exists for all models and no eval-affecting inputs changed"
+              # Stays green (not NOEVAL): eval already ran for every model and nothing
+              # eval-affecting changed. Reddening this would flag the post-eval commit-back
+              # re-trigger (which lands only eval/ files) as a failure of a successful eval.
+              echo "skip $PRIMARY: eval already exists for all models and no eval-affecting inputs changed"
               PRIMARY=""
             fi
           fi
 
           if [ -n "$PRIMARY" ]; then
-            if ! bash .github/scripts/eval_baseline/validate_runnable.sh "$PRIMARY"; then
-              echo "::warning::$PRIMARY failed runnable preflight; skipping"
+            if PREFLIGHT=$(bash .github/scripts/eval_baseline/validate_runnable.sh "$PRIMARY" 2>&1); then
+              :
+            else
+              LAST=$(printf '%s\n' "$PREFLIGHT" | tail -1)
+              echo "::error::$PRIMARY not evaluated: failed runnable preflight: $LAST"
+              NOEVAL="true"
+              NOEVAL_REASON="$PRIMARY was not evaluated: failed runnable preflight: $LAST"
               PRIMARY=""
             fi
           fi
@@ -218,6 +259,8 @@ jobs:
           {
             echo "tasks=$TASKS_JSON"
             echo "has_tasks=$HAS_TASKS"
+            echo "noeval=$NOEVAL"
+            echo "noeval_reason=$NOEVAL_REASON"
             echo "head_ref=${{ steps.ctx.outputs.head_ref }}"
             echo "head_sha=${{ steps.ctx.outputs.head_sha }}"
             echo "base_sha=${{ steps.ctx.outputs.base_sha }}"
@@ -227,12 +270,25 @@ jobs:
           echo "pr_number=${{ steps.ctx.outputs.pr_number }}" >> "$GITHUB_OUTPUT"
           echo "Eligible tasks: $TASKS_JSON"
 
+      # Green must mean "eval ran this run". A *selected* task that ended up not
+      # evaluated (QC did not pass, docker build failed, or runnable preflight failed)
+      # reds the job so a skip is never mistaken for a successful eval. The only green
+      # skips are "eval already ran for every model, nothing changed" and "no task
+      # changed in this PR" — neither is a skipped eval that someone expects. has_tasks
+      # is already false, so the baseline job skips regardless.
+      - name: Fail if a changed task was not evaluated
+        if: steps.find.outputs.noeval == 'true'
+        run: |
+          echo "::error::${{ steps.find.outputs.noeval_reason }}"
+          echo "A task changed in this PR was not evaluated (see the reason above / the Auto QC run)."
+          exit 1
+
   baseline:
     name: Baseline ${{ matrix.task }} (${{ matrix.agent.model }})
     runs-on: ubuntu-latest
     needs: detect-eligible
     if: always() && (github.event_name == 'workflow_dispatch' || needs.detect-eligible.outputs.has_tasks == 'true')
-    timeout-minutes: 60
+    timeout-minutes: 130
     strategy:
       fail-fast: false
       max-parallel: 5          # run multiple (task × model) rows in parallel;
@@ -244,13 +300,9 @@ jobs:
         # harbor_extra is appended to HARBOR_FLAGS for that row only.
         agent:
           - { name: codex,       model: gpt-5.4,            slug: gpt-5.4,            harbor_extra: "" }
-          - { name: claude-code, model: claude-sonnet-5,    slug: claude-sonnet-5,    harbor_extra: "" }
           # gemini-cli requires a provider/model form; 'google/' is stripped before the CLI runs.
           - { name: gemini-cli,  model: google/gemini-3.1-pro-preview, slug: google-gemini-3.1-pro-preview, harbor_extra: "" }
-          # Override kimi-cli's default .cn base_url with the international endpoint.
-          - { name: kimi-cli,    model: moonshot/kimi-k2.5,            slug: moonshot-kimi-k2.5,            harbor_extra: "--ak base_url=https://api.moonshot.ai/v1" }
-          # No native GLM provider in harbor; run GLM-5 via OpenRouter on opencode.
-          - { name: opencode,    model: openrouter/z-ai/glm-5,         slug: openrouter-z-ai-glm-5,         harbor_extra: "" }
+          - { name: claude-code, model: claude-sonnet-4-6,  slug: claude-sonnet-4-6,  harbor_extra: "" }
     permissions:
       id-token: write
       contents: write
@@ -306,27 +358,20 @@ jobs:
             apt-get update
           '
 
-      - name: Inject canonical tests/test.sh
-        # Force-overwrite from template so a writer's modified orchestrator
-        # cannot run, even if Validate let one through.
-        run: |
-          set -euo pipefail
-          TASK="${{ matrix.task }}"
-          CANONICAL=".github/scripts/test.sh"
-          [ -f "$CANONICAL" ] || { echo "::error::canonical $CANONICAL missing"; exit 2; }
-          mkdir -p "$TASK/tests"
-          cp "$CANONICAL" "$TASK/tests/test.sh"
-          chmod +x "$TASK/tests/test.sh"
-          echo "Injected canonical test.sh into $TASK/tests/ (sha: $(sha256sum "$TASK/tests/test.sh" | cut -d' ' -f1))"
-
       - name: Run baseline
         id: baseline
+        # Step-level timeout: a slow agent fails THIS STEP (recorded below) instead
+        # of cancelling the whole job, which would skip even if:always() steps and
+        # leave the previous attempt's committed artifacts posing as current.
+        timeout-minutes: 120
         env:
           OPENAI_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
           ANTHROPIC_API_KEY:  ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
-          GEMINI_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_GEMINI_API_KEY }}
-          MOONSHOT_API_KEY:   ${{ env.LLM_KEYS_CODE_ENVS_MOONSHOT_API_KEY }}
-          OPENROUTER_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENROUTER_API_KEY }}
+          # The gemini-cli BINARY demands GEMINI_API_KEY (proven by its agent log);
+          # harbor forwards both names into the agent container. Both come from the
+          # secret's GOOGLE_API_KEY entry.
+          GOOGLE_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_GOOGLE_API_KEY }}
+          GEMINI_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_GOOGLE_API_KEY }}
           HARBOR_FLAGS: "--env docker -y --debug ${{ matrix.agent.harbor_extra }}"
         run: |
           bash .github/scripts/eval_baseline/run_baseline.sh \
@@ -334,10 +379,58 @@ jobs:
             "${{ matrix.agent.name }}" \
             "${{ matrix.agent.model }}"
 
+      # Every attempt must leave a truthful committed record. On a non-success
+      # baseline step (timeout, crash, setup_errors exit): discard whatever the
+      # attempt staged (a broken-verifier reward must never be committed — see
+      # run_baseline exit 4), CLEAR the previous attempt's committed artifacts
+      # (they would otherwise pose as current — stale meta.json even convinces
+      # detect-eligible the model is already evaluated), and write an
+      # ATTEMPT_FAILED marker. History keeps the old artifacts; the tree stops lying.
+      - name: Record failed attempt
+        if: always() && steps.baseline.outcome != 'success'
+        run: |
+          set -euo pipefail
+          MODEL_SAFE=$(printf '%s' "${{ matrix.agent.model }}" | tr -c 'a-zA-Z0-9._-' '-')
+          EVAL_DIR="${{ matrix.task }}/eval/${MODEL_SAFE}"
+          git checkout -- "$EVAL_DIR" 2>/dev/null || true
+          git clean -fdq -- "$EVAL_DIR" 2>/dev/null || true
+          git rm -rq --ignore-unmatch "$EVAL_DIR" 2>/dev/null || true
+          rm -rf "$EVAL_DIR"
+          mkdir -p "$EVAL_DIR"
+          # Salvage the agent's streamed activity so a timeout shows WHAT it was
+          # doing (harbor writes these continuously; they survive the killed step).
+          # Tails are capped so a runaway log cannot bloat the branch.
+          SALVAGE="$EVAL_DIR/failed_attempt"
+          mkdir -p "$SALVAGE"
+          if [ -n "${EB_HARBOR_STDOUT:-}" ] && [ -f "$EB_HARBOR_STDOUT" ]; then
+            tail -c 200000 "$EB_HARBOR_STDOUT" > "$SALVAGE/harbor_stdout.tail.txt"
+          fi
+          if [ -n "${EB_JOBS_DIR:-}" ] && [ -d "$EB_JOBS_DIR" ]; then
+            find "$EB_JOBS_DIR" -type f \( -name "agent_log*" -o -name "*trajectory*" -o -path "*logs/agent*" \) 2>/dev/null \
+              | head -8 | while read -r F; do
+                  SAFE=$(printf '%s' "${F#"$EB_JOBS_DIR"/}" | tr -c 'a-zA-Z0-9._-' '_')
+                  tail -c 300000 "$F" > "$SALVAGE/${SAFE}.tail" 2>/dev/null || true
+                done
+          fi
+          cat > "$EVAL_DIR/ATTEMPT_FAILED.md" <<EOF
+          # Latest baseline attempt FAILED — no current artifacts
+          - outcome: ${{ steps.baseline.outcome }}
+          - model: ${{ matrix.agent.model }}
+          - run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          - recorded: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+          Artifacts from earlier attempts were cleared so a stale result cannot
+          pose as current (git history retains them). meta.json is intentionally
+          absent so detect-eligible re-runs this model. failed_attempt/ holds
+          capped tails of the agent's streamed logs from THIS attempt — what it
+          was doing when it died.
+          EOF
+
       - name: Commit baseline back to PR head branch
         # Same-repo PRs only — fork PRs can't push from base repo (artifact
-        # preserves the run); workflow_dispatch target is ambiguous.
-        if: github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository
+        # preserves the run); workflow_dispatch target is ambiguous. always():
+        # failed attempts commit their ATTEMPT_FAILED marker too.
+        if: always() && github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH:   ${{ needs.detect-eligible.outputs.head_ref }}
@@ -400,9 +493,9 @@ jobs:
                      -m "Generated by eval-baseline workflow run ${{ github.run_id }}"
 
           # Rebase-and-push survives concurrent sibling matrix pushes.
-          # --autostash handles the uncommitted test.sh injection. Abort
-          # half-rebases on conflict. FETCH_HEAD is used because checkout@v4
-          # with ref:<sha> may not configure origin/$BRANCH.
+          # --autostash preserves any uncommitted working-tree changes across the
+          # rebase. Abort half-rebases on conflict. FETCH_HEAD is used because
+          # checkout@v4 with ref:<sha> may not configure origin/$BRANCH.
           PUSHED=false
           for ATTEMPT in 1 2 3; do
             if ! git fetch origin "$BRANCH"; then

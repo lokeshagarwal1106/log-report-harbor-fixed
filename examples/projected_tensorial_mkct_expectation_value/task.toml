@@ -9,7 +9,8 @@ tags = [
   "COG-02",
   "COG-06",
   "TOOL-02",
-  "DATA-04",
+  "DATA-05",
+  "INT-02",
   "INT-05",
   "TSK-01",
   "TSK-06",
@@ -54,12 +55,14 @@ report_sections = [
 [eval_config]
 programmatic_weight = 0.30
 llm_judge_weight = 0.70
-# Element-wise 5% relative tolerance for the matrix-valued answer keys (see
-# instruction.md Section 4). The scalar Q is checked at a tighter 1% (Q_RTOL in
-# tests/check_programmatic.py) and n_stable_modes must match exactly.
-programmatic_tolerance = 0.05
-judge_model = "claude-sonnet-4-6"
+judge_model = "claude-sonnet-5"
 rubric_file = "tests/rubric.json"
+
+[verifier.env]
+# Resolved by harbor from the HOST environment at verify time (resolve_env_vars):
+# the committed value is only this template string, never the secret. Without it
+# the in-container rubric judge (llm_judge.py) has no key and silently scores 0.
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
 
 [reference_solution]
 script = "solution/solve.py"

@@ -2,11 +2,12 @@
 
 Provider-agnostic. The model decides the provider: claude* -> Anthropic, everything
 else -> OpenAI (the default). Keys are read from the environment or a .env file found
-by walking up from the cwd. Defaults: model gpt-5.4 (override with QCEVAL_LLM_MODEL or
+by walking up from the cwd. Defaults: model gpt-5.6-terra (override with QCEVAL_LLM_MODEL or
 --model), samples 3 (QCEVAL_LLM_SAMPLES).
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -14,6 +15,17 @@ import statistics
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+
+class DocumentRejectedError(Exception):
+    """The provider returned a 4xx naming an attached document/file (a malformed or
+    unreadable PDF). Distinguishable so callers turn it into a check failure instead
+    of a retry storm; never retried and never routed to the fallback model."""
+
+    def __init__(self, message: str, *, name: str = ""):
+        super().__init__(message)
+        self.name = name
+
 
 # Substrings that mark a retryable transient API failure.
 _TRANSIENT = ("rate limit", "ratelimit", "429", "overloaded", "overload", "529",
@@ -25,7 +37,25 @@ def _is_transient(exc: Exception) -> bool:
     s = f"{type(exc).__name__} {exc}".lower()
     return any(t in s for t in _TRANSIENT)
 
-DEFAULT_MODEL = "gpt-5.4"
+
+def _as_document_rejection(exc: Exception, documents: list[dict] | None) -> DocumentRejectedError | None:
+    """Map a provider 4xx that mentions the attached document/file to
+    DocumentRejectedError. Only fires when documents were attached; 429 stays
+    transient. Returns None when the error is not about the attachments."""
+    if not documents:
+        return None
+    status = getattr(exc, "status_code", None)
+    if not isinstance(status, int) or not (400 <= status < 500) or status == 429:
+        return None
+    s = str(exc).lower()
+    if not any(w in s for w in ("document", "file", "pdf", "attachment")):
+        return None
+    named = [d["name"] for d in documents if str(d.get("name", "")).lower() in s]
+    name = named[0] if named else "; ".join(str(d.get("name", "")) for d in documents)
+    return DocumentRejectedError(
+        f"provider rejected an attached document (HTTP {status}): {exc}", name=name)
+
+DEFAULT_MODEL = "gpt-5.6-terra"
 
 
 def _load_dotenv() -> None:
@@ -175,26 +205,68 @@ class LlmService:
         self._clients[provider] = c
         return c
 
-    def _call(self, model: str, system: str, user: str) -> str:
+    @staticmethod
+    def _anthropic_user_content(user: str, documents: list[dict] | None):
+        """documents=None keeps today's plain-string content byte-identical."""
+        if not documents:
+            return user
+        blocks: list[dict] = [
+            {"type": "document",
+             "source": {"type": "base64",
+                        "media_type": d.get("media_type", "application/pdf"),
+                        "data": base64.b64encode(d["data"]).decode("ascii")}}
+            for d in documents
+        ]
+        blocks.append({"type": "text", "text": user})
+        return blocks
+
+    @staticmethod
+    def _openai_user_content(user: str, documents: list[dict] | None):
+        """documents=None keeps today's plain-string content byte-identical."""
+        if not documents:
+            return user
+        parts: list[dict] = [
+            {"type": "file",
+             "file": {"filename": str(d.get("name", "document.pdf")),
+                      "file_data": (f"data:{d.get('media_type', 'application/pdf')};base64,"
+                                    + base64.b64encode(d["data"]).decode("ascii"))}}
+            for d in documents
+        ]
+        parts.append({"type": "text", "text": user})
+        return parts
+
+    def _call(self, model: str, system: str, user: str,
+              documents: list[dict] | None = None) -> str:
         provider = _provider_for(model)
         client = self._client(provider)
-        if provider == "anthropic":
-            resp = client.messages.create(
-                model=model, max_tokens=4000, system=system,
-                messages=[{"role": "user", "content": user}])
-            return "".join(getattr(b, "text", "") for b in resp.content)
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "system", "content": system},
-                      {"role": "user", "content": user}])
-        return resp.choices[0].message.content or ""
+        try:
+            if provider == "anthropic":
+                resp = client.messages.create(
+                    model=model, max_tokens=4000, system=system,
+                    messages=[{"role": "user",
+                               "content": self._anthropic_user_content(user, documents)}])
+                return "".join(getattr(b, "text", "") for b in resp.content)
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[{"role": "system", "content": system},
+                          {"role": "user",
+                           "content": self._openai_user_content(user, documents)}])
+            return resp.choices[0].message.content or ""
+        except Exception as exc:
+            rej = _as_document_rejection(exc, documents)
+            if rej is not None:
+                raise rej from exc
+            raise
 
-    def _complete_retry(self, model: str, system: str, user: str) -> str:
+    def _complete_retry(self, model: str, system: str, user: str,
+                        documents: list[dict] | None = None) -> str:
         """One completion, with exponential backoff on transient API errors."""
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                return self._call(model, system, user)
+                return self._call(model, system, user, documents)
+            except DocumentRejectedError:
+                raise  # a 4xx about the attachment: retrying cannot help
             except Exception as exc:
                 last = exc
                 if attempt < self.max_retries and _is_transient(exc):
@@ -203,21 +275,29 @@ class LlmService:
                 raise
         raise last  # pragma: no cover
 
-    def _judge_with(self, model: str, system: str, user: str) -> list[DimensionScore]:
+    def _judge_with(self, model: str, system: str, user: str,
+                    documents: list[dict] | None = None) -> list[DimensionScore]:
         samples: list[list[DimensionScore]] = []
         for _ in range(self.n_samples):
             try:
-                samples.append(parse_dimensions(self._complete_retry(model, system, user)))
+                samples.append(parse_dimensions(
+                    self._complete_retry(model, system, user, documents)))
             except ValueError:
                 continue  # unparseable sample is dropped; the other samples cover it
         if not samples:
             raise ValueError("no parseable judge samples")
         return consensus(samples)
 
-    def judge(self, system: str, user: str) -> list[DimensionScore]:
+    def judge(self, system: str, user: str,
+              documents: list[dict] | None = None) -> list[DimensionScore]:
+        """documents: optional [{"name", "media_type", "data": bytes}, ...] attached
+        provider-natively ahead of the user text. None leaves the request payload
+        byte-identical to the text-only path."""
         try:
-            return self._judge_with(self.model, system, user)
+            return self._judge_with(self.model, system, user, documents)
+        except DocumentRejectedError:
+            raise  # the attachment is bad; the fallback model would reject it too
         except Exception:
             if self.fallback_model and self.fallback_model != self.model:
-                return self._judge_with(self.fallback_model, system, user)
+                return self._judge_with(self.fallback_model, system, user, documents)
             raise

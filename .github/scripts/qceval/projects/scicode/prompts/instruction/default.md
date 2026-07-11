@@ -148,7 +148,7 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 
 **Rubric:** The instruction defines observable, machine-checkable structural outputs: result paths under `/home/agent/results/`, per-artifact schemas (named keys, file structure, required sections), value types (int / float / str / array shape), units of numeric values, figure filenames and required visual content, and report sections (named, ordered or unordered).
 
-This rubric does NOT grade numeric tolerances. Numeric tolerance enforcement is handled outside instruction_qc (via `task.toml [eval_config].programmatic_tolerance` and the eval pipeline); the agent does not need to be told the tolerance, only that one applies.
+This rubric does NOT grade numeric tolerances. Numeric tolerance enforcement is handled outside instruction_qc (by the constants in `tests/check_programmatic.py`); the agent does not need to be told the tolerance, only that one applies.
 
 **Rationale:** Structural checks, programmatic checks, and LLM-judge graders need the contract for what to look for. "Produce a summary of the findings" is ungradable; "write `report.md` containing sections Scope/Methods/Findings/Discussion, plus `answer.json` with keys X/Y/Z (all floats)" is.
 
@@ -181,22 +181,24 @@ This rubric does NOT grade numeric tolerances. Numeric tolerance enforcement is 
 
 **Rubric:** Unspecified implementation choices in the prompt do NOT push valid answers outside the grader tolerance. The task is constrained enough — by prompt + data + eval tolerance combined — that any competent implementation lands inside the acceptance band.
 
+**Non-reproducible outputs are an automatic determinism failure (score ≤ 5), independent of the materiality test below:** if a required `answer.json` field or `task.toml [expected_output]` schema key is inherently non-reproducible — a wall-clock timing (`*_runtime_ms`, `elapsed_ms`, `*_latency`), a timestamp/date, or an unseeded random draw written into the graded answer — flag it. Such a value never reproduces across runs and cannot be graded deterministically; it belongs in `report.md`, not `answer.json`.
+
 **Materiality test (REQUIRED before scoring ≤ 6).** An "unspecified-choice" complaint is only valid if **all three** of these hold:
 
   (i)   you name a specific concrete alternative an agent might pick (not "any of many possible methods" — one *specific* alternative),
-  (ii)  you point at the specific graded quantity (from `task.toml [expected_output]` / the instruction's deliverable contract; the test files themselves are not provided to you), the `answer.json` schema in `task.toml [expected_output]`, or `tests/rubric.json` that the alternative's output would FAIL (e.g. "the alternative produces `b_map = 1.32` but the golden is `0.87` and `check_programmatic.py` compares with rtol=0.05" — not "the answer might differ"),
+  (ii)  you point at the specific graded quantity (from `task.toml [expected_output]` / the instruction's deliverable contract; the test files themselves are not provided to you), the `answer.json` schema in `task.toml [expected_output]`, or `tests/rubric.json` that the alternative's output would FAIL (e.g. "the alternative produces `b_map = 1.32` but the golden is `0.87` and `check_programmatic.py` compares at the task's declared tolerance" — not "the answer might differ"),
   (iii) the check actually compares exact values rather than a range, threshold, or qualitative criterion. **Range checks, presence checks, sign checks, and within-bounds checks do NOT count as a failing check** — the alternative just has to land inside the band.
 
 If any of (i), (ii), (iii) is missing, the task is deterministic-enough — score ≥ 7. Generic "the method isn't fully pinned" or "the answer could vary" is NOT sufficient.
 
-**Anchor: how to apply the materiality test.** Most SciCode tasks set `programmatic_tolerance = 0.05`. On well-anchored physical / statistical workflows (FRB inference, BAO fit, neutron transport, MHD, gradient-descent training where the data is constraining), differences from integrator choice, seed, library version, RNG order, normalization convention, etc. typically land well below 5%. Do not flag those.
+**Anchor: how to apply the materiality test.** Judge against the tolerance the instruction itself states (its tolerance language, including any per-field tolerances). On well-anchored physical / statistical workflows (FRB inference, BAO fit, neutron transport, MHD, gradient-descent training where the data is constraining), differences from integrator choice, seed, library version, RNG order, normalization convention, etc. typically land well inside such a tolerance. Do not flag those.
 
 **Rationale:** Ambiguous methods are only a grading problem when they actually move the graded number outside the tolerance. If two competent solutions converge to the same answer within tolerance regardless of unspecified protocol details, the prompt is doing its job. The previous formulation over-flagged tasks where the data + tolerance jointly cover normal implementation variance.
 
   10 — Protocol fully specified (data slice, seed where applicable, exact metric definition, tolerance); answer would be near-identical across competent attempts.
    8 — Some implementation choices unspecified, BUT data + tolerance jointly constrain the answer; competent implementations land inside the eval tolerance.
    7 — Some unspecified details that *could* move the answer near the tolerance boundary; materially correct submissions still pass.
-   5 — A specific named unspecified choice has a defensible alternative that, by reasoned estimate, would push the answer outside `programmatic_tolerance`. The feedback MUST state the choice and the alternative concretely; otherwise revise upward.
+   5 — A specific named unspecified choice has a defensible alternative that, by reasoned estimate, would push the answer outside the instruction's stated tolerance. The feedback MUST state the choice and the alternative concretely; otherwise revise upward.
    1 — Multiple unspecified choices each independently push the answer outside tolerance; correct-looking submissions can disagree by orders of magnitude.
 
 ## SC11 has_scientific_work  (ground in: instruction.md)
@@ -216,6 +218,8 @@ If any of (i), (ii), (iii) is missing, the task is deterministic-enough — scor
 **Rubric:** The instruction does NOT reveal solution-specific implementation details that remove the need for scientific reasoning. Leakage takes several forms — all count: prose that names the analytic recipe, REQUIRED JSON schema keys / required terminology / mandated field names that name the specific mechanism / algorithm / parameter the agent is asked to *identify* from the source.
 
 **Rationale:** The prompt may specify outcomes and constraints, but should not hand the agent the hidden pipeline, the exact algorithm, the specific mechanism names, or the step-by-step code structure. "Run a Mann-Whitney U test at α=0.05" leaks; "test whether the two distributions differ significantly" does not. A required JSON key called `mann_whitney_p_value` leaks just as hard as the prose form — the agent can satisfy the schema by transcribing the name rather than reasoning to it.
+
+**Not leakage (do NOT flag these):** (a) a value restated in the prompt that is already present in the provided data/sources the agent reads — reproduce-from-a-paper tasks legitimately show the paper's target numbers, which the agent must still *produce and verify* via the required artifacts (witnesses, proofs, recomputation); (b) naming a tool, method, solver, or parameter the task **prescribes** — a tool-orchestration task that hands the agent specific solvers/encodings is defining the task, not leaking. Only flag a mechanism/value the agent is meant to derive **blind** and that the grader does not require an artifact to back.
 
   10 — The prompt specifies outcomes and constraints only; algorithm choice, library choice, pipeline structure, and mechanism naming are entirely up to the agent.
    8 — Outcomes and constraints stated; the prompt may name the high-level **subject** (e.g. "analyze the architecture in paper X") but NOT the specific mechanisms / algorithms / parameters the agent must identify from the source.
@@ -261,9 +265,9 @@ This rubric does NOT cover figure-vs-image content (that is SC20), scope-vs-requ
 
 **Rationale:** SciCode is designed to test frontier scientific workflows. A task that could appear verbatim in a CS undergrad problem set isn't the right shape, even if it's well-formed.
 
-  10 — Task is anchored to a specific named real artifact (paper with mounted PDF, dataset with provenance, expert-authored scenario tied to a sub-discipline); the work could plausibly appear in a research workflow.
+  10 — Task is anchored to a specific named real artifact (paper with mounted PDF, dataset with provenance, expert-authored scenario tied to a sub-discipline); the work fits a research workflow.
    8 — Task is anchored to a real concrete artifact; the work is research-flavored.
-   7 — Task is anchored to a real artifact; the work shape is somewhat generic but the framing is concrete.
+   7 — Task is anchored to a real artifact; the work shape is generic but the framing is concrete and anchored.
    5 — Task is loosely grounded (e.g. names a real area but uses toy / synthetic data) OR uses a real dataset for a textbook-shaped problem ("compute R²").
    1 — Pure textbook exercise / generic Kaggle problem with no specific scientific narrative.
 
@@ -342,7 +346,9 @@ For tasks matching one of those types, "compliance-dominated" should score 7 ins
 
 ## OUTPUT FORMAT (authoritative — overrides any other output instruction above)
 
-Score the 19 rubrics listed below. Return ONLY a single JSON object, no markdown, no prose:
+Score the 19 rubrics listed below. Return ONLY a single JSON object, no markdown, no prose.
+
+**Rationale discipline (every dimension):** lead with the single most important concrete defect — cite the file and location, and state what it does vs what the instruction/task.toml declares — then the fix. Address ONLY this dimension: an issue that belongs to another listed dimension goes there, not here. State definite findings — no hedging words ("somewhat", "arguably", "roughly", "not entirely", "materially", "plausibly"). If it is not a real defect, do not raise it.
 
 {"dimensions": [
   {"id": "<rubric_id>", "score": <int 1-10>, "rationale": "<feedback; cite the file/section; fold your ±1 defenses into one or two sentences>"}

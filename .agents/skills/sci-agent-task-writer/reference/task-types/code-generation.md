@@ -87,6 +87,7 @@ Think of the prompt as a **job contract** for the code. Be specific about:
 * Shell commands (mkdir, how to save files). The harness handles that.
 * Copy-paste pseudocode that gives away the solution.
 * Vague instructions like "implement the method from the paper" without saying what the method *does*.
+* Negative warnings ("do not merely summarize", "X will be rejected"). State the required behavior positively; negative phrasing implies the shallow behavior is the default.
 
 ## Hidden tests (HIDDEN_CASES)
 
@@ -153,7 +154,7 @@ Keep it small. The grader **runs the code** to grade it. answer.json is just a s
 
 ## Reviewer notes (README.md)
 
-The previous layout had a separate golden_solution.md; it is merged away. solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
+solution/report.md is the golden exemplar of the agent's deliverable, and the reviewer-only reasoning goes in README.md alongside the source record. For this type, README.md should cover:
 
 1. How the implementation target maps to the source (section, equations, algorithm), and the key derivations a correct solution must get right
 2. Rationale for the HIDDEN_CASES: which behaviors each case probes and why the set blocks hardcoding

@@ -121,9 +121,28 @@ def environment_static(ctx: Context) -> LayerResult:
             continue
         if not list(ctx_dir.glob(src)) and not (ctx_dir / src).exists():
             unresolved.append(src)
+    if unresolved:
+        src = unresolved[0]
+        rel = src.lstrip("./")
+        first_want = "environment/" + rel
+        srcs = ", ".join(unresolved)
+        if (t.dir / rel).exists():
+            copy_detail = (f"environment/Dockerfile copies {srcs}, but the source is at the task "
+                           f"root ({src}), not {first_want}")
+            copy_fix = (f"move {src} into environment/ so it becomes {first_want}. Docker builds "
+                        "from environment/ and cannot see files at the task root, so do not "
+                        "delete the COPY line or the agent loses its inputs.")
+        else:
+            wants = ", ".join("environment/" + s.lstrip("./") for s in unresolved)
+            copy_detail = f"environment/Dockerfile copies {srcs}, which does not exist at {wants}"
+            copy_fix = (f"create the missing path (e.g. {first_want}) with the files the task "
+                        "needs, or delete the COPY line from environment/Dockerfile. Docker copies "
+                        f"from environment/, so a Dockerfile path like '{src}' means '{first_want}'.")
+    else:
+        copy_detail = ""
+        copy_fix = ""
     items.append(CheckResult("copy_sources_resolve", not unresolved,
-                             detail=f"unresolved COPY: {unresolved}",
-                             fix="COPY sources must exist in the build context"))
+                             detail=copy_detail, fix=copy_fix))
 
     # COPY destinations must not be shadowed by a harness-managed bind-mount: results,
     # tests, and solution are always harness-managed, so COPYing into them is always
@@ -265,6 +284,67 @@ def provenance_scrub(ctx: Context) -> LayerResult:
                                  detail=f"extra keys: {extra}",
                                  fix=f"task.toml [metadata] limited to {sorted(wl)}"))
     return checks(items)
+
+# --------------------------------------------------------------------------- #
+# arXiv-style filename: YYMM.NNNNN (2602.10629 = 2026-02). Anchored at the start
+# of the filename; prefixed names (P01_2602.01842.pdf) are not confidently datable.
+_ARXIV_NAME_RE = re.compile(r"^(\d{2})(\d{2})\.\d{4,5}")
+
+# SKILL.md recency policy: primary anchor published after 2025-08-31; supporting
+# papers after 2025-03-31. Encoded as (year, month) floors on the arXiv YYMM date.
+_PRIMARY_FLOOR = (2025, 9)     # newest datable paper must be >= 2025-09
+_SUPPORTING_FLOOR = (2025, 4)  # every datable paper must be >= 2025-04
+
+
+@layer(phase="static", blocking=True)
+def paper_recency(ctx: Context) -> LayerResult:
+    """Deterministic recency gate for paper-sourced tasks, from arXiv-style
+    filenames under environment/data. The NEWEST datable paper must postdate
+    2025-08-31 (the primary-anchor rule) and ALL datable papers must postdate
+    2025-03-31 (the supporting-paper rule). Non-arXiv filenames are noted, not
+    failed; with zero datable files recency is statically unverifiable."""
+    t = ctx.task
+    d = t.data_dir
+    pdfs = sorted(p for p in d.rglob("*.pdf")) if d is not None else []
+    if not pdfs:
+        return skip("no PDFs under environment/data; recency gate not applicable")
+
+    datable: list[tuple[str, int, int]] = []
+    undatable: list[str] = []
+    for p in pdfs:
+        m = _ARXIV_NAME_RE.match(p.name)
+        if m and 1 <= int(m.group(2)) <= 12:
+            datable.append((p.name, 2000 + int(m.group(1)), int(m.group(2))))
+        else:
+            undatable.append(p.name)
+    notes = ("not arXiv-datable from filename: " + ", ".join(undatable)) if undatable else ""
+
+    if not datable:
+        return checks([CheckResult(
+            "paper_recency_verifiable", True,
+            detail="no arXiv-dated filenames; recency unverifiable statically "
+                   "(the source_suitability judge screens it from the papers)")],
+            notes=notes)
+
+    items: list[CheckResult] = []
+    newest = max(datable, key=lambda x: (x[1], x[2]))
+    newest_ok = (newest[1], newest[2]) >= _PRIMARY_FLOOR
+    items.append(CheckResult(
+        "primary_anchor_recent", newest_ok,
+        severity="critical" if not newest_ok else "major",
+        detail=f"newest datable paper {newest[0]} = {newest[1]}-{newest[2]:02d} "
+               f"(primary anchor must postdate 2025-08-31)",
+        fix="" if newest_ok else "re-anchor the task on a paper published after 2025-08-31"))
+    stale = [(n, y, m) for n, y, m in datable if (y, m) < _SUPPORTING_FLOOR]
+    items.append(CheckResult(
+        "supporting_papers_recent", not stale,
+        severity="critical" if stale else "major",
+        detail=("; ".join(f"{n} = {y}-{m:02d}" for n, y, m in stale)
+                + " predate the 2025-03-31 supporting-paper cutoff") if stale
+               else f"all {len(datable)} datable paper(s) postdate 2025-03-31",
+        fix="" if not stale else "replace papers dated on or before 2025-03 with in-policy sources"))
+    return checks(items, notes=notes)
+
 
 # rubric_structure was removed: rubric.json is generator-owned, so its schema is
 # generator-assurance (validated once), not per-task QC.

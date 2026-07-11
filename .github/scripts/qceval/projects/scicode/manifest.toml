@@ -6,10 +6,8 @@ layer_modules = ["projects.scicode.layers"]
 # On-disk eval/<slug>/ dir names; keep in lock-step with eval-baseline.yml's matrix.
 target_models = [
   "gpt-5.4",
-  "claude-sonnet-5",
   "google-gemini-3.1-pro-preview",
-  "moonshot-kimi-k2.5",
-  "openrouter-z-ai-glm-5",
+  "claude-sonnet-4-6",
 ]
 runs_per_cell = 1
 eval_run_subdirs = [""]   # scicode cell = evals/<task>/<model>/ (no run-N subdir)

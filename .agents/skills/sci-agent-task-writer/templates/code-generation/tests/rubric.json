@@ -22,7 +22,7 @@
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Trajectory shows the agent ran its self-tests and observed them passing before submitting.",
-      "description": "Check trajectory.jsonl for a test run whose output the agent inspected. Do not award if tests were written but never executed."
+      "description": "Check trajectory.json for a test run whose output the agent inspected. Do not award if tests were written but never executed."
     },
     {
       "id": 4,

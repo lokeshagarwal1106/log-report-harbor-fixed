@@ -15,14 +15,18 @@ prose. It retries a 529 overload, and if a figure breaks the request it drops th
 figure and retries.
 
 judge_config.json keys: task_context (str); text_deliverables (list of
-{label, tag, one of path|code_dir [+ max_files/globs], note?, optional?});
-figure_files (list of name|{name,label}); figure_dir (str, default "figures").
-The model and token budget are constants below, not config.
+{label, tag, one of path|code_dir [+ max_files/globs], note?, optional?,
+trajectory?}); figure_files (list of name|{name,label}); figure_dir (str,
+default "figures"). The model and token budget are constants below, not config.
+A deliverable with trajectory=true (path only) is filtered to compact per-event
+records and truncated head+tail, so a long run's start (setup, ordering) and end
+(final edits, tests, submission) both reach the judge.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import json
 import os
 import random
@@ -39,7 +43,7 @@ CONFIG_FILE = Path(__file__).resolve().parent / "judge_config.json"
 # Fixed judge model + token budget (engine mechanics, not per-task config).
 # RESERVE_TOKENS covers the judge's output + prompt scaffolding (figures aren't
 # counted). CHARS_PER_TOKEN under-counts on purpose so char caps stay in-window.
-JUDGE_MODEL = "claude-sonnet-4-6"
+JUDGE_MODEL = "claude-sonnet-5"
 MAX_CONTEXT_TOKENS = 1_000_000
 RESERVE_TOKENS = 32_000
 CHARS_PER_TOKEN = 3
@@ -115,6 +119,10 @@ def load_config(path: Path) -> JudgeConfig:
             raise ConfigError(f"{where}.note must be a string")
         if "optional" in d and not isinstance(d["optional"], bool):
             raise ConfigError(f"{where}.optional must be a boolean")
+        if "trajectory" in d and not isinstance(d["trajectory"], bool):
+            raise ConfigError(f"{where}.trajectory must be a boolean")
+        if d.get("trajectory") and not d.get("path"):
+            raise ConfigError(f"{where}.trajectory is only valid with `path` (a single log file)")
 
     figs_raw = raw.get("figure_files", [])
     if not isinstance(figs_raw, list):
@@ -221,6 +229,134 @@ def _truncate(text: str, budget: int, name: str, events: list[str]) -> str:
     )
 
 
+# Trajectory deliverables (judge_config "trajectory": true) are filtered before
+# truncation: each event's long string/array values are capped so one giant
+# observation (a file dump, a base64 blob, pages of stdout) can't crowd out the
+# rest, while the event sequence and tool identities are preserved. The survivor
+# is then truncated head+tail, not head-only, so both the run's start and its end
+# reach the judge -- the boundaries the trajectory rubric items ask about.
+_TRAJ_STR_CAP = 600   # max chars kept per string field inside an event
+_TRAJ_LIST_CAP = 40   # max elements kept per array inside an event
+# Keys under which a wrapper object commonly nests its event array (ATIF uses
+# "steps"). Checked in order; if none match, the longest top-level list wins.
+_TRAJ_EVENT_KEYS = ("steps", "events", "trajectory", "messages", "turns", "history", "interactions")
+
+
+def _compact_json_value(v: Any) -> Any:
+    """Shrink one parsed trajectory value: cap long strings, cap long arrays,
+    recurse into objects/arrays. Keeps structure and keys (sequence and tool
+    identities matter) while dropping bulk (file contents, blobs, huge stdout)."""
+    if isinstance(v, str):
+        return v if len(v) <= _TRAJ_STR_CAP else v[:_TRAJ_STR_CAP] + f"...[+{len(v) - _TRAJ_STR_CAP}c]"
+    if isinstance(v, list):
+        capped = [_compact_json_value(x) for x in v[:_TRAJ_LIST_CAP]]
+        if len(v) > _TRAJ_LIST_CAP:
+            capped.append(f"...[+{len(v) - _TRAJ_LIST_CAP} more]")
+        return capped
+    if isinstance(v, dict):
+        return {k: _compact_json_value(val) for k, val in v.items()}
+    return v
+
+
+def _filter_trajectory(raw: str, name: str, events: list[str]) -> str:
+    """Reduce a trajectory log to compact per-event lines before truncation.
+    Recognizes the three shapes harnesses emit: a bare JSON array of events; a
+    wrapper object nesting the events under a key (e.g. ATIF's "steps", with the
+    surrounding session metadata kept as a leading META line); and JSONL (one
+    JSON object per line). Each event is compacted by _compact_json_value;
+    non-JSON lines are kept but capped. Returns the raw text unchanged if it
+    yields nothing, so truncation still applies."""
+    text = raw.strip()
+    if not text:
+        return raw
+    parsed: Any = None
+    if text[0] in "[{":
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            parsed = None
+    records: list[Any] | None = None
+    header: dict | None = None
+    events_key: str | None = None
+    if isinstance(parsed, list):
+        records = parsed
+    elif isinstance(parsed, dict):
+        for k in _TRAJ_EVENT_KEYS:
+            if isinstance(parsed.get(k), list) and parsed[k]:
+                records, events_key = parsed[k], k
+                break
+        if records is None:  # no known key: take the longest top-level list
+            lists = [(k, v) for k, v in parsed.items() if isinstance(v, list) and v]
+            if lists:
+                events_key, records = max(lists, key=lambda kv: len(kv[1]))
+        if records is not None:
+            header = {k: v for k, v in parsed.items() if k != events_key}
+        else:
+            records = [parsed]  # a single object with no event array: compact whole
+
+    out: list[str] = []
+    if records is not None:
+        if header:
+            out.append("META " + json.dumps(_compact_json_value(header), ensure_ascii=False, separators=(",", ":")))
+        for rec in records:
+            out.append(json.dumps(_compact_json_value(rec), ensure_ascii=False, separators=(",", ":")))
+    elif parsed is None:  # JSONL or non-JSON: one object per line, cap the rest
+        for line in text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except Exception:
+                out.append(s if len(s) <= _TRAJ_STR_CAP else s[:_TRAJ_STR_CAP] + f"...[+{len(s) - _TRAJ_STR_CAP}c]")
+                continue
+            out.append(json.dumps(_compact_json_value(obj), ensure_ascii=False, separators=(",", ":")))
+    if not out:
+        return raw
+    n = len(records) if records is not None else len(out)
+    label = f"{events_key!r} events" if events_key else "events"
+    events.append(f"{name}: trajectory filtered to {n} {label} (long fields/arrays capped)")
+    return "\n".join(out)
+
+
+def _truncate_head_tail(text: str, budget: int, name: str, events: list[str]) -> str:
+    """Cap to budget keeping whole lines from BOTH ends and dropping the middle.
+    For filtered trajectories the head (setup, early ordering) and tail (final
+    edits, tests, submission) carry the evidence; the repetitive middle is least
+    load-bearing. Splits the budget evenly between the ends without overlap. Falls
+    back to head-only truncation if a single line already exceeds half the budget."""
+    if len(text) <= budget:
+        return text
+    lines = text.split("\n")
+    half = budget // 2
+    head: list[str] = []
+    head_len = 0
+    i = 0
+    while i < len(lines) and head_len + len(lines[i]) + 1 <= half:
+        head.append(lines[i])
+        head_len += len(lines[i]) + 1
+        i += 1
+    tail: list[str] = []
+    tail_len = 0
+    j = len(lines) - 1
+    while j >= i and tail_len + len(lines[j]) + 1 <= half:
+        tail.append(lines[j])
+        tail_len += len(lines[j]) + 1
+        j -= 1
+    tail.reverse()
+    if not head and not tail:
+        return _truncate(text, budget, name, events)
+    dropped = j - i + 1
+    events.append(
+        f"{name}: truncated head+tail at {budget} chars ({len(text)} total); {dropped} middle line(s) dropped"
+    )
+    marker = (
+        f"\n... [GRADER NOTE: {name} truncated; {dropped} middle event(s) omitted. The run's "
+        "start and end are shown; content between them was not shown to you.] ...\n"
+    )
+    return "\n".join(head) + marker + "\n".join(tail)
+
+
 def _per_deliverable_budget_chars(cfg: JudgeConfig) -> int:
     """Equal char share of usable context (MAX_CONTEXT_TOKENS - RESERVE_TOKENS)
     per deliverable."""
@@ -276,11 +412,24 @@ def _load_source_text(path: Path) -> str:
     return raw
 
 
-def _read_capped(path: Path, budget: int, events: list[str]) -> str:
+def _read_trajectory_raw(path: Path) -> str:
+    """Read a trajectory log as text, transparently decompressing .gz (the eval
+    side stores trajectory.json.gz). Format-agnostic: _filter_trajectory then
+    handles ATIF (object with a steps array), a bare array, or JSONL."""
+    if path.suffix.lower() == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8", errors="ignore") as f:
+            return f.read()
+    return path.read_text(encoding="utf-8", errors="ignore")
+
+
+def _read_capped(path: Path, budget: int, events: list[str], trajectory: bool = False) -> str:
     if not path.exists():
         events.append(f"{path.name}: missing")
         return f"(missing: {path.name})"
     try:
+        if trajectory:
+            raw = _read_trajectory_raw(path)
+            return _truncate_head_tail(_filter_trajectory(raw, path.name, events), budget, path.name, events)
         return _truncate(_load_source_text(path), budget, path.name, events)
     except Exception as exc:
         events.append(f"{path.name}: read error: {type(exc).__name__}: {exc}")
@@ -338,15 +487,24 @@ def artifacts_block(cfg: JudgeConfig, results_dir: Path, events: list[str]) -> s
         if d.get("code_dir"):
             target = results_dir / d["code_dir"]
             if d.get("optional") and not target.exists():
+                events.append(f"{d['tag']}: optional and missing ({d['code_dir']}); omitted")
                 continue
             max_files = d.get("max_files", 8)
             globs = tuple(d.get("globs", _DEFAULT_CODE_GLOBS))
             body = _read_code_dir(target, share, max_files, globs, events)
         else:
             target = results_dir / d["path"]
+            if bool(d.get("trajectory")) and not target.exists():
+                gz = target.with_name(target.name + ".gz")
+                if gz.exists():
+                    target = gz  # eval-side runs store the trajectory compressed
             if d.get("optional") and not target.exists():
+                # An absent optional deliverable must still leave an audit trace:
+                # a wrong path would otherwise silently drop (e.g.) the trajectory
+                # from the judge's evidence with nothing recording it.
+                events.append(f"{d['tag']}: optional and missing ({d['path']}); omitted")
                 continue
-            body = _read_capped(target, share, events)
+            body = _read_capped(target, share, events, trajectory=bool(d.get("trajectory")))
         note = f"\n({d['note']})" if d.get("note") else ""
         sections.append(f"## Agent {d['label']}{note}\n<{d['tag']}>\n{body}\n</{d['tag']}>")
     block = "\n\n".join(sections)

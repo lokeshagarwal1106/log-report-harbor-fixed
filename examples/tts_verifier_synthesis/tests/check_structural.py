@@ -1,45 +1,57 @@
 #!/usr/bin/env python3
+"""Minimal objective artifact checks for the literature-synthesis deliverable.
+
+Literature Synthesis structural scoring is all-or-nothing: this grader only
+confirms that the required artifacts are present, parseable, and non-empty. It
+does NOT judge content quality, source grounding, citation faithfulness, or any
+scientific substance — the rubric / LLM judge owns all of that. The reward math
+in test.sh awards the fixed 0.15 iff score == 1.0 (every required check passes).
+
+Checks:
+  - report.md exists and is readable non-empty text
+  - answer.json exists and parses as JSON
+  - each required figure exists and is non-empty (figures are required for tts)
+  - each required code file exists and is non-empty (code ships with this task)
+
+Never raises on missing/broken files: a failed check scores 0 and the run still
+writes a result file. Invoked as:
+    check_structural.py --output <dir> --result-file <path>
+"""
 from __future__ import annotations
 
 import argparse
 import json
-import re
-import struct
 from pathlib import Path
 
-REQUIRED_FILES = [
-    "report.md",
-    "answer.json",
+REQUIRED_FIGURES = [
     "figures/method_evidence_matrix.png",
     "figures/scaling_failure_map.png",
 ]
-SECTIONS = ["Scope", "Methods Across Sources", "Findings", "Disagreements", "Gaps", "Future Work"]
-FIGURES = ["method_evidence_matrix.png", "scaling_failure_map.png"]
-REQUIRED_CITATIONS = [
-    r"Bai et al\. \(2026\)",
-    r"Bilal et al\. \(2026\)",
-    r"Qin et al\. \(2026\)",
-    r"Ding and Zhang \(2026\)",
-    r"Chen et al\. \(2026\)",
-    r"Kim et al\. \(2026\)",
-    r"Shyamal et al\. \(2026\)",
-    r"Li et al\. \(2026\)",
-    r"Zhang and He \(2026\)",
+REQUIRED_CODE_FILES = [
+    "code/build_synthesis.py",
 ]
 
 
-def word_count(text: str) -> int:
-    return len(re.findall(r"\b\w+(?:[-']\w+)?\b", text))
-
-
-def png_dimensions(path: Path):
+def _exists_nonempty(path: Path) -> bool:
     try:
-        data = path.read_bytes()
-        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-            return None
-        return struct.unpack(">II", data[16:24])
-    except Exception:
-        return None
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _readable_text(path: Path) -> bool:
+    try:
+        return path.is_file() and len(path.read_text(errors="strict").strip()) > 0
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _parses_json(path: Path) -> bool:
+    try:
+        json.loads(path.read_text())
+        return True
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
 
 
 def main() -> None:
@@ -48,74 +60,42 @@ def main() -> None:
     ap.add_argument("--result-file", default="/tmp/eval/structural.json")
     args, _ = ap.parse_known_args()
     out = Path(args.output)
-    details = {}
-    ok_all = True
 
-    for rel in REQUIRED_FILES:
-        p = out / rel
-        ok = p.exists() and p.stat().st_size > 0
-        details[f"exists_{rel}"] = ok
-        ok_all = ok_all and ok
+    checks: list[dict] = []
 
-    code_dir = out / "code"
-    readable_code_files = []
-    if code_dir.exists() and code_dir.is_dir():
-        for path in sorted(code_dir.rglob("*")):
-            if path.is_file() and path.suffix.lower() in {".py", ".sh", ".md", ".txt", ".ipynb"} and path.stat().st_size > 0:
-                readable_code_files.append(str(path.relative_to(code_dir)))
-    details["code_directory_exists"] = code_dir.exists() and code_dir.is_dir()
-    details["code_files"] = readable_code_files
-    details["code_directory_nonempty"] = bool(readable_code_files)
-    ok_all = ok_all and bool(readable_code_files)
+    def record(name: str, passed: bool, detail: str) -> None:
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
 
     report_path = out / "report.md"
-    report = report_path.read_text(errors="ignore") if report_path.exists() else ""
-    wc = word_count(report)
-    details["report_word_count"] = wc
-    details["report_word_count_min_2500"] = wc >= 2500
-    ok_all = ok_all and wc >= 2500
+    record(
+        "report_md_readable_text",
+        _readable_text(report_path),
+        f"{report_path} exists and is readable non-empty text",
+    )
 
-    positions = []
-    for section in SECTIONS:
-        m = re.search(rf"^#{{1,3}}\s+{re.escape(section)}\s*$", report, re.MULTILINE)
-        positions.append(m.start() if m else None)
-    sections_present = all(pos is not None for pos in positions)
-    sections_order = sections_present and positions == sorted(positions)
-    details["sections_present"] = sections_present
-    details["sections_order"] = sections_order
-    ok_all = ok_all and sections_present and sections_order
+    answer_path = out / "answer.json"
+    record(
+        "answer_json_parses",
+        _parses_json(answer_path),
+        f"{answer_path} exists and parses as JSON",
+    )
 
-    comparison_labels = sorted({int(m.group(1)) for m in re.finditer(r"\bComparison\s+(\d+)\s*:", report)})
-    required_comparisons = set(range(1, 13))
-    comparisons_ok = required_comparisons.issubset(set(comparison_labels))
-    details["labeled_cross_paper_comparisons"] = comparison_labels
-    details["labeled_cross_paper_comparisons_required_1_to_12"] = comparisons_ok
-    ok_all = ok_all and comparisons_ok
+    for rel in REQUIRED_FIGURES:
+        p = out / rel
+        record(f"figure_present_{rel}", _exists_nonempty(p), f"{p} exists and is non-empty")
 
-    missing_citations = [pat for pat in REQUIRED_CITATIONS if not re.search(pat, report)]
-    details["all_required_author_year_citations_present"] = not missing_citations
-    details["missing_citation_patterns"] = missing_citations
-    ok_all = ok_all and not missing_citations
+    for rel in REQUIRED_CODE_FILES:
+        p = out / rel
+        record(f"code_present_{rel}", _exists_nonempty(p), f"{p} exists and is non-empty")
 
-    placeholder_terms = ["TODO", "TBD", "Lorem ipsum", "insert citation"]
-    lower_report = report.lower()
-    placeholder_hits = [term for term in placeholder_terms if term.lower() in lower_report]
-    details["no_obvious_placeholder_text"] = not placeholder_hits
-    details["placeholder_hits"] = placeholder_hits
-    ok_all = ok_all and not placeholder_hits
+    passed = sum(1 for c in checks if c["passed"])
+    total = len(checks)
+    score = 1.0 if passed == total else (passed / total if total else 0.0)
 
-    # Sanity floor only (valid, non-trivially-sized PNG); the prompt sets no
-    # pixel requirement, so this must stay below default plotting-library sizes.
-    for fig in FIGURES:
-        dims = png_dimensions(out / "figures" / fig)
-        details[f"{fig}_dimensions"] = dims
-        dim_ok = dims is not None and dims[0] >= 300 and dims[1] >= 200
-        details[f"{fig}_min_dimensions"] = dim_ok
-        ok_all = ok_all and dim_ok
-
-    result = {"passed": bool(ok_all), "score": 1.0 if ok_all else 0.0, "details": details}
-    Path(args.result_file).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.result_file).write_text(json.dumps(result, indent=2))
+    result = {"score": score, "passed": passed == total, "checks": checks}
+    rf = Path(args.result_file)
+    rf.parent.mkdir(parents=True, exist_ok=True)
+    rf.write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
 
 

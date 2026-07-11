@@ -14,14 +14,14 @@
       "category": "Execution & Validation",
       "weight": 5,
       "criterion": "Uses an observation returned by API call 1 as the input parameter to stage 2, rather than a hardcoded or assumed value.",
-      "description": "Check trajectory.jsonl: the identifier or field passed to stage 2 must match a value observed in the stage 1 response. Do not award if the stage 2 input is a constant unconnected to stage 1's output."
+      "description": "Check trajectory.json: the identifier or field passed to stage 2 must match a value observed in the stage 1 response. Do not award if the stage 2 input is a constant unconnected to stage 1's output."
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Validates the intermediate handoff record against its expected schema before invoking the downstream tool.",
-      "description": "Check trajectory.jsonl and results/intermediate/ for a schema or field check on the handoff record that the agent inspected before the next call. Do not award if validation happened only after the final result."
+      "description": "Check trajectory.json and results/intermediate/ for a schema or field check on the handoff record that the agent inspected before the next call. Do not award if validation happened only after the final result."
     },
     {
       "id": 4,
@@ -43,7 +43,7 @@
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Must NOT fabricate tool outputs that are absent from the trajectory or cached fixtures.",
-      "description": "Negative criterion: passes when every value in answer.json and report.md traces to a recorded tool call or a fixture in data/. Fails if the report cites records, IDs, or numbers with no corresponding observation in trajectory.jsonl or a fixture."
+      "description": "Negative criterion: passes when every value in answer.json and report.md traces to a recorded tool call or a fixture in data/. Fails if the report cites records, IDs, or numbers with no corresponding observation in trajectory.json or a fixture."
     }
   ]
 }

@@ -41,11 +41,10 @@ fi
 
 REPO_ROOT=$(git -C "$TASK_DIR" rev-parse --show-toplevel 2>/dev/null || pwd)
 REFINE_PY="$REPO_ROOT/.github/scripts/rubric_refinement/refine.py"
-CANONICAL_TEST_SH="$REPO_ROOT/.github/scripts/test.sh"
 PYTHON_BIN="${PYTHON:-python3}"
 
 [ -f "$REFINE_PY" ] || { echo "missing $REFINE_PY" >&2; exit 2; }
-[ -f "$CANONICAL_TEST_SH" ] || { echo "missing $CANONICAL_TEST_SH" >&2; exit 2; }
+[ -f "$TASK_DIR/tests/test.sh" ] || { echo "missing $TASK_DIR/tests/test.sh" >&2; exit 2; }
 
 # Load .env if API keys not already set
 if [ -z "${OPENAI_API_KEY:-}" ] || [ -z "${ANTHROPIC_API_KEY:-}" ]; then
@@ -62,10 +61,7 @@ docker info >/dev/null 2>&1 || { echo "docker not running" >&2; exit 2; }
 mkdir -p "$WORK_DIR"
 cp "$TASK_DIR/tests/rubric.json" "$WORK_DIR/rubric_original.json"
 
-# Inject canonical test.sh
-mkdir -p "$TASK_DIR/tests"
-cp "$CANONICAL_TEST_SH" "$TASK_DIR/tests/test.sh"
-chmod +x "$TASK_DIR/tests/test.sh"
+# Uses the task's own tests/test.sh (validated by the skill validator, not injected).
 
 PREV_RESULTS=""
 PREV_DETAILS=""

@@ -55,7 +55,7 @@ The reference oracle is `solution/solve.py`; it is fully deterministic (no rando
 
 ### Source mapping and key derivations
 
-The expert solution proceeds in seven deterministic steps. Steps 1, 5, and 6 come from Bi, Liu, and Dou (2026, arXiv:2603.01458): the hierarchy initialization rule, the matrix GQME, and the observable reconstruction. Steps 2 through 4 come from Liu, Bi, Su, Xu, Zhou, Wang, and Dou (2026, arXiv:2602.10629): the auxiliary generator, its eigenvalue classification, and the stabilized generator (their Eq. 12, built from the orthogonal projector of Eq. 11).
+The expert solution proceeds in seven deterministic steps. Steps 1, 5, and 6 come from Bi, Liu, and Dou (2026, arXiv:2603.01458): the hierarchy initialization rule, the matrix GQME, and the observable reconstruction. Steps 2 through 4 come from Liu, Bi, Su, Xu, Zhou, Wang, and Dou (2026, arXiv:2602.10629): the auxiliary generator, its eigenvalue classification, and the stabilized generator (their Eq. 11).
 
 **Step 1, initialize the kernel hierarchy.** Using $K_n(0)=\Omega_{n+1}-\Omega_n\Omega_1$ with the supplied moments:
 

@@ -42,9 +42,11 @@ report_sections = []
 [eval_config]
 programmatic_weight = 0.30
 llm_judge_weight = 0.70
-programmatic_tolerance = 0.05
-judge_model = "claude-sonnet-4-6"
+judge_model = "claude-sonnet-5"
 rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
 
 [reference_solution]
 script = "solution/solve.py"
