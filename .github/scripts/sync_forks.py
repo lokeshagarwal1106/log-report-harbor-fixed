@@ -12,7 +12,9 @@ Sync strategy per fork:
      - All non-tasks/, non-trajectories/ files come from the template (infra).
      - tasks/ files are preserved from the fork.
      - trajectories/ files are preserved from the fork.
-  3. Push the merged tree as a new commit via the Git tree API.
+  3. Push the target tree as a merge commit — parents [fork head, template head] —
+     so the fork also CONTAINS the template's history and GitHub's ahead/behind
+     banner reads 0 behind after every sync, not just content-equal.
 
 Usage:
     export GITHUB_TOKEN=ghp_...
@@ -338,12 +340,31 @@ def sync_fork(template_repo, fork_repo, branch: str = "main", dry_run: bool = Fa
         parent_commit = _retry_gh(
             "get_git_commit", fork_repo.get_git_commit, fork_sha
         )
+        # The sync commit is a MERGE: [fork head, template head]. The tree is still
+        # exactly the one computed above, so content is unaffected — the second parent
+        # only records ancestry. Without it the fork replicates the template's CONTENT
+        # but never contains its COMMITS, so GitHub's ahead/behind banner counts every
+        # template commit as "behind" forever, even with byte-identical trees. With it,
+        # template main is an ancestor of the fork and behind drops to 0 on every sync.
+        # Resolving the template's head commit from the fork works for the same reason
+        # blob-sha references do: forks share the parent's object store. On a target
+        # that is NOT a true fork (unreachable via get_forks, but the blob-upload
+        # fallback above exists for exactly that "impossible" case) the commit does not
+        # resolve — degrade to a single-parent snapshot commit rather than failing.
+        parents = [parent_commit]
+        try:
+            parents.append(_retry_gh(
+                "get_git_commit(template head)", fork_repo.get_git_commit, template_sha
+            ))
+        except GithubException as exc:
+            if exc.status not in (404, 422):
+                raise
         new_commit = _retry_gh(
             "create_git_commit",
             fork_repo.create_git_commit,
             message="chore: sync infra from {}".format(template_repo.full_name),
             tree=new_tree,
-            parents=[parent_commit],
+            parents=parents,
         )
         ref = _retry_gh(
             "get_git_ref", fork_repo.get_git_ref, "heads/{}".format(branch)
