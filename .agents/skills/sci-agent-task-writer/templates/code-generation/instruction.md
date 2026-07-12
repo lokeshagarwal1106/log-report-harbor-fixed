@@ -105,7 +105,6 @@ answer.json is a receipt, not the product. -->
 `report.md` requirements:
 
 - Sections: {{REPORT_SECTIONS}} <!-- e.g. Implementation, Source mapping, Validation, Assumptions, Limitations -->
-- Minimum {{MIN_WORDS}} words <!-- set a floor appropriate to the task -->
 - State what was implemented, how it maps to the source, what was tested,
   and what assumptions were made.
 

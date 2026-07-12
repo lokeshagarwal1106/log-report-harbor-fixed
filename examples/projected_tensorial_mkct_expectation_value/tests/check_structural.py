@@ -4,7 +4,7 @@
 Pure yes/no checks against the agent's results directory: required files exist,
 answer.json parses, required keys are present with the right type/shape, Q is
 rounded to 6 decimal places, report.md exists with the four mandated section
-headings in the prescribed order and meets the word-count floor, and the tests
+headings in the prescribed order, and the tests
 directory contains at least 2 .py files.
 
 Score is the unweighted fraction of gates passed.
@@ -27,7 +27,6 @@ from pathlib import Path
 REQUIRED_KEYS = ["K1_0", "K2_0", "n_stable_modes", "K1_final", "C_final", "Q"]
 MATRIX_KEYS = ("K1_0", "K2_0", "K1_final", "C_final")
 ORDERED_HEADINGS = ("Context", "Methods", "Results", "Discussion")
-MIN_WORDS = 1000
 MIN_TEST_FUNCTIONS = 2
 _TEST_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+test_\w+\s*\(", re.MULTILINE)
 
@@ -246,8 +245,6 @@ def compute_gates(results_dir: Path) -> list[tuple[str, bool]]:
 
     report_text = _read_text(report_path) if report_exists else None
     if report_text is not None:
-        word_count = len(report_text.split())
-        gates.append((f"report.md word count >= {MIN_WORDS} [A41]", word_count >= MIN_WORDS))
         positions = _find_heading_positions(report_text)
         gates.append(("report.md has heading 'Context' [A42]", positions[0] is not None))
         gates.append(("report.md has heading 'Methods' [A43]", positions[1] is not None))
@@ -267,7 +264,6 @@ def compute_gates(results_dir: Path) -> list[tuple[str, bool]]:
         gates.append(("report.md Results section reports Q to >=6 decimal places [A47]", q_in_results))
         gates.append(("report.md Results section states n_stable_modes [A48]", n_in_results))
     else:
-        gates.append((f"report.md word count >= {MIN_WORDS} [A41]", False))
         gates.append(("report.md has heading 'Context' [A42]", False))
         gates.append(("report.md has heading 'Methods' [A43]", False))
         gates.append(("report.md has heading 'Results' [A44]", False))

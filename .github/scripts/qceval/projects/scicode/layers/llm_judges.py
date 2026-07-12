@@ -122,7 +122,7 @@ def _source_documents(ctx: Context, max_docs: int = 3,
     first. Returns (documents, notes): up to max_docs PDFs each <= max_bytes;
     files skipped by either cap are listed in notes so the judge (and report)
     know coverage was partial."""
-    pdfs = sorted(ctx.task.files("environment/data/*.pdf"),
+    pdfs = sorted(ctx.task.files("environment/data/**/*.pdf"),
                   key=lambda p: p.stat().st_size, reverse=True)
     docs: list[dict] = []
     skipped: list[str] = []
@@ -200,25 +200,50 @@ def _source_text_excerpts(ctx: Context, stype: str) -> dict[str, str]:
     }
 
 
+# The classifier picks ONE anchor kind, but a task can ship a paper *and* data (11 of our 12
+# do). dataset.md/github.md/expert.md say nothing about paper recency, so a paper-anchored
+# task that also ships a CSV was classified "dataset" and its paper was never date-checked --
+# which is why a filename regex was standing in for this rule. Any shipped paper gets the
+# paper recency policy, whatever the anchor kind.
+_PAPER_POLICY = """
+
+## Paper recency policy (applies because this task ships paper(s), attached above)
+
+Single-paper: the paper is published (or first submitted) after 2025-08-31.
+Multi-paper: the PRIMARY anchor -- the one whose method or result the task reproduces -- after
+2025-08-31; every other paper after 2025-03-31.
+
+Read the date OUT OF THE ATTACHED DOCUMENT (arXiv submission line, venue/copyright line,
+"Preprint" header). A filename is not evidence; where filename and document disagree, the
+document wins. Fold a violation into `in_policy`, naming the paper and the date line you read
+it from. If a paper is attached and you genuinely cannot establish its date, score `in_policy`
+5 and say which paper is undatable -- do not reject on it.
+"""
+
 def _document_rejected(exc: DocumentRejectedError) -> LayerResult:
     return checks([CheckResult(
-        "source_documents_readable", False, severity="critical",
+        "source_documents_readable", False, severity="major",
         detail=f"provider rejected {exc.name} as unreadable",
         fix="re-download the paper; the shipped PDF must be a valid, parseable document",
     )])
 
 
-@layer(phase="llm", blocking=True,
-       task_types={"code_generation", "end_to_end", "hypothesis_validation",
-                   "tool_orchestration"})
+@layer(phase="llm", blocking=False)
 def source_suitability(ctx: Context) -> LayerResult:
-    """The source (paper/dataset/repo/expert) is suitable and in policy, judged
-    from the REAL source content: paper-sourced tasks attach the shipped PDFs
-    provider-natively; github/dataset/expert add text excerpts of the actual
-    source. Scoped to
-    the method-reproduction types: its single-paper suitability/novelty dimensions
-    do not fit literature_synthesis (multi-paper), error_diagnosis, or
-    result_interpretation, whose sourcing is covered by their own static layers."""
+    """The source (paper/dataset/repo/expert) is suitable and in policy, judged from the REAL
+    source content: any shipped PDFs are attached provider-natively; github/dataset/expert add
+    text excerpts of the actual source.
+
+    ADVISORY, not blocking. The sourcing policy is four factual predicates (paper after
+    2025-08-31; dataset from 2020+; repo maintained; synthetic grounded and documented), and
+    three of the four turn on facts that are not in anything we hand the judge: the dataset's
+    publication year, a competition's close date, and the repo's star count / last release are
+    all absent from the shipped task. A judge asked to enforce a bar it cannot see either
+    hallucinates a number or hedges -- so it reports what it CAN establish (paper dates, read
+    from the attached PDFs) and flags the rest for the reviewer, who can look it up in seconds.
+    It no longer REJECTs.
+
+    Runs for ALL task types: the policy is a property of the SOURCE, not the task type."""
     stype = None
     if ctx.adapter is not None and hasattr(ctx.adapter, "classify_source_type"):
         try:
@@ -234,14 +259,14 @@ def source_suitability(ctx: Context) -> LayerResult:
         "readme": ctx.task.text("README.md"),
         "data_inventory": ctx.task.data_inventory(),
     }
-    documents = None
-    if stype == "paper":
-        docs, notes = _source_documents(ctx)
-        documents = docs or None
-        if notes:
-            targets["skipped_documents"] = notes
-    else:
+    docs, notes = _source_documents(ctx, max_docs=10)
+    documents = docs or None
+    if notes:
+        targets["skipped_documents"] = notes
+    if stype != "paper":
         targets.update(_source_text_excerpts(ctx, stype))
+    if documents and stype != "paper":
+        prompt = prompt + _PAPER_POLICY
     try:
         return llm_judge(
             ctx,
@@ -249,7 +274,7 @@ def source_suitability(ctx: Context) -> LayerResult:
             targets=targets,
             documents=documents,
             dimensions=["suitability", "novelty", "in_policy"],
-            critical={"in_policy"},
+            critical=set(),
             pass_at=6,
         )
     except DocumentRejectedError as exc:
@@ -422,3 +447,54 @@ def instruction_captures_novelty(ctx: Context) -> LayerResult:
         )
     except DocumentRejectedError as exc:
         return _document_rejected(exc)
+
+_METHOD_DIMS = ["prescribed_method_implemented", "no_contradicted_prohibitions"]
+
+
+@layer(phase="llm", blocking=True)
+def method_alignment(ctx: Context) -> LayerResult:
+    """Flow edge prompt -> solve.py: the golden implements the computation the
+    instruction prescribes. Every automated grade descends from solve.py (committed
+    answer.json, checker constants, rubric numbers), so a prompt that misdescribes the
+    method is invisible to every other check -- the golden passes its own verifier while
+    an agent following the prompt literally computes different numbers. No other judge
+    reads solve.py next to the instruction: tasktype_verifier attaches the tests,
+    rubric_quality the rubric. Found by hand on fast_monte_carlo (prompt: average raw
+    count matrices "no row normalization"; solve.py: row-normalized; golden bound 77.54
+    vs the literal reading's ~162094)."""
+    solve = ctx.task.text("solution/solve.py")
+    if solve is None:
+        return skip("no solution/solve.py")
+    prompt = _prompt(ctx, "method_alignment.md")
+    if prompt is None:
+        return skip("no method-alignment prompt")
+    # solve.py often delegates the science to modules under solution/code/.
+    support = {f"solution/code/{p.name}": p.read_text(encoding="utf-8", errors="ignore")[:50000]
+               for p in sorted(ctx.task.files("solution/code/*.py"))[:6]}
+    # The judge must verify claims against the shipped inputs, not hypothesize about
+    # them: a cached constant is only a defect if the data actually varies. Inventory
+    # plus the head of each data file makes that answerable.
+    data_heads = {}
+    d = ctx.task.data_dir
+    if d is not None:
+        for f in sorted(d.rglob("*")):
+            if f.is_file() and f.suffix.lower() in (".csv", ".json", ".md", ".txt"):
+                data_heads[f"data_head:{f.relative_to(d)}"] = \
+                    f.read_text(encoding="utf-8", errors="replace")[:2000]
+                if len(data_heads) >= 10:
+                    break
+    return llm_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "data_inventory": ctx.task.data_inventory(),
+            "solve_py": solve[:60000],
+            **support,
+            **data_heads,
+        },
+        dimensions=_METHOD_DIMS,
+        critical={"prescribed_method_implemented"},
+        pass_at=7,
+    )
+

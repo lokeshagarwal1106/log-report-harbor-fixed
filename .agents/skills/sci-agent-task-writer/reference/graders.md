@@ -72,12 +72,32 @@ the task. Before submitting, verify every rule:
   from the examples shown in the prompt (this is what HIDDEN_CASES are for).
 - Missing or malformed agent output scores 0 gracefully. Checkers must not
   crash the harness on bad input, and must not award points for it either.
+- **Always exit 0.** A checker's exit code reports whether the CHECKER ran, not
+  whether the submission was good — the score goes in the result JSON. `test.sh`
+  treats a nonzero exit as a harness failure and replaces your score with a
+  setup_error, so `return 0 if score >= 0.999 else 1` silently throws away every
+  legitimate partial score (including an honest 0.0) and reports it as a broken
+  verifier. Exit nonzero only if the checker itself could not run.
 - Isolate each check. Wrap every component that imports or runs agent code so
   one failure scores only that component 0, never the whole checker: a single
   exception must not wipe out credit already earned on independent checks. Use
   the `_safe_check` helper in the check_programmatic.py template.
 - Deterministic: no network, no randomness without a fixed seed, no
   wall-clock dependence.
+- **Tolerances come from the computation, not from comfort.** Derive each
+  tolerance from how the quantity is actually produced: a deterministic
+  recomputation gets a tight absolute tolerance; a quantity that varies with a
+  legitimate implementation choice gets a tolerance that covers that variation,
+  measured. If a graded value depends on an arbitrary convention the prompt does
+  not fix (e.g. how a `SeedSequence` child becomes an int seed), **widen the
+  tolerance to cover the convention's spread — do not prescribe the convention**.
+  Prescribing RNG plumbing turns a science question into a compliance question
+  and fails correct solutions that chose a different, equally valid convention.
+  A tolerance tighter than the freedom the prompt allows is fake discrimination:
+  it "catches" wrong answers only by also failing right ones. If a defect is no
+  longer separable at the honest tolerance, catch it on a field where its
+  signature is large, or in the rubric — not by tightening past what the prompt
+  pins down.
 - Sanity-check both directions before submitting: the golden solution scores
   full marks, and a degenerate submission (empty results, copied prompt
   examples) scores near zero.

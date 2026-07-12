@@ -17,9 +17,13 @@ def _hash(s: str | None) -> str:
 
 
 def _papers_fingerprint(t) -> str | None:
-    """A fingerprint of the task's input papers: sorted (name, size) of the PDFs in
-    environment/data/. Catches two tasks built on the identical paper set."""
-    pdfs = sorted((p.name, p.stat().st_size) for p in t.files("environment/data/*.pdf"))
+    """A fingerprint of the task's input papers: sorted (name, size) of the PDFs under
+    environment/data/. Catches two tasks built on the identical paper set.
+
+    Recursive: a task may organise its corpus as environment/data/papers/*.pdf, and the
+    non-recursive glob saw none of those, so two such tasks never compared as duplicates.
+    """
+    pdfs = sorted((p.name, p.stat().st_size) for p in t.files("environment/data/**/*.pdf"))
     return _hash(repr(pdfs)) if pdfs else None
 
 

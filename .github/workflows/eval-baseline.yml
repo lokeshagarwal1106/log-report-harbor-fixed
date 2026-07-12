@@ -372,6 +372,12 @@ jobs:
           # secret's GOOGLE_API_KEY entry.
           GOOGLE_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_GOOGLE_API_KEY }}
           GEMINI_API_KEY:     ${{ env.LLM_KEYS_CODE_ENVS_GOOGLE_API_KEY }}
+          # claude-code caps a single response at 32k output tokens by default and
+          # aborts the whole run with "API Error: response exceeded the ... maximum"
+          # when a model writes a large file in one turn (sonnet-4.6 hit this and
+          # scored a spurious 0). 128k is the model's own output ceiling.
+          # Harbor forwards this var into the container.
+          CLAUDE_CODE_MAX_OUTPUT_TOKENS: "128000"
           HARBOR_FLAGS: "--env docker -y --debug ${{ matrix.agent.harbor_extra }}"
         run: |
           bash .github/scripts/eval_baseline/run_baseline.sh \

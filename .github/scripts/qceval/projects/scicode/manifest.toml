@@ -11,11 +11,25 @@ target_models = [
 ]
 runs_per_cell = 1
 eval_run_subdirs = [""]   # scicode cell = evals/<task>/<model>/ (no run-N subdir)
-tolerance = 0.05
-# One-sided calibration: a task is a keeper if at least one model's mean reward
-# is below the upper bound (the ceiling); the lower bound is unused.
+# One-sided calibration: a task PASSES if any model legitimately scores AT OR BELOW the
+# upper bound (the ceiling, inclusive) and FAILS otherwise; the lower bound is unused
+# (no too-hard floor). A quarantined run has no legitimate score and cannot earn a pass.
 calibration_band = [0.0, 0.5]
-agent_timeout_sec = 7200
+
+# REMOVED (were dead: declared here, read by nothing):
+#   tolerance = 0.05        the determinism layer deliberately does NOT use the grading
+#                           tolerance — a deterministic solve.py reproduces answer.json
+#                           bit-for-bit, so it compares at a near-exact 1e-9 relative
+#                           tolerance (execution._DETERMINISM_TOL) that only absorbs BLAS
+#                           float non-associativity. Tuning this key changed nothing.
+#   agent_timeout_sec       passed to post.classify() as `default_budget` and never
+#                           referenced. The stored cell records no run duration
+#                           (meta.json has a store timestamp, not elapsed time), so a
+#                           budget cannot be applied; timeouts are detected from the logs.
+#   rubric_taxonomy         the 5 rubric categories. Enforced by validate_task.py, which
+#                           carries its own ALLOWED_CATEGORIES; no qceval layer read this.
+#   task_types              the 7 types. Per-type dispatch uses the task_types={...} arg
+#                           on each @layer, not this list; no layer read it.
 
 mount_paths = { data = "/home/agent/data", results = "/home/agent/results", tests = "/tests", solution = "/home/agent/solution" }
 
@@ -30,17 +44,15 @@ secret_files = [
   "*_statement.md", "requirements.json", "golden_*.json",
 ]
 
-rubric_taxonomy = [
-  "Scientific Correctness", "Source Grounding", "Execution & Validation",
-  "Communication", "Completeness",
-]
-task_types = [
-  "end_to_end", "code_generation", "literature_synthesis", "tool_orchestration",
-  "result_interpretation", "error_diagnosis", "hypothesis_validation",
-]
-# harness/internal author tells only. Generic model names (gpt/claude/gemini) are
-# excluded: scicode tasks legitimately discuss those models in their science prose.
-attribution_terms = ["terminus", "atif.ai", "__swegen"]
+# Harness/internal author tells only, and only tokens that CANNOT occur in legitimate
+# science prose. Generic model names (gpt/claude/gemini) are excluded: scicode tasks
+# discuss those models in their science. "terminus" was excluded for the same reason —
+# it is a Harbor agent name (harbor/models/agent/name.py: TERMINUS = "terminus"), but it
+# is also ordinary vocabulary in the domains this benchmark targets ("the amino terminus"
+# in SCI-01/SCI-08, "glacier terminus" in a geoscience end_to_end), and the word-boundary
+# regex only excused the hyphenated forms (C-terminus). It flagged correct science.
+# What remains are literal, unique markers with no natural-language collision.
+attribution_terms = ["atif.ai", "__swegen"]
 
 # engine.extra (read by build_reproducible + scicode layers).
 # build_archs intentionally unset: build on the host arch. Cross-arch builds need
@@ -50,7 +62,12 @@ base_images = ["python:3.11-slim"]
 # golden lands near but not at 1.0 (same >=0.9 bar the old golden self-test used).
 golden_min_reward = 0.9
 broken_max_reward = 0.3
-require_anthropic_in_image = true
+# REMOVED: require_anthropic_in_image. scicode_environment deliberately no longer text-
+# scans the Dockerfile for the package (a Dockerfile that merely MENTIONS anthropic in a
+# comment passed, which is the exact failure the check existed to prevent). Importability
+# is a runtime property and is proved at runtime: test.sh runs llm_judge.py inside this
+# image during oracle_bidirectional, which reads the verifier's setup_errors and names a
+# missing package or key precisely.
 # Figures are advisory, never blocking (see the golden_figures layer). The two
 # types whose specs expect evidence figures warn if the golden ships none; any
 # task warns if it ships more than figures_soft_max (specs put figures at 1-3).

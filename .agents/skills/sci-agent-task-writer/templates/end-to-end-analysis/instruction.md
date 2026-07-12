@@ -137,7 +137,6 @@ fields required above. -->
 `report.md` requirements:
 
 - Sections: Context, Data/QC, Methods, Results, Validation, Limitations, Conclusion
-- Minimum {{MIN_WORDS}} words <!-- typical range 900 to 1500 -->
 - Present results as evidence for the research question, not a number dump.
 
 Self-check before submitting:

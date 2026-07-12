@@ -84,8 +84,9 @@ def _provider_for(model: str) -> str:
 @dataclass(frozen=True)
 class DimensionScore:
     id: str
-    score: int          # 1..10
+    score: int | None    # 1..10, or None when the judge did not score it usably
     rationale: str = ""
+    samples: tuple[int, ...] = ()   # per-sample scores behind a consensus value
 
 
 def parse_dimensions(raw: str) -> list[DimensionScore]:
@@ -98,15 +99,20 @@ def parse_dimensions(raw: str) -> list[DimensionScore]:
     out: list[DimensionScore] = []
     if isinstance(obj, dict) and isinstance(obj.get("dimensions"), list):
         for d in obj["dimensions"]:
+            sc = _clamp(d.get("score"))
+            if sc is None:
+                continue  # unscorable value: let the quorum logic see a gap, not a 1
             out.append(DimensionScore(
                 id=str(d.get("id", "")),
-                score=_clamp(d.get("score", 0)),
+                score=sc,
                 rationale=str(d.get("rationale", d.get("reason", ""))),
             ))
     elif isinstance(obj, dict):
         for k, v in obj.items():
             if isinstance(v, (int, float)):
-                out.append(DimensionScore(id=str(k), score=_clamp(v)))
+                sc = _clamp(v)
+                if sc is not None:
+                    out.append(DimensionScore(id=str(k), score=sc))
     if not out:
         raise ValueError("no dimensions parsed from judge response")
     return out
@@ -115,8 +121,18 @@ def parse_dimensions(raw: str) -> list[DimensionScore]:
 def consensus(samples: list[list[DimensionScore]]) -> list[DimensionScore]:
     """Median score per dimension across N samples, requiring a quorum.
 
-    A dimension scored by fewer than ceil(N/2) samples is failed closed (score 1):
-    the judge was inconsistent about it, so we don't trust a single outlier.
+    The rationale MUST come from a sample that actually scored near the median.
+    Taking "the first sample with any text" pairs the median score with an unrelated
+    sample's reasoning: with scores [9, 1, 1] that reported a score of 1 under the
+    9-sample's rationale ("no defect found"), which reads as the judge contradicting
+    itself and rejecting a clean task. The judge never contradicted itself — the
+    aggregation did. We also carry the per-sample spread so a {1,1,9} verdict is
+    visibly different from a solid {1,1,1} one (and so a REJECT that hinged on judge
+    disagreement can be diagnosed after the fact).
+
+    A dimension too few samples scored is NOT failed closed at 1: judge noncompliance
+    is not evidence that the task is bad. It is surfaced as an unscored dimension
+    (score None) and the caller decides — see helpers.llm_judge.
     """
     n = len(samples)
     quorum = (n // 2) + 1
@@ -126,22 +142,32 @@ def consensus(samples: list[list[DimensionScore]]) -> list[DimensionScore]:
             by_id.setdefault(d.id, []).append(d)
     out: list[DimensionScore] = []
     for did, ds in by_id.items():
+        spread = sorted(d.score for d in ds)
         if len(ds) < quorum:
             out.append(DimensionScore(
-                id=did, score=1,
-                rationale=f"no quorum ({len(ds)}/{n} samples scored it); fail-closed"))
+                id=did, score=None,
+                rationale=f"judge did not reliably score this dimension "
+                          f"({len(ds)}/{n} samples); scores seen: {spread}"))
             continue
         med = int(round(statistics.median(d.score for d in ds)))
-        rationale = next((d.rationale for d in ds if d.rationale), "")
-        out.append(DimensionScore(id=did, score=med, rationale=rationale))
+        # rationale from the sample nearest the median, never an outlier's
+        closest = min(ds, key=lambda d: (abs(d.score - med), not d.rationale))
+        note = f"[samples {spread}] " if len(set(spread)) > 1 else ""
+        out.append(DimensionScore(id=did, score=med,
+                                  rationale=f"{note}{closest.rationale or ''}".strip(),
+                                  samples=tuple(spread)))
     return out
 
 
-def _clamp(v) -> int:
+def _clamp(v):
+    """Clamp a judge-reported score into 1-10. An unparseable value ("8/10", "PASS",
+    "N/A") returns None — it is NOT coerced to 1. Coercing it to the floor turned a
+    formatting slip into the worst possible score, and on a critical dimension that
+    silently REJECTED the task."""
     try:
         return max(1, min(10, int(round(float(v)))))
-    except Exception:
-        return 1
+    except (TypeError, ValueError):
+        return None
 
 
 def _first_json(text: str):

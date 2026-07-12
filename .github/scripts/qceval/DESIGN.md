@@ -19,9 +19,21 @@ A **check** is just a small Python function decorated with `@layer`. The engine 
 functions are registered. To add or change QC behavior you write or edit a layer; you do not
 touch the engine.
 
-Design rule we follow: we do **not** validate the schema of generator-owned files
-(`task.toml`, `rubric.json`). Those are produced by the task generator and assured once. The
-layers review the expert-authored task design and behavior.
+Two design rules the layers follow:
+
+1. **Schema validation is delegated, not skipped.** The layers themselves do not re-implement
+   schema checks for `task.toml` / `rubric.json`. That job belongs to the authoring validator
+   (`scripts/validate_task.py`), which qceval runs as a single blocking layer,
+   `skill_validator` — a FAIL there becomes a critical check, so the gate still enforces it.
+   Don't add a second, parallel schema check to a layer; extend the validator.
+2. **No ad hoc text scanning.** A layer answers a question exactly or not at all. Decidable
+   things — a file exists, a count, a JSON enum value, an AST fact about shipped Python — are
+   checked here. Semantic questions about prose ("is this harness boilerplate?", "does the
+   prompt demand a follow-up analysis?") are NOT: a keyword/regex scan cannot decide them at
+   100% precision, and every one that was tried here rejected correct tasks on phrasing.
+   Those belong to an LLM judge with a declared dimension. This is the same rule `graders.md`
+   imposes on task authors ("avoid grading soundness through keyword greps"); it applies to QC
+   itself.
 
 ---
 
@@ -32,7 +44,8 @@ layers review the expert-authored task design and behavior.
   workflows/
     auto-qc.yml            # the QC workflow (detect -> static/llm/docker -> report)
     eval-baseline.yml      # downstream: runs harbor; chains off "Auto QC"
-    rubric-pipeline.yml    # downstream: chains off "Eval Baseline"
+    qc-aggregate.yml       # owns the sticky PR comment (re-renders after the above)
+    # post-qc.yml.disabled, rubric-pipeline.yml.disabled — see "The post stage" below
   scripts/qceval/
     pyproject.toml         # deps: openai, anthropic, pillow (poetry, no-root)
     qceval/                # the ENGINE (project-agnostic)
@@ -119,6 +132,13 @@ Use the helpers in `result.py`, do not construct verdicts by hand:
 layers are excluded from the gate** (they go into a separate advisory list). The run's
 top-level verdict is the worst blocking verdict. CLI exit code is `0` only when `APPROVE`.
 
+**An empty result set is `ERROR`, not `APPROVE`.** If no layer ran at all, nothing was
+verified, and calling that a pass is how a misconfigured invocation turns into a green check:
+`qceval run --phase post` selects no phases (`run` is the *pre* stage), the engine returns
+`[]`, and the job would otherwise exit 0 having checked nothing. Layers that ran and reported
+`SKIPPED` (a docker layer with no daemon, a per-type layer for another task type) still
+aggregate to `APPROVE` — that is deliberate and unchanged.
+
 ### Context: typed, lazy, defensive file access
 
 Layers never touch raw paths. They use:
@@ -150,10 +170,24 @@ return llm_judge(
 ```
 
 The judge prompt must return JSON scoring exactly the declared `dimensions` (1 to 10). The
-service runs N samples (default 3, `QCEVAL_LLM_SAMPLES`) and takes a **consensus with quorum**;
-a dimension below `pass_at` fails, a critical dimension below `pass_at` rejects. Missing
-dimensions fail closed; if the judge returns none of the declared dimensions the layer
-returns `ERROR` (prompt drift), not a content rejection.
+service runs N samples (default 3, `QCEVAL_LLM_SAMPLES`) and takes a **consensus with quorum**
+(median per dimension, with the rationale taken from a sample that actually scored near the
+median, never an outlier's).
+
+Scoring rules, all of which exist to stop judge noise from destroying a good task:
+
+- A dimension scoring below `pass_at` **fails**.
+- A **critical** dimension REJECTs only when it scores **`pass_at - 2` or lower** — a clear
+  defect. Exactly one point below the bar is treated as **borderline**: the 3-sample median
+  measurably flaps by a point run-to-run, so it downgrades to a non-critical fail
+  (`NEEDS_REVIEW`, a human call) rather than an auto-REJECT.
+- A dimension the judge did **not** score (absent, unusable value, or no quorum) does **NOT**
+  fail closed. Judge noncompliance is not evidence the task is defective, so it can never
+  REJECT: it is surfaced as a non-critical failure (`NEEDS_REVIEW`) so a human looks. For the
+  same reason an unparseable score ("8/10", "PASS", "N/A") becomes `None`, not `1` — coercing
+  it to the floor once turned a formatting slip into a silent REJECT on a critical dimension.
+- If the judge returns **none** of the declared dimensions, the layer returns `ERROR`
+  (prompt/dimension drift), not a content rejection.
 
 Model selection (`services/llm.py`): `--model` or `QCEVAL_LLM_MODEL`, default `gpt-5.6-terra`.
 A name starting with `claude` uses Anthropic, otherwise OpenAI. Keys come from the
@@ -235,19 +269,34 @@ Optional project hooks the engine calls if present:
 | `secret_files` | answer_leak_scan, mount_completeness | globs that must never reach the agent |
 | `mount_paths` | leak/mount/docker layers | container paths for data/results/tests/solution |
 | `base_images` (extra) | scicode_environment | allowlisted Dockerfile bases |
-| `require_anthropic_in_image` (extra) | scicode_environment | require the in-container judge dep |
 | `figures_expected` / `figures_soft_max` (extra) | golden_figures_present | advisory: types that warn if the golden has no figures; soft cap above which any task warns |
-| `task_types` | per-type dispatch | the valid task types |
-| `attribution_terms` | provenance_scrub | harness author tells to flag |
-| `tolerance` | determinism | numeric tolerance for reruns |
+| `golden_min_reward` / `broken_max_reward` (extra) | oracle_bidirectional | the golden must score >= 0.9; a no-op solution <= 0.3 |
+| `attribution_terms` | provenance_scrub | harness author tells to flag. Only tokens that CANNOT occur in science prose: a generic word flags a legitimate task (`terminus` is a Harbor agent name *and* ordinary biology/geoscience vocabulary — "the amino terminus", "glacier terminus" — so it was removed). |
 | `calibration_band` | calibration_band | one-sided ceiling on mean reward (e.g. [_, 0.5]); a task is a keeper if any model's mean is below the upper bound, rejected as too easy only when every model is at/above it. Lower bound unused (no too-hard floor). |
 | `target_models`, `eval_run_subdirs`, `runs_per_cell` | post stage | expected run grid shape |
-| `agent_timeout_sec` | post classify | budget used to detect timeouts |
 | `canonical_test_sh` | oracle | a test.sh to inject before running the verifier |
 
 `_KNOWN` manifest fields are derived from the dataclass; anything else in the TOML lands in
 `manifest.extra` (that is where `base_images`, `build_archs`, `figures_expected`,
-`figures_soft_max`, `require_anthropic_in_image` live).
+`figures_soft_max`, `golden_min_reward`, `broken_max_reward` live).
+
+**Removed as dead** — declared but read by nothing. Do not re-add one without a layer that
+consumes it:
+
+- `tolerance` — the `determinism` layer deliberately does **not** use the loose grading
+  tolerance. A deterministic `solve.py` reproduces `answer.json` bit-for-bit, so it compares at
+  a near-exact `1e-9` relative tolerance (`execution._DETERMINISM_TOL`) that only absorbs BLAS
+  float non-associativity. Setting this key changed nothing.
+- `agent_timeout_sec` — passed to `post.classify()` and never referenced. The stored cell
+  records no run duration (`meta.json` has a store timestamp, not elapsed time), so a budget
+  cannot be applied; timeouts are detected from the logs.
+- `rubric_taxonomy`, `task_types` — rubric categories are enforced by `validate_task.py` (which
+  carries its own `ALLOWED_CATEGORIES`), and per-type dispatch uses the `task_types={...}`
+  argument on each `@layer`, not a manifest list.
+- `require_anthropic_in_image` — a text scan passed on a Dockerfile that merely *mentioned* the
+  package in a comment, which is the exact failure it existed to prevent. Importability is a
+  runtime property and is proved at runtime: `oracle_bidirectional` runs `llm_judge.py` inside
+  the image and reads the verifier's `setup_errors`.
 
 ---
 
@@ -274,9 +323,30 @@ Triggers: `pull_request_target` on `tasks/**` (excluding `_template` and bot `ev
 `workflow_dispatch`. Secrets: `AWS_ROLE_ARN` and the `code-envs-llm-api-keys` secret.
 
 The workflow keeps the name **"Auto QC"** on purpose: `eval-baseline.yml` triggers on
-`workflow_run: workflows: ["Auto QC"]`, and `rubric-pipeline.yml` triggers on `["Eval Baseline"]`.
-So the chain is **Auto QC -> Eval Baseline -> Rubric Pipeline**. If you rename the workflow,
+`workflow_run: workflows: ["Auto QC"]`. So the live chain is **Auto QC -> Eval Baseline**, with
+`qc-aggregate.yml` re-rendering the sticky comment after each. If you rename the workflow,
 update `eval-baseline.yml`'s `workflow_run.workflows` list to match.
+
+### The post stage does not run in CI
+
+`rubric-pipeline.yml` and `post-qc.yml` are both `.disabled`, so **no workflow executes the
+post stage today** — including `calibration_band`, the difficulty gate. That is a known gap,
+not an oversight to paper over.
+
+`post-qc.yml` was disabled because its invocation was a no-op: it ran
+`qceval run --task <dir> --phase post`, but `run` is the **pre** stage (`cli.py` hardcodes
+`stage="pre"`), so the phase filter intersected to nothing, zero layers executed, and the job
+reported APPROVE and exited 0 while claiming to quarantine bad runs. (`aggregate([])` now
+returns ERROR, so that class of misconfiguration fails loudly instead.)
+
+To re-enable it, the post stage needs its own subcommand **and a run grid**, not a task dir:
+
+```sh
+python -m qceval post --project scicode --runs <evals_root>
+```
+
+`qceval run` does not accept `--runs`, and with `ctx.runs` unset every post layer SKIPs with
+"no run grid" — so fixing the `--phase` flag alone is not enough.
 
 ---
 
@@ -386,8 +456,16 @@ The phase commands print a markdown gate report, or clean JSON with `--json`.
   workflow only executes once it is on `main`; you cannot see it run on the PR that adds it.
 - **LLM cost vs stability.** Default is 3-sample consensus. `QCEVAL_LLM_SAMPLES=1` is cheaper
   but noisier; use the default in CI.
-- **Generator-owned files.** No layer validates `task.toml` keys or `rubric.json` structure by
-  design; that is generator-assurance, checked once upstream.
+- **Generator-owned files.** No layer *re-implements* `task.toml` / `rubric.json` schema
+  checks — but they ARE enforced: the `skill_validator` layer shells out to the authoring
+  validator (`scripts/validate_task.py`) and turns each FAIL into a critical check. Extend the
+  validator rather than adding a second, parallel schema check to a layer.
+- **No ad hoc text scanning.** A layer answers a question exactly or not at all. Don't add a
+  regex/keyword scan over `instruction.md` to decide a semantic question — it cannot be right
+  100% of the time, and every one that was tried rejected correct tasks on phrasing (the
+  follow-up scan missed "recommend additional analyses…"; the API scan flagged a docs URL in a
+  comment; `terminus` flagged "the amino terminus"). Put it to an LLM judge with a declared
+  dimension instead.
 - **Data location.** SciCode data is read from `environment/data/` (the canonical location);
   a mirrored top-level `data/` may exist for compatibility but is not what the checks read.
 - **Prompt/dimension drift.** If you change a judge prompt, keep its returned dimension ids

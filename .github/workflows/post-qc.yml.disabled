@@ -1,0 +1,124 @@
+name: Post QC
+
+# DISABLED (renamed to post-qc.yml.disabled). Do not re-enable without fixing the
+# invocation below: as written this workflow runs ZERO layers and reports APPROVE.
+#
+#   It calls:  python -m qceval run  --task <dir> --phase post
+#   but `run` is the PRE stage: cli.py hardcodes stage="pre", so engine.run intersects
+#   PRE_PHASES (static/llm/docker/harness) with only_phases={"post"} and gets an empty
+#   phase list. Nothing executes, `report.aggregate([])` seeds worst="APPROVE", and the
+#   job exits 0 — so the step named "quarantine the ones that never happened" quarantines
+#   nothing, and calibration_band (the difficulty gate) never runs.
+#
+#   The post stage is a different subcommand and takes a RUN GRID, not a task dir:
+#       python -m qceval post --project scicode --runs <evals_root>
+#   (`qceval run` does not even accept --runs; and with ctx.runs unset every post layer
+#   would SKIP with "no run grid" even if the phase filter were fixed.)
+#
+# Post-rollout QC: quarantine eval runs that never happened.
+#
+# This CANNOT live in Auto QC. Auto QC is path-filtered on `tasks/**` with
+# `!tasks/**/eval/**`, and eval results arrive as a commit that touches ONLY
+# tasks/<task>/eval/** — so the eval commit never re-triggers Auto QC, and a post
+# phase bolted onto it would sit there permanently doing nothing (it would only ever
+# see a stale or absent eval/ dir).
+#
+# The right trigger is the completion of Eval Baseline: at that point the results are
+# committed on the PR head and there is something to classify. A TIMEOUT/REFUSAL/CRASH
+# cell is flagged NEEDS_REVIEW, never REJECT — a model run that died is not the task's
+# fault, but it must not be scored as an honest 0 either.
+on:
+  workflow_run:
+    workflows: ["Eval Baseline"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  QCEVAL_DIR: .github/scripts/qceval
+
+jobs:
+  post:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: Resolve the PR this eval run belongs to
+        id: ctx
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          mkdir -p /tmp/prctx
+          PR=""
+          if gh run download "$RUN_ID" --repo "$REPO" --name pr-context --dir /tmp/prctx 2>/dev/null; then
+            PR=$(jq -r '.pr_number // empty' /tmp/prctx/pr-context.json)
+          fi
+          if [ -z "$PR" ] || [ "$PR" = "null" ] || [ "$PR" = "0" ]; then
+            echo "no PR for eval run $RUN_ID; nothing to classify"
+            echo "has_pr=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "has_pr=true"  >> "$GITHUB_OUTPUT"
+          echo "number=$PR"   >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.ctx.outputs.has_pr == 'true'
+
+      - name: Check out the PR head (it carries the freshly committed eval/ results)
+        if: steps.ctx.outputs.has_pr == 'true'
+        env:
+          PR: ${{ steps.ctx.outputs.number }}
+        run: |
+          set -euo pipefail
+          git fetch origin "pull/$PR/head:prhead"
+          git checkout prhead
+
+      - name: Which task was evaluated?
+        id: task
+        if: steps.ctx.outputs.has_pr == 'true'
+        run: |
+          set -uo pipefail
+          TASK=$(find tasks -mindepth 2 -maxdepth 2 -type d -name eval 2>/dev/null \
+                 | head -1 | xargs -r dirname)
+          if [ -z "$TASK" ]; then
+            echo "no task with eval/ results on this head"
+            echo "found=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "found=true"  >> "$GITHUB_OUTPUT"
+          echo "task=$TASK"  >> "$GITHUB_OUTPUT"
+          echo "classifying eval cells for $TASK"
+
+      - uses: actions/setup-python@v5
+        if: steps.task.outputs.found == 'true'
+        with: { python-version: '3.11' }
+      - uses: snok/install-poetry@v1
+        if: steps.task.outputs.found == 'true'
+        with: { virtualenvs-create: true, virtualenvs-in-project: true }
+      - name: Install qceval
+        if: steps.task.outputs.found == 'true'
+        working-directory: ${{ env.QCEVAL_DIR }}
+        run: poetry install --no-interaction --no-root
+
+      - name: Classify eval runs (quarantine the ones that never happened)
+        if: steps.task.outputs.found == 'true'
+        working-directory: ${{ env.QCEVAL_DIR }}
+        run: |
+          poetry run python -m qceval run --project scicode \
+            --task "${{ github.workspace }}/${{ steps.task.outputs.task }}" \
+            --phase post --no-llm --no-docker --no-harness --json > /tmp/post.json || true
+          python3 - <<'PY'
+          import json
+          d = json.load(open("/tmp/post.json"))
+          for layer in d.get("results", []):
+              if layer.get("layer_name") != "run_validity_classifier":
+                  continue
+              for c in layer.get("checks", []):
+                  mark = "ok" if c["passed"] else "::warning::QUARANTINE"
+                  print(f'{mark} {c["name"]}: {c.get("detail","")}')
+          PY
+
+      - if: always() && steps.task.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with: { name: qceval-post, path: /tmp/post.json }

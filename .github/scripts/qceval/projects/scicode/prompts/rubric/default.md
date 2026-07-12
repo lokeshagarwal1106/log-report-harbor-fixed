@@ -15,6 +15,8 @@ You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<golden_report>` — the golden `solution/report.md`: the expert's writeup (ground truth the rubric must not penalize)
 - `<answer_json>` — the golden `solution/answer.json`: concrete golden output
 
+**Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
+
 ## Before scoring
 
 For each criterion, ask: what minimal artifacts (`answer.json`, `report.md`,

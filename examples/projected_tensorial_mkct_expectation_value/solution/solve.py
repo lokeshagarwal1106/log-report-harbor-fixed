@@ -375,7 +375,7 @@ if __name__ == "__main__":
 
 
 def _report_text(ans):
-    """Structured scientific report written to results/report.md (>= 1000 words).
+    """Structured scientific report written to results/report.md.
 
     Plain template with @N@/@Q6F@ tokens instead of an f-string so the source
     carries no brace escapes (the task validator flags literal '{' in

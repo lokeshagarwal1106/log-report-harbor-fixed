@@ -16,7 +16,7 @@ Each task contains these deliverables that MUST align:
 | environment/Dockerfile      | Docker image the agent runs inside.                                                           | Yes                                                                                                                      |
 | data/                       | Input data files visible to the agent.                                                        | Conditional — required when the task has input data                                                                      |
 | tests/check_programmatic.py | Deterministic numerical checks (30% of final score when applicable).                          | Conditional — required when solution requires code                                                                       |
-| tests/check_structural.py   | File existence / format / word count gates.                                                   | Yes                                                                                                                      |
+| tests/check_structural.py   | File existence / format / schema gates.                                                     | Yes                                                                                                                      |
 | tests/llm_judge.py          | Invokes Claude Sonnet on rubric.json (70% of final score when using code validators as well). | Yes                                                                                                                      |
 | tests/rubric.json           | Rubric items in JSON                                                                          | Yes                                                                                                                      |
 | tests/test.sh               | Orchestrator that writes final reward.txt.                                                    | Yes                                                                                                                      |
@@ -146,7 +146,6 @@ files = [
 [expected_output]
 description = "Differential expression results + PCA + volcano plot + GO enrichment + scientific report"
 schema = { answer_json_keys = ["n_sig_genes", "top_upregulated_gene", "top_downregulated_gene", "go_top_term_pvalue"], figures = ["pca.png", "volcano.png", "go_barplot.png"], report_sections = ["Methods", "Results", "Discussion"] }
-report_word_count_min = 1500
 
 
 # --- Evaluation configuration ---

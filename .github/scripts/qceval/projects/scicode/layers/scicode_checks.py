@@ -1,7 +1,7 @@
 """SciCode-only layers: deterministic per-task-type structural policy + environment.
 
 These complement the engine's adapter-driven tasktype_verifier (LLM) with cheap,
-exact checks derived from references/scicode/reference/task-specific/.
+exact checks derived from the skill's reference/task-types/ specs.
 """
 from __future__ import annotations
 
@@ -33,10 +33,13 @@ def scicode_environment(ctx: Context) -> LayerResult:
     items = [check_item("base_image_allowlisted", on_allowlist,
                         f"FROM: {from_lines[:2]}",
                         f"base image should be one of {bases} (or an R base)")]
-    if ctx.manifest.extra.get("require_anthropic_in_image", True):
-        installs_anthropic = bool(re.search(r"\banthropic\b", df))
-        items.append(check_item("installs_anthropic", installs_anthropic,
-                                "", "Dockerfile must install anthropic (the judge runs in-container)"))
+    # NOTE: no check here for "does the image install anthropic". A text scan for the word
+    # passed on a Dockerfile that merely MENTIONS it in a comment (the template and 2 of 3
+    # shipped examples do) — so it could report PASS on an image where the rubric judge
+    # cannot run at all, the exact failure it existed to prevent. Importability is a
+    # RUNTIME property, and it is already proved at runtime: test.sh runs llm_judge.py
+    # inside this image during oracle_bidirectional, and that layer now reads the
+    # verifier's setup_errors and names a missing package or key precisely.
     return checks(items)
 
 

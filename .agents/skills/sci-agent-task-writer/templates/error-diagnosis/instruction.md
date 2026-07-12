@@ -104,7 +104,6 @@ actual diagnosis; do not leave placeholders in the submission. -->
 `report.md` requirements:
 
 - Sections: Symptom, Investigation, Root cause, Patch, Verification, Scientific impact
-- Minimum {{MIN_WORDS}} words <!-- set a floor appropriate to the task -->
 - Explain what was ruled out during the investigation and why the fix
   generalizes beyond the visible reproduction case.
 

@@ -157,7 +157,7 @@ Concrete enough that two independent graders would agree on verdicts. Vague item
 - 1: Golden clearly fails this item.
 
 ### L. No Overlap with Programmatic / Structural Checks
-Rubric item does NOT re-test exact numeric values, file existence, JSON schema, word counts, or other deterministic gates already in `check_programmatic.py` / `check_structural.py` — unless it's testing scientific *interpretation* of those values rather than the values themselves.
+Rubric item does NOT re-test exact numeric values, file existence, JSON schema, or other deterministic gates already in `check_programmatic.py` / `check_structural.py` — unless it's testing scientific *interpretation* of those values rather than the values themselves.
 - 10: Item complements deterministic checks; tests interpretation/validation/communication, not raw values.
 - 8: Item is mostly interpretive; touches one deterministic-check field but tests context, not value.
 - 5: Item duplicates a programmatic numeric check.

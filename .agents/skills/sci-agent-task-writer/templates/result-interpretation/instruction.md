@@ -107,7 +107,6 @@ calculations. Keep the controlled vocabulary for claim_verdict. -->
 
 - Sections: Study context, Evidence, Effect size, Uncertainty,
   Interpretation, Limitations, Follow-up
-- Minimum {{MIN_WORDS}} words <!-- set a floor appropriate to the task -->
 - Distinguish practical from statistical significance and state what the
   results do NOT establish.
 

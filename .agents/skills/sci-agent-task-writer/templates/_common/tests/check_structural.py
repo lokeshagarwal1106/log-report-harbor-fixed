@@ -14,7 +14,6 @@ from pathlib import Path
 REQUIRED_FILES: list[str] = ["answer.json", "report.md"]
 REQUIRED_ANSWER_KEYS: list[str] = []
 REQUIRED_REPORT_SECTIONS: list[str] = []
-MIN_REPORT_WORDS: int = 0
 REQUIRED_FIGURES: list[str] = []
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -45,8 +44,6 @@ def check(results_dir: Path) -> tuple[float, list[dict]]:
         text = report_path.read_text(errors="replace")
         for section in REQUIRED_REPORT_SECTIONS:
             add(f"report section:{section}", section.lower() in text.lower())
-        if MIN_REPORT_WORDS:
-            add(f"report >= {MIN_REPORT_WORDS} words", len(text.split()) >= MIN_REPORT_WORDS)
 
     for fig in REQUIRED_FIGURES:
         p = results_dir / "figures" / fig

@@ -1,6 +1,7 @@
 """Pre-Harbor static layers: human-input integrity. Pure Python, no services."""
 from __future__ import annotations
 
+import fnmatch
 import re
 from pathlib import Path
 
@@ -91,10 +92,6 @@ def instruction_static(ctx: Context) -> LayerResult:
                     severity="critical", fix="add instruction.md"),
     ]
     if instr:
-        words = len(instr.split())
-        items.append(CheckResult("instruction_min_words", words >= 50,
-                                 detail=f"{words} words",
-                                 fix="expand the instruction (≥50 words)"))
         leaks_path = "environment/data" in instr
         items.append(CheckResult("no_environment_data_ref", not leaks_path,
                                  detail="references environment/data/" if leaks_path else "",
@@ -157,40 +154,116 @@ def environment_static(ctx: Context) -> LayerResult:
     return checks(items)
 
 
+# Files that reveal the answer wherever they sit in the agent-visible tree. Distinct from
+# manifest.secret_files, which is task-root-relative (so "README.md" there means the TASK's
+# README — the one with the construction notes — not a data dictionary shipped for the agent).
+_ANSWER_ANYWHERE = (
+    "golden_*", "*_golden.*", "*golden_answer*", "*golden_solution*", "golden_trajectory*",
+    "*_bug_injected*", "NOTES_bug*", "INJECTED_*", "*_answer_key*", "answer_key*",
+    "browsing_sources.md", "source_dataset.md", "*_statement.md", "solution.py", "solve.py",
+)
+
+
 # --------------------------------------------------------------------------- #
 @layer(phase="static", blocking=True)
 def answer_leak_scan(ctx: Context) -> LayerResult:
-    """No secret/answer/spec/test file COPY'd into an agent-visible path."""
+    """Nothing that reveals the answer may reach an agent-visible path.
+
+    This used to match the secret globs against the literal COPY *source token*. Every task
+    uses the canonical `COPY data/ /home/agent/data/`, so the check only ever saw the string
+    "data/", matched nothing, and passed — a CRITICAL gate that could not fail. It never
+    enumerated the files the directory COPY actually transfers, which is the only place a
+    leak can hide. `environment/data/golden_answer.json`, or an error_diagnosis task shipping
+    `broken_project/NOTES_bug_injected.md`, sailed through a check named "no answer leak".
+
+    Now: resolve every COPY source to the real files it transfers and match each of those.
+    environment/data/ is scanned unconditionally — it is agent-visible by construction
+    (SKILL.md: "nothing in it may leak the answer, the root cause, or construction notes;
+    watch filenames and metadata too"), whether or not a COPY line mentions it.
+    """
     t = ctx.task
     if t.dockerfile is None:
         return skip("no Dockerfile")
     agent_root = "/home/agent"
-    copied = t.copies_into(agent_root)
-    leaks = [c for c in copied if t.matches(c, ctx.manifest.secret_files)]
+    ctx_dir = (t.dir / "environment").resolve()
+    globs = ctx.manifest.secret_files
+
+    leaks: list[str] = []
+
+    def _check_path(rel: str) -> None:
+        # Two different questions, two different matches:
+        #  * manifest.secret_files is TASK-ROOT-relative ("README.md", "solution/**",
+        #    "tests/**"). Matching those by bare filename is wrong: `data/README.md` is the
+        #    agent-facing DATA DICTIONARY (tts ships one listing the paper corpus), not the
+        #    task README with the construction notes. Match the path as given.
+        #  * _ANSWER_ANYWHERE names files that reveal the answer wherever they sit — a
+        #    golden answer or a bug-injection note is a leak at any depth.
+        name = Path(rel).name
+        # plain fnmatch on the task-root path, NOT t.matches(): that helper also
+        # tries "*/{glob}", which makes the root-relative "README.md" secret match
+        # the agent-facing data dictionary data/README.md at any depth.
+        root_rel = f"environment/{rel}"
+        if (any(fnmatch.fnmatch(root_rel, g) for g in globs)
+                or any(fnmatch.fnmatch(name, g) for g in _ANSWER_ANYWHERE)):
+            leaks.append(rel)
+
+    # 1. every file each COPY source actually transfers into an agent-visible path
+    for src, dest in t.dockerfile_copies():
+        if not dest.startswith(agent_root):
+            continue
+        for m in ctx_dir.glob(src.rstrip("/") or "."):
+            if m.is_file():
+                _check_path(str(m.relative_to(ctx_dir)))
+            elif m.is_dir():
+                for f in m.rglob("*"):
+                    if f.is_file():
+                        _check_path(str(f.relative_to(ctx_dir)))
+
+    # 2. environment/data/ is agent-visible whatever the Dockerfile says
+    data = ctx_dir / "data"
+    if data.is_dir():
+        for f in data.rglob("*"):
+            if f.is_file():
+                _check_path(str(f.relative_to(ctx_dir)))
+
+    leaks = sorted(set(leaks))
     return check("no_answer_leak", not leaks, critical=True,
-                 detail=f"leaked into {agent_root}: {leaks}",
-                 fix="never COPY golden/solution/test/spec files into the agent image")
+                 detail=(f"answer-revealing file(s) reachable by the agent: {leaks[:6]}"
+                         + (f" (+{len(leaks) - 6} more)" if len(leaks) > 6 else "")
+                         if leaks else "no secret-matching file is agent-visible"),
+                 fix="never ship golden/solution/test/spec files (or construction notes) "
+                     "where the agent can read them — check environment/data/ and every "
+                     "directory the Dockerfile COPYs into /home/agent")
 
 
 # --------------------------------------------------------------------------- #
 @layer(phase="static", blocking=True)
 def mount_completeness(ctx: Context) -> LayerResult:
-    """If the instruction tells the agent to read data, the data must actually be there
-    to reach the container (present in environment/data/, or COPY'd into the data mount)."""
+    """Data the task ships must actually reach the container.
+
+    Structural, not prose. The trigger used to be a substring scan of instruction.md
+    (`"data/" in instr`), which fires on any prose containing it — "metadata/" is enough —
+    and then demanded a data dir the task never needed. Worse, it passed as soon as
+    environment/data/ merely EXISTED, so the real failure (data shipped but never COPY'd,
+    hence invisible to the agent) went unreported whenever the instruction happened not to
+    name a path.
+
+    The decidable question is the delivery one: if environment/data/ ships files, the
+    Dockerfile must COPY them into the data mount — Harbor does not mount task files, so
+    that COPY is the only way in. Whether the PROSE promises data that does not exist is a
+    semantic question and belongs to the instruction judge (prompt_data_alignment /
+    data_completeness).
+    """
     t = ctx.task
     dm = ctx.manifest.data_mount
-    instr = t.instruction or ""
-    refs_data = dm in instr or "/data" in instr or "data/" in instr
-    if not refs_data:
-        return skip("instruction does not reference a data path")
-    has_data = t.data_dir is not None and any(t.data_dir.iterdir())
+    d = t.data_dir
+    if d is None or not any(d.iterdir()):
+        return skip("no environment/data/ to deliver")
     copied = bool(t.copies_into(dm))
-    ok = has_data or copied
-    return check("data_reachable", ok,
-                 detail=f"instruction references {dm}; environment/data/ "
-                        f"{'present' if has_data else 'missing/empty'}, "
-                        f"dockerfile_copy={copied}",
-                 fix="put the agent-visible inputs in environment/data/ or COPY them into the data mount")
+    return check("data_reachable", copied,
+                 detail=f"environment/data/ ships files; Dockerfile COPY into {dm}: {copied}",
+                 fix=f"add `COPY data/ {dm}/` to environment/Dockerfile — Harbor does not mount "
+                     "task files, so data reaches the agent only through the image")
 
 
 @layer(phase="static", blocking=True)
@@ -205,22 +278,19 @@ def solution_static(ctx: Context) -> LayerResult:
         CheckResult("solve_entrypoint_present", has_py or has_sh, severity="critical",
                     fix="add solution/solve.py or solve.sh"),
     ]
-    body = (t.text("solution/solve.py") or "") + (t.text("solution/solve.sh") or "")
-    items.append(CheckResult("no_environment_data_ref", "environment/data" not in body,
-                             fix=f"read from {ctx.manifest.data_mount}/, not environment/data/"))
-    wt = _write_targets(body)
-    writes_data = ctx.manifest.data_mount in wt
-    items.append(CheckResult("no_write_to_data_mount",
-                             not writes_data,
-                             detail="writes under the read-only data mount" if writes_data else "",
-                             fix="write outputs to the results dir, not the data mount"))
+    # `no_environment_data_ref` and `no_write_to_data_mount` used to text-scan solve.py.
+    # Both were unsound and fired on correct code:
+    #   * the write scan could not tell a read from a write, so the most ordinary line in
+    #     a scientific solve.py — `open("/home/agent/data/params.json")`, a READ — was
+    #     reported as an illegal write to the read-only mount;
+    #   * the path scan matched the string "environment/data" anywhere, including inside
+    #     the local-run fallback the skill's OWN templates ship, and inside comments.
+    # Both questions are answered authoritatively at runtime: the data mount is bind-
+    # mounted READ-ONLY (execution.py) and only solution/ is copied into the container, so
+    # a real write, or a real dependence on the writer-side path, fails the `determinism`
+    # and `solution_docker` layers with a true error. Keep only the prose check on the
+    # agent-facing instruction (that one IS a prose question) — it lives in its own layer.
     return checks(items)
-
-
-def _write_targets(code: str) -> str:
-    # cheap heuristic: capture obvious write targets
-    hits = re.findall(r"(?:open|to_csv|savefig|np\.save\w*|write_text|write_bytes)\([^)]*", code)
-    return " ".join(hits)
 
 
 # --------------------------------------------------------------------------- #
@@ -286,65 +356,11 @@ def provenance_scrub(ctx: Context) -> LayerResult:
     return checks(items)
 
 # --------------------------------------------------------------------------- #
-# arXiv-style filename: YYMM.NNNNN (2602.10629 = 2026-02). Anchored at the start
-# of the filename; prefixed names (P01_2602.01842.pdf) are not confidently datable.
-_ARXIV_NAME_RE = re.compile(r"^(\d{2})(\d{2})\.\d{4,5}")
+# NOTE: there is deliberately no static paper-recency layer here. Dating a paper from its
+# FILENAME (an arXiv-style YYMM prefix) is not decidable at 100%: prefixed names
+# (P01_2602.01842.pdf), venue PDFs and renamed downloads carry no date, and a filename is
+# not evidence of the publication date anyway. The recency policy is enforced where the
+# date can actually be READ — out of the document itself — by the source_suitability judge,
+# which is handed the PDFs provider-natively and scores `in_policy` against the floors in
+# llm_judges._PAPER_POLICY (primary after 2025-08-31; supporting after 2025-03-31).
 
-# SKILL.md recency policy: primary anchor published after 2025-08-31; supporting
-# papers after 2025-03-31. Encoded as (year, month) floors on the arXiv YYMM date.
-_PRIMARY_FLOOR = (2025, 9)     # newest datable paper must be >= 2025-09
-_SUPPORTING_FLOOR = (2025, 4)  # every datable paper must be >= 2025-04
-
-
-@layer(phase="static", blocking=True)
-def paper_recency(ctx: Context) -> LayerResult:
-    """Deterministic recency gate for paper-sourced tasks, from arXiv-style
-    filenames under environment/data. The NEWEST datable paper must postdate
-    2025-08-31 (the primary-anchor rule) and ALL datable papers must postdate
-    2025-03-31 (the supporting-paper rule). Non-arXiv filenames are noted, not
-    failed; with zero datable files recency is statically unverifiable."""
-    t = ctx.task
-    d = t.data_dir
-    pdfs = sorted(p for p in d.rglob("*.pdf")) if d is not None else []
-    if not pdfs:
-        return skip("no PDFs under environment/data; recency gate not applicable")
-
-    datable: list[tuple[str, int, int]] = []
-    undatable: list[str] = []
-    for p in pdfs:
-        m = _ARXIV_NAME_RE.match(p.name)
-        if m and 1 <= int(m.group(2)) <= 12:
-            datable.append((p.name, 2000 + int(m.group(1)), int(m.group(2))))
-        else:
-            undatable.append(p.name)
-    notes = ("not arXiv-datable from filename: " + ", ".join(undatable)) if undatable else ""
-
-    if not datable:
-        return checks([CheckResult(
-            "paper_recency_verifiable", True,
-            detail="no arXiv-dated filenames; recency unverifiable statically "
-                   "(the source_suitability judge screens it from the papers)")],
-            notes=notes)
-
-    items: list[CheckResult] = []
-    newest = max(datable, key=lambda x: (x[1], x[2]))
-    newest_ok = (newest[1], newest[2]) >= _PRIMARY_FLOOR
-    items.append(CheckResult(
-        "primary_anchor_recent", newest_ok,
-        severity="critical" if not newest_ok else "major",
-        detail=f"newest datable paper {newest[0]} = {newest[1]}-{newest[2]:02d} "
-               f"(primary anchor must postdate 2025-08-31)",
-        fix="" if newest_ok else "re-anchor the task on a paper published after 2025-08-31"))
-    stale = [(n, y, m) for n, y, m in datable if (y, m) < _SUPPORTING_FLOOR]
-    items.append(CheckResult(
-        "supporting_papers_recent", not stale,
-        severity="critical" if stale else "major",
-        detail=("; ".join(f"{n} = {y}-{m:02d}" for n, y, m in stale)
-                + " predate the 2025-03-31 supporting-paper cutoff") if stale
-               else f"all {len(datable)} datable paper(s) postdate 2025-03-31",
-        fix="" if not stale else "replace papers dated on or before 2025-03 with in-policy sources"))
-    return checks(items, notes=notes)
-
-
-# rubric_structure was removed: rubric.json is generator-owned, so its schema is
-# generator-assurance (validated once), not per-task QC.

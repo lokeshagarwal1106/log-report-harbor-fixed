@@ -284,7 +284,7 @@ justifies a different convention.
 
 ### Report
 
-`results/report.md`, at least 1200 words, with these sections in order:
+`results/report.md`, with these sections in order:
 
 - `Algorithm overview`
 - `Implementation`
@@ -345,7 +345,7 @@ acceptance without the three outcome clauses holding.
   table.
 - `/home/agent/results/metrics.csv` -- per-controller/per-profile metrics
   table.
-- `/home/agent/results/report.md` -- at least 1200 words with the five
+- `/home/agent/results/report.md` -- with the five
   required sections in order and at least two real MPPT / PV-systems
   citations using author surname(s) and year.
 - `/home/agent/results/answer.json` -- a JSON object with the exact 16-key

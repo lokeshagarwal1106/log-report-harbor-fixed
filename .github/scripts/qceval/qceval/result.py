@@ -10,7 +10,9 @@ from typing import Any, Literal
 
 Verdict = Literal["APPROVE", "NEEDS_REVIEW", "REJECT", "ERROR", "SKIPPED"]
 Severity = Literal["critical", "major", "minor"]
-Stage = Literal["pre", "post"]
+# Every stage the registry can assign. "corpus" was missing, so the type lied about
+# registry._PHASE_STAGE, which maps phase="corpus" -> stage="corpus".
+Stage = Literal["pre", "post", "corpus"]
 
 
 @dataclass(frozen=True)

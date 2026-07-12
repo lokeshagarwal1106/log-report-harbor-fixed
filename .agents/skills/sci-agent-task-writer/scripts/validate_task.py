@@ -5,9 +5,13 @@ Task layout (spec/ is eliminated; instruction.md and task.toml are authored):
 
     tasks/<name>/
     +-- instruction.md   standard preamble + science + Deliverables section
-    +-- task.toml        [task] name/description/keywords,
-    |                    [metadata] domain/task_type/tags,
-    |                    [agent], [environment], [verifier]
+    +-- task.toml        top-level artifacts, [task] name/description,
+    |                    [metadata] domain/task_type/tags, [input_data],
+    |                    [expected_output.schema], [eval_config],
+    |                    [verifier.env], [reference_solution].
+    |                    NOT [environment]/[agent]/[solution]/[[steps]]: harbor
+    |                    reads those, and they silently override how the task is
+    |                    built, run and scored (see _FORBIDDEN_HARBOR_TABLES).
     +-- README.md        task record (reviewer-facing)
     +-- tests/           check_programmatic.py, check_structural.py,
     |                    llm_judge.py, judge_config.json, rubric.json, test.sh
@@ -110,6 +114,112 @@ TASK_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*-[A-Z0-9]+-20\d{2}-\d+\b")
 TASK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 EMPTY_HIDDEN_CASES_RE = re.compile(r"HIDDEN_CASES\s*(?::[^=\n]+)?=\s*\[\s*\]")
+
+# Harbor task-config tables a SciCode task.toml must NOT carry. Each is a real table harbor
+# reads (harbor.models.task.config.TaskConfig), which is exactly why it is dangerous: harbor
+# HONOURS it, so a stray table silently rewires how the task is built and run — for every
+# model — and nothing in the diff looks alarming. The run conditions belong to the harness
+# and must be identical across tasks, or rewards are not comparable between tasks and the
+# difficulty calibration is meaningless.
+_FORBIDDEN_HARBOR_TABLES: dict[str, str] = {
+    "environment": (
+        "The environment is defined by environment/Dockerfile, and harbor DOES read this "
+        "table. [environment].docker_image makes environment/Dockerfile OPTIONAL: the "
+        "COPY data/ never runs (the agent gets no inputs at all) and the pip installs never "
+        "run, so llm_judge.py has no `anthropic` and the 0.70-weight judge silently scores "
+        "0. allow_internet flips the offline-grading assumption; mcp_servers injects MCP "
+        "servers, which the Tool Orchestration spec forbids outright (agents must reach "
+        "tools through ordinary web APIs); env/cpus/memory_mb/gpus change the run "
+        "conditions. Put dependencies in environment/Dockerfile. The only env table the "
+        "approved schema allows is [verifier.env], which keys the verifier container."
+    ),
+    "agent": (
+        "The agent's run conditions are the harness's, not the task's, and harbor DOES read "
+        "this table. [agent].timeout_sec overrides the fleet-wide agent budget, so the task "
+        "grants itself more (or less) time than every other task — its reward stops being "
+        "comparable and the difficulty calibration is corrupted (more time reads as 'too "
+        "easy'). network_mode/allowed_hosts flip network access during the AGENT phase, so "
+        "an offline task can silently gain internet (and stops testing what it claims), or "
+        "a tool_orchestration task loses the API access it was built around. user runs the "
+        "agent as a different UID, which breaks the /home/agent layout the harness expects. "
+        "Set none of it: the budget and network policy come from the eval harness."
+    ),
+    "solution": (
+        "[solution].env injects environment variables into the ORACLE run only — the agent "
+        "never sees them. The golden can then pass on a variable (an API key, a path, a "
+        "flag) that no agent following the same instruction can have, so the oracle gate "
+        "goes green on a task nobody else can solve, and every checker constant is baked "
+        "from a run the agent cannot reproduce. Whatever solve.py needs must be in "
+        "environment/Dockerfile, where the agent gets it too."
+    ),
+    "steps": (
+        "[[steps]] makes this a MULTI-STEP harbor task: each step gets its own agent phase, "
+        "its own verifier and its own min_reward, and the trial reward is derived across "
+        "them (multi_step_reward_strategy). A SciCode task is single-step by contract — one "
+        "agent rollout, one test.sh, one reward.txt scored 0.30*programmatic + 0.70*judge. "
+        "Adding steps replaces that grading model wholesale. Remove them."
+    ),
+}
+
+# Harbor keys that are off-schema but harmless. They still FAIL (task.toml carries exactly
+# the template's key set and nothing else), but they get a specific note, because their real
+# significance is as a TELL: they mean the task.toml was copied from a harbor example, so the
+# run-config tables above probably came with it.
+_OFF_SCHEMA_NOTES: dict[str, str] = {
+    "source": "free-form harbor provenance; the task record belongs in README.md",
+    "multi_step_reward_strategy": (
+        "only applies to multi-step tasks (harbor: 'leave unset for single-step tasks'), so "
+        "it does nothing here"
+    ),
+    "schema_version": "harbor's own config versioning; the harness supplies it",
+}
+
+# Each entry of input_data.files is an inline table with exactly these keys.
+_FILE_ENTRY_KEYS: frozenset[str] = frozenset({"name", "size_mb", "format", "description"})
+
+
+def _flatten_keys(table: dict[str, Any], prefix: str = "") -> set[str]:
+    """Every key in a TOML table as a dotted path ("eval_config.rubric_file").
+
+    Nested tables are walked; list ELEMENTS are not (input_data.files holds N entries whose
+    count is task-specific — their shape is checked separately against _FILE_ENTRY_KEYS)."""
+    out: set[str] = set()
+    for key, value in table.items():
+        path = f"{prefix}{key}"
+        out.add(path)
+        if isinstance(value, dict):
+            out |= _flatten_keys(value, path + ".")
+    return out
+
+
+def approved_task_toml_keys() -> set[str]:
+    """The approved key set, read from the scaffolding template that every task is built
+    from, so the schema has ONE definition and the validator cannot drift from it. If the
+    template is not alongside the script (the validator was copied out on its own), fall
+    back to the frozen set below."""
+    tpl = Path(__file__).resolve().parent.parent / "templates" / "_common" / "task.toml"
+    try:
+        with tpl.open("rb") as fh:
+            keys = _flatten_keys(tomllib.load(fh))
+        if keys:
+            return keys
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+    return {
+        "artifacts",
+        "metadata", "metadata.task_id", "metadata.domain", "metadata.domain_name",
+        "metadata.tags", "metadata.task_type",
+        "task", "task.name", "task.description",
+        "input_data", "input_data.description", "input_data.data_path", "input_data.files",
+        "expected_output", "expected_output.description", "expected_output.schema",
+        "expected_output.schema.answer_json_keys", "expected_output.schema.code_files",
+        "expected_output.schema.figures", "expected_output.schema.report_sections",
+        "eval_config", "eval_config.programmatic_weight", "eval_config.llm_judge_weight",
+        "eval_config.judge_model", "eval_config.rubric_file",
+        "verifier", "verifier.env", "verifier.env.ANTHROPIC_API_KEY",
+        "reference_solution", "reference_solution.script",
+        "reference_solution.golden_answer_json", "reference_solution.figures",
+    }
 
 
 @dataclass(frozen=True)
@@ -267,6 +377,76 @@ def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], 
     else:
         report.fail("task.toml", 'top-level artifacts must be a list including "/home/agent/results" '
                     '(add artifacts = ["/home/agent/results"] so harbor captures the deliverables)')
+
+    # Harbor task-config tables that must never appear in a SciCode task.toml. Each is a REAL
+    # table harbor reads (harbor.models.task.config.TaskConfig), and that is precisely the
+    # danger: harbor HONOURS it, so a stray table silently rewires how the task is built and
+    # run, every model is affected, and the consequence is invisible in a diff review. The
+    # run conditions are owned by the harness and must be identical across tasks, or rewards
+    # are not comparable and the difficulty calibration is meaningless.
+    # task.toml carries EXACTLY the template's key set — no additions, no omissions. The
+    # template itself says so ("Keep this section set; do not add others"), and consistency
+    # is not cosmetic here: harbor reads this file, so an unrecognised table is not inert
+    # decoration, it is a run-config override (see _FORBIDDEN_HARBOR_TABLES). An allowlist
+    # catches the ones nobody has thought of yet, which a blocklist cannot.
+    approved = approved_task_toml_keys()
+    present = _flatten_keys(toml_data)
+
+    def _top(dev: set[str], key: str) -> bool:
+        """Report a deviation only if no ancestor of it is also a deviation, so a stray
+        [agent] is one finding, not one per key inside it."""
+        parts = key.split(".")
+        return not any(".".join(parts[:i]) in dev for i in range(1, len(parts)))
+
+    extra = present - approved
+    reported = sorted(k for k in extra if _top(extra, k))
+    generic: list[str] = []
+    for key in reported:
+        if key in _FORBIDDEN_HARBOR_TABLES:
+            report.fail("task.toml", f"[{key}] is present; delete it. {_FORBIDDEN_HARBOR_TABLES[key]}")
+        elif key in _OFF_SCHEMA_NOTES:
+            report.fail(
+                "task.toml",
+                f"{key} is not in the approved schema ({_OFF_SCHEMA_NOTES[key]}); remove it. Its "
+                "presence usually means this task.toml was copied from a harbor example — check "
+                "that no run-config table ([agent], [environment], [solution], [[steps]]) came "
+                "with it.",
+            )
+        else:
+            generic.append(key)
+    if generic:
+        report.fail(
+            "task.toml",
+            "keys not in the approved schema: " + ", ".join(generic) + ". task.toml must carry "
+            "exactly the template's key set (templates/_common/task.toml) — harbor reads this "
+            "file, so an unrecognised table is not inert decoration, it silently overrides how "
+            "the task is built, run or scored. Remove them.",
+        )
+
+    missing = sorted(approved - present)
+    if missing:
+        report.fail(
+            "task.toml",
+            "keys missing from the approved schema: " + ", ".join(missing) + ". Every task.toml "
+            "carries the same key set (templates/_common/task.toml); add them, using [] or the "
+            "template's default where a value does not apply.",
+        )
+
+    if not extra and not missing:
+        report.passed("task.toml", f"key set matches the approved schema exactly ({len(approved)} keys)")
+
+    # input_data.files entries are inline tables with a fixed shape.
+    files = (toml_data.get("input_data") or {}).get("files")
+    if isinstance(files, list):
+        for i, entry in enumerate(files):
+            if not isinstance(entry, dict):
+                report.fail("task.toml", f"[input_data] files[{i}] must be an inline table "
+                            "{ name, size_mb, format, description }")
+                continue
+            bad = set(entry) ^ _FILE_ENTRY_KEYS
+            if bad:
+                report.fail("task.toml", f"[input_data] files[{i}] keys {sorted(entry)} must be "
+                            f"exactly {sorted(_FILE_ENTRY_KEYS)}")
 
     schema = toml_data.get("expected_output", {})
     schema = schema.get("schema") if isinstance(schema, dict) else None
@@ -1018,6 +1198,90 @@ def _hidden_cases_region(text: str) -> str:
                 parts.append(seg)
     return "\n".join(parts)
 
+# A grader's exit code must report whether the CHECKER ran, not how well the submission
+# scored: test.sh treats a nonzero exit as a harness failure and replaces the real score
+# with a setup_error. Exiting nonzero on an imperfect score therefore discards every
+# legitimate partial score (an honest 0.0 included).
+#
+# Detected with the AST, conservatively: we flag an exit/return whose VALUE is derived
+# from a score-like name, and never a bare `sys.exit(1)` in an error path — graders are
+# explicitly allowed to exit nonzero when the checker itself cannot run, so flagging that
+# would push authors to delete correct defensive code. False negatives here are caught at
+# runtime by the grader_robustness layer, which runs both graders on empty input.
+_SCORE_NAME_RE = re.compile(r"score|reward|frac|ratio|pass(?:ed|_rate)?|total|points", re.I)
+
+
+def _mentions_score(node: "ast.AST") -> bool:
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and _SCORE_NAME_RE.search(sub.id):
+            return True
+        if isinstance(sub, ast.Attribute) and _SCORE_NAME_RE.search(sub.attr):
+            return True
+    return False
+
+
+def _is_nonzero_exit(node: "ast.AST") -> bool:
+    """sys.exit(N)/SystemExit(N)/exit(N) with a nonzero constant, or `return N`."""
+    if isinstance(node, ast.Call):
+        f = node.func
+        name = getattr(f, "attr", None) or getattr(f, "id", None)
+        if name in {"exit", "_exit"} or name == "SystemExit":
+            args = node.args
+            return bool(args) and isinstance(args[0], ast.Constant) and args[0].value not in (0, None)
+    if isinstance(node, ast.Constant):
+        return node.value not in (0, None)
+    return False
+
+
+def _score_conditional_exit(tree: "ast.AST") -> bool:
+    for node in ast.walk(tree):
+        # `return 0 if score >= X else 1` / `sys.exit(0 if ok else 1)`
+        if isinstance(node, (ast.Return, ast.Expr)):
+            val = node.value
+            if isinstance(val, ast.IfExp) and _mentions_score(val.test):
+                if _is_nonzero_exit(val.body) or _is_nonzero_exit(val.orelse):
+                    return True
+            if isinstance(val, ast.Call):
+                for a in val.args:
+                    if isinstance(a, ast.IfExp) and _mentions_score(a.test) and (
+                            _is_nonzero_exit(a.body) or _is_nonzero_exit(a.orelse)):
+                        return True
+        # `if score < X: sys.exit(1)` / `if score < X: return 1`
+        if isinstance(node, ast.If) and _mentions_score(node.test):
+            for stmt in node.body:
+                inner = stmt.value if isinstance(stmt, (ast.Return, ast.Expr)) else None
+                if inner is not None and _is_nonzero_exit(inner):
+                    return True
+                if isinstance(stmt, ast.Raise) and isinstance(stmt.exc, ast.Call) and _is_nonzero_exit(stmt.exc):
+                    return True
+    return False
+
+
+def check_graders_exit_zero(task_dir: Path, report: Report) -> None:
+    """Graders must not exit nonzero because the SUBMISSION scored badly."""
+    offenders = []
+    for name in ("check_programmatic.py", "check_structural.py"):
+        f = task_dir / "tests" / name
+        if not f.is_file():
+            continue
+        try:
+            tree = ast.parse(f.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, SyntaxError):
+            continue  # other checks report unparseable/undecodable files
+        if _score_conditional_exit(tree):
+            offenders.append(name)
+    if offenders:
+        report.fail(
+            "grader_exit_code",
+            ", ".join(offenders)
+            + " exit(s) nonzero when the submission scores below full marks — test.sh reads a nonzero "
+            "exit as a HARNESS failure and overwrites the real score with a setup_error, so every "
+            "legitimate partial score (an honest 0.0 included) is discarded. The score belongs in the "
+            "result JSON; exit nonzero only if the checker itself could not run.",
+        )
+    else:
+        report.passed("grader_exit_code", "graders do not exit nonzero on a low score")
+
 
 def check_hidden_cases_held_out(task_dir: Path, report: Report) -> None:
     """No high-precision float literal from the HIDDEN_CASES assignment may appear
@@ -1131,6 +1395,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         check_placeholders(task_dir, report)
         check_pdf_validity(task_dir, report)
         check_hidden_cases_held_out(task_dir, report)
+        check_graders_exit_zero(task_dir, report)
 
     exit_code = 1 if report.has_fail else 0
     if args.json:

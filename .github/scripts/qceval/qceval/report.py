@@ -25,6 +25,22 @@ def _blocking_map() -> dict[str, bool]:
 
 
 def aggregate(results: list[LayerResult]) -> GateDecision:
+    """Roll the per-layer verdicts into one gate decision.
+
+    An EMPTY result set is ERROR, never APPROVE. If no layer ran at all, nothing was
+    verified, and calling that a pass is how a misconfigured invocation becomes a green
+    check: `qceval run --phase post` selects no phases (run is the PRE stage), so the
+    engine returned [], this seeded worst="APPROVE", and the job exited 0 while the step
+    claiming to quarantine bad runs had quarantined nothing. Mirrors
+    result.compute_verdict([]), which already treats "no checks" as ERROR.
+
+    Note this is only the no-layer-ran case. Layers that ran and reported SKIPPED (a
+    docker layer with no daemon, a per-type layer for another task type) still aggregate
+    to APPROVE — that is deliberate, and unchanged.
+    """
+    if not results:
+        return GateDecision(verdict="ERROR", results=[])
+
     blocking = _blocking_map()
     worst: Verdict = "APPROVE"
     bfail, advisory = [], []
@@ -43,6 +59,14 @@ def aggregate(results: list[LayerResult]) -> GateDecision:
 
 def to_markdown(decision: GateDecision) -> str:
     lines = [f"## QC gate: **{decision.verdict}**", ""]
+    if not decision.results:
+        lines.append(
+            "- ⚠ **no layers ran** — nothing was verified, so this is an ERROR, not a pass. "
+            "Check the invocation: `run` is the pre stage (static/llm/docker/harness) and "
+            "`post`/`corpus` are separate subcommands, so a `--phase` that names none of the "
+            "current stage's phases selects nothing."
+        )
+        return "\n".join(lines)
     for r in decision.results:
         g = _GLYPH.get(r.verdict, "?")
         note = r.notes or (r.error or "")

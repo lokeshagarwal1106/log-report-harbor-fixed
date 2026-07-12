@@ -395,7 +395,7 @@ Good targets:
 Avoid:
 
 - "Looks professional" or "is visually appealing."
-- File existence, image dimensions, or word counts if structural checks already cover them, unless the criterion also requires substantive task-specific content.
+- File existence or image dimensions if structural checks already cover them, unless the criterion also requires substantive task-specific content.
 - Hidden aesthetic preferences not stated in the prompt.
 - Generic grammar or style preferences.
 

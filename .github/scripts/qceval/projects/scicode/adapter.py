@@ -9,7 +9,12 @@ from pathlib import Path
 
 class SciCodeAdapter:
     def classify_source_type(self, task) -> str:
-        data = task.dir / "data"
+        # SciCode ships data at environment/data/ — there is no root-level data/
+        # (see qceval.context.TaskBundle.data_dir). Reading task.dir/"data" always missed,
+        # so EVERY task fell through to "paper": dataset/github/expert tasks were
+        # judged against the paper-source policy, and the novelty judge's non-paper
+        # skip never fired.
+        data = task.dir / "environment" / "data"
         if not data.is_dir():
             return "paper"
         names = [p.name.lower() for p in data.iterdir()]

@@ -49,7 +49,6 @@ FLOAT_KEYS = [k for k in REQUIRED_KEYS
               if k not in ("n_local_maxima_psc", "acceptance_criteria_met")]
 ORDERED_HEADINGS = ("Algorithm overview", "Implementation", "Results",
                     "Verification", "Limitations")
-MIN_WORDS = 1200
 FIGURES = ("pv_curves.png", "mppt_step_trace.png", "mppt_psc_trace.png",
            "fom_comparison.png")
 CURVE_COLUMNS = {"v_v", "i_a", "p_w"}
@@ -206,8 +205,6 @@ def compute_gates(results_dir: Path) -> list[tuple[str, bool]]:
     gates.append(("report.md exists at the prescribed path", report_path.is_file()))
     report_text = _read_text(report_path) if report_path.is_file() else None
     if report_text is not None:
-        word_count = len(re.findall(r"\b[\w'-]+\b", report_text))
-        gates.append((f"report.md word count >= {MIN_WORDS}", word_count >= MIN_WORDS))
         positions = _heading_positions(report_text)
         for h, pos in zip(ORDERED_HEADINGS, positions):
             gates.append((f"report.md has heading '{h}'", pos is not None))
@@ -215,7 +212,6 @@ def compute_gates(results_dir: Path) -> list[tuple[str, bool]]:
         in_order = all_present and positions == sorted(positions)  # type: ignore[arg-type]
         gates.append(("report.md headings appear in the mandated order", in_order))
     else:
-        gates.append((f"report.md word count >= {MIN_WORDS}", False))
         for h in ORDERED_HEADINGS:
             gates.append((f"report.md has heading '{h}'", False))
         gates.append(("report.md headings appear in the mandated order", False))

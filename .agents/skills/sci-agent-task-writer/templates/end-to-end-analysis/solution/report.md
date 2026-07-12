@@ -1,6 +1,6 @@
 <!-- Golden report: the reference the rubric is written against. Must score
 above 90% on tests/rubric.json, preferably 100%, so every rubric criterion must
-be explicitly addressed here. Target 900 to 1,500 words. Write it as an expert
+be explicitly addressed here. Write it as an expert
 workflow narrative, not a literature review. Ground methodological choices in
 the source with author-year citations. Keep the numbers consistent with
 solution/answer.json. Delete all HTML comments when done. -->

@@ -15,6 +15,8 @@ You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<tests>` — the bespoke graders `check_programmatic.py` and `check_structural.py` (each truncated to its first 8000 chars)
 - `<rubric>` — `tests/rubric.json`, the criteria the LLM-judge step scores
 
+**Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
+
 ## Before scoring
 
 Imagine **three concrete attempts** at this task:
@@ -30,6 +32,11 @@ Each scored 1–10 in bands at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** 
 
 ### A. Coverage of Required Outputs  *(critical)*
 Every required deliverable in `instruction.md` (and `task.toml [expected_output]`) has at least one verifier check.
+
+**Scope — what the deterministic graders are responsible for.** `check_structural.py` checks SHAPE (declared files exist, are valid non-empty artifacts, schema keys present with the right types, report sections present); `check_programmatic.py` checks SCIENCE (declared values, within stated tolerances). For figures, that means the deterministic graders own existence + validity (decodable image, plausible dimensions) and any *numeric* figure content the task declares (e.g. a `figure_data` block in answer.json). They do NOT own visual semantics — axis labels, titles, legends, colorbars, log scales, plotted-curve appearance. Those are graded by the rubric's vision-capable judge. Do NOT mark A down because the deterministic grader fails to OCR an axis label or verify a colorbar; that is the rubric's job and asking for it here would push authors to write unreasonable checks. (Same for report *prose quality* — the graders check required sections exist; the rubric judges what they say.)
+
+**Grading mechanism by task type (read `task_toml`'s `task_type`).** For **code_generation** and **error_diagnosis** the deliverable IS working code, so the verifier must *execute* it: import the agent's module (or run its entry point) and exercise the declared API against **held-out inputs** (`HIDDEN_CASES` — inputs that do not appear anywhere in the prompt). A checker for these types that only inspects the artifacts the agent wrote, or that only asserts functions *exist* (`hasattr`) without calling them, is grading the wrong thing: score A at **5 or below** and say so. The other types (result_interpretation, hypothesis_validation, literature_synthesis, tool_orchestration, end_to_end) deliver an analysis rather than a reusable module — for those, recomputing the reported values independently from the mounted data is the equivalent guard, and executing the agent's script is optional.
+
 - 10: Every required output / schema key / file / section is checked.
 - 8: One peripheral output unchecked but core outputs covered.
 - 7: One non-trivial output unchecked; a wrong submission for that output could pass.
@@ -106,7 +113,7 @@ Every field name, key, file path, regex pattern in the checks corresponds to an 
 
 Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline (every dimension):** lead with the single most important concrete defect — name the file and what the grader assumes vs what the instruction/task.toml declares — then the fix. Address ONLY this dimension: an unchecked required output is dimension A, a loose/weak check is D or I — do not fold those into another dimension (e.g. anchoring). State definite findings — no hedging words ("somewhat", "arguably", "plausibly", "borderline", "not entirely"). Ground each point in a specific file/line; "the verifier is fine" is not acceptable.
+**Rationale discipline (every dimension):** lead with the single most important concrete defect — name the file and what the grader assumes vs what the instruction/task.toml declares — then the fix. Address ONLY this dimension: an unchecked required output is dimension A, a loose/weak check is D or I — do not fold those into another dimension (e.g. anchoring). State definite findings — no hedging words ("somewhat", "arguably", "plausibly", "borderline", "not entirely"). Ground each point in a specific file/line; if a dimension genuinely has no defect, say what makes it clearly satisfied (cite the specific check or line) and score it 8-10 — do not manufacture a criticism to fill the field.
 
 {"dimensions": [
   {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<lead with the concrete defect + fix>"}

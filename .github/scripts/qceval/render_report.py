@@ -4,7 +4,7 @@
 Usage:
   render_report.py <qc_json_dir> <task_path>
       [--head-sha SHA] [--runs runs.json]
-      [--pending eval,rubric] [--expect static,llm,docker]
+      [--pending eval] [--expect static,llm,docker]
 
 Reads every qceval phase artifact JSON under <qc_json_dir> (recursively, so both a
 flat dir and `gh run download`'s per-artifact subdirs work) and renders the
@@ -40,25 +40,40 @@ RANK = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
 STAGE_ORDER = ("sourcing", "instruction", "environment", "solution", "tests", "structure", "integration")
 STAGE_LABEL = {s: s.capitalize() for s in STAGE_ORDER}
 STAGE_LABEL["structure"] = "Structure"
+# Every registered layer must appear here. An unmapped layer is silently bucketed into
+# "tests" by the .get(..., "tests") fallback below, which is how method_alignment — a
+# BLOCKING judge comparing the prompt against solve.py — was rendering under "Tests".
+# Keep this in lock-step with the layers in projects/scicode/layers/.
 LAYER_STAGE = {
+    # sourcing
     "source_suitability": "sourcing", "provenance_scrub": "sourcing",
-    "paper_recency": "sourcing", "grader_robustness": "tests",
+    # instruction
     "instruction_static": "instruction", "instruction_quality": "instruction",
     "instruction_captures_novelty": "instruction",
+    # environment
     "environment_static": "environment", "scicode_environment": "environment",
     "mount_completeness": "environment", "asset_integrity": "environment",
     "line_endings": "environment", "answer_leak_scan": "environment",
     "build_reproducible": "environment",
+    # solution (the golden: what it ships and whether it implements the prompt)
     "solution_static": "solution", "solution_docker": "solution",
     "solution_trajectory_match": "solution", "golden_figures_present": "solution",
+    "method_alignment": "solution",
+    # tests (the graders and the rubric, incl. the per-type verifier contracts)
+    "grader_robustness": "tests",
     "tasktype_verifier": "tests", "rubric_quality": "tests",
-    "skill_validator": "structure",
     "code_generation_static": "tests",
     "literature_synthesis_static": "tests", "error_diagnosis_static": "tests",
     "result_interpretation_static": "tests", "hypothesis_validation_static": "tests",
     "tool_orchestration_static": "tests",
+    # structure
+    "skill_validator": "structure", "dup_task_detect": "structure",
+    # integration (runs the thing: docker/harness, and the post-rollout run grid)
     "oracle_bidirectional": "integration", "determinism": "integration",
     "refusal_probe": "integration",
+    "run_validity_classifier": "integration", "capture_integrity": "integration",
+    "completeness_gate": "integration", "judge_fail_closed": "integration",
+    "calibration_band": "integration", "cross_model_parity": "integration",
 }
 PHASE_ORDER = {"static": 0, "llm": 1, "docker": 2, "harness": 3, "post": 4, "corpus": 5}
 
@@ -203,13 +218,148 @@ def _eval_rewards(task: str) -> str:
     return ", ".join(parts)
 
 
+# --- calibration (SKILL.md step 6: the difficulty gate) --------------------- #
+#
+# The post stage that owns this layer does not run in CI (see DESIGN.md), so the number
+# was never produced and the reviewer was deciding blind. It is derived here from the
+# eval cells the Eval Baseline commits, which is all the rule needs.
+#
+# Advisory on purpose: it is ONE run per model, and reward is 0.30*programmatic +
+# 0.70*judge — both noisy — so a bright line at the ceiling would flap. The remedy for
+# "too easy" is a task redesign (a human call), not something CI can apply. This reports
+# the number and the verdict; it does not block.
+
+def _manifest() -> dict:
+    try:
+        import tomllib
+        mf = Path(__file__).resolve().parent / "projects" / "scicode" / "manifest.toml"
+        return tomllib.loads(mf.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _ceiling() -> float:
+    """The calibration ceiling, from the project manifest (single source of truth)."""
+    band = _manifest().get("calibration_band")
+    if isinstance(band, list) and len(band) == 2:
+        try:
+            return float(band[1])
+        except (TypeError, ValueError):
+            pass
+    return 0.5
+
+
+def _target_models() -> list[str]:
+    """The models the grid is expected to contain. Needed because the two verdicts are NOT
+    symmetric: `keeper` needs only ONE model below the ceiling (so it can be called from a
+    partial grid), but `too easy` asserts EVERY model is at or above it — which cannot be
+    concluded while a model is missing or quarantined, since that model could still score
+    below. Without this, a task with one 0.87 cell committed and two models still running
+    was reported "too easy"."""
+    tm = _manifest().get("target_models")
+    return [str(m) for m in tm] if isinstance(tm, list) and tm else []
+
+
+def _cell_status(task: str, model_dir: Path):
+    """(reward, validity) for one eval cell.
+
+    Validity comes from the real classifier (post.classify), NOT from the reward alone. A
+    run that crashed or was refused still has a reward of 0.0, because test.sh writes 0.0
+    upfront so a killed verifier still yields a number — so counting it as an honest score
+    would certify a too-easy task as a keeper on the strength of a broken run. Non-VALID
+    cells are excluded from the verdict and shown as excluded.
+    """
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from qceval.context import RunCell
+        from projects.scicode.layers.post import Cls, _reward, classify
+        cell = RunCell(task, model_dir.name, "", model_dir)
+        cls, why = classify(cell)
+        return _reward(model_dir), ("VALID" if cls is Cls.VALID else cls.value), why
+    except Exception:
+        # Never let the classifier take the whole comment down: fall back to the reward.
+        return _find_reward(model_dir), "UNKNOWN", "validity classifier unavailable"
+
+
+def _calibration_block(task: str) -> list[str]:
+    evald = Path(task) / "eval"
+    ceiling = _ceiling()
+    rule = (f"A task **passes** if any model legitimately scores at or below **{ceiling}**, and "
+            f"**fails** otherwise. A quarantined run has no legitimate score, so it cannot earn "
+            f"a pass.")
+    head = ["### Calibration — difficulty gate (advisory)", ""]
+
+    present = {p.name: p for p in evald.iterdir() if p.is_dir()} if evald.is_dir() else {}
+    if not present:
+        return head + [f"⏳ Pending — no eval cells committed yet. {rule}", ""]
+
+    # Expected grid first, then any extra dirs on disk that aren't in the manifest.
+    targets = _target_models()
+    models = targets + [m for m in sorted(present) if m not in targets] if targets \
+        else sorted(present)
+
+    rows = ["| Model | Reward | Run |", "|---|---|---|"]
+    valid: dict[str, float] = {}
+    not_run: list[str] = []       # no cell committed yet
+    quarantined: list[str] = []   # ran, but the run is not scorable (crash / refusal / …)
+    for model in models:
+        d = present.get(model)
+        if d is None:
+            rows.append(f"| `{model}` | — | ⏳ not yet run |")
+            not_run.append(model)
+            continue
+        rw, status, why = _cell_status(task, d)
+        shown = round(rw, 3) if rw is not None else "—"
+        if status == "VALID" and rw is not None:
+            valid[model] = rw
+            rows.append(f"| `{model}` | {shown} | ✓ valid |")
+        elif status == "UNKNOWN":
+            rows.append(f"| `{model}` | {shown} | ❔ validity unknown |")
+            quarantined.append(model)
+        else:
+            rows.append(f"| `{model}` | {shown} | ⚠️ {status} — excluded ({_inline(why)[:60]}) |")
+            quarantined.append(model)
+
+    lowest_model = min(valid, key=valid.get) if valid else None
+    lowest = round(valid[lowest_model], 3) if lowest_model else None
+    fmt = lambda ms: ", ".join(f"`{m}`" for m in ms)
+    # A run with no legitimate score is not ambiguity, it is absence of evidence: it cannot
+    # earn the task a pass. So the verdict is decidable from the legitimate scores alone —
+    # pass if any is at or below the ceiling, fail otherwise. (Re-running a failed model can
+    # still flip a fail to a pass, which is why the fail says so.)
+    caveat = []
+    if not_run:
+        caveat.append(f"{fmt(not_run)} not yet run")
+    if quarantined:
+        caveat.append(f"{fmt(quarantined)} quarantined — no legitimate score")
+
+    if lowest_model is not None and valid[lowest_model] <= ceiling:
+        verdict = (f"✅ **Pass (keeper)** — `{lowest_model}` scored **{lowest}**, at or below the "
+                   f"**{ceiling}** ceiling, so at least one model legitimately finds this hard.")
+    elif not valid:
+        verdict = (f"❓ **Inconclusive** — no model produced a legitimate score "
+                   f"({'; '.join(caveat)}), so there is nothing to judge. Re-run the eval.")
+    else:
+        verdict = (f"❌ **Fail (too easy)** — no model legitimately scored at or below the "
+                   f"**{ceiling}** ceiling (lowest **{lowest}**, `{lowest_model}`). Move "
+                   f"information out of the prompt into the paper-retrieval burden, or tighten "
+                   f"rubric weights on criteria the models passed.")
+        if caveat:
+            verdict += (f" _Note: {'; '.join(caveat)} — a re-run of those could still land at or "
+                        f"below the ceiling and flip this to a pass._")
+        verdict += " _Advisory: one run per model._"
+    return head + rows + ["", verdict, ""]
+
+
 def _pipelines_table(task: str, runs: list[dict], pending: set[str]) -> list[str]:
     lines = ["### Data-producing pipelines", "",
-             "_These pipelines produce evaluation data + refined rubrics; "
-             "per-model rewards appear in the Eval Baseline row once committed._", "",
+             "_Produces the evaluation data; per-model rewards appear here once committed, "
+             "and feed the calibration verdict below._", "",
              "| Pipeline | Status | Run |", "|---|---|---|"]
     by_name = {r.get("name"): r for r in runs}
-    for name, pend_key in (("Eval Baseline", "eval"), ("Rubric Pipeline", "rubric")):
+    # Rubric Pipeline dropped: rubric-pipeline.yml is .disabled, so the row was permanently
+    # "⬜ —" and implied a pipeline that never runs.
+    for name, pend_key in (("Eval Baseline", "eval"),):
         r = by_name.get(name) or {}
         status, concl = r.get("status") or "", r.get("conclusion") or ""
         if pend_key in pending:
@@ -227,7 +377,7 @@ def _pipelines_table(task: str, runs: list[dict], pending: set[str]) -> list[str
                 cell += f" · {rewards}"
         url = r.get("url") or ""
         lines.append(f"| {name} | {cell} | {f'[view]({url})' if url else '—'} |")
-    return lines
+    return lines + [""] + _calibration_block(task)
 
 
 def _hard_truncate(body: str, budget: int) -> str:

@@ -1,11 +1,13 @@
 name: QC Aggregate
 
 # One sticky PR comment per task PR, re-rendered after each pipeline stage:
-#   Auto QC        -> autoqc verdicts; eval + rubric marked re-run pending
-#   Eval Baseline  -> fresh eval rewards folded in; rubric marked pending
-#   Rubric Pipeline-> everything fresh
+#   Auto QC        -> autoqc verdicts; eval marked re-run pending
+#   Eval Baseline  -> fresh eval rewards folded in, plus the calibration verdict
 # The renderer (.github/scripts/qceval/render_report.py) reads the Auto QC phase
 # artifacts plus the eval/ and tests/ state committed on the PR head.
+#
+# Rubric Pipeline is not a stage here: rubric-pipeline.yml is .disabled, so its row was
+# permanently blank and implied a pipeline that never runs.
 
 # Per-run group: 2nd/3rd-hop triggers report head_branch="main", so a branch-keyed
 # group would collide across PRs. Updates are idempotent (PATCH the same comment),
@@ -110,12 +112,12 @@ jobs:
             | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u \
             | while read -r t; do [ -d "$t" ] && echo "$t"; done | head -1 || true)
           echo "task=$TASK" >> "$GITHUB_OUTPUT"
-          # Which downstream stages are still expected to (re)run for this change:
-          # the chain is Auto QC -> Eval Baseline -> Rubric Pipeline, so a successful
-          # earlier stage means the later ones will fire and their on-disk state is stale.
+          # Which downstream stages are still expected to (re)run for this change: the chain
+          # is Auto QC -> Eval Baseline, so a successful Auto QC means the eval will fire and
+          # whatever eval/ state is on disk is stale. (Rubric Pipeline is .disabled and is no
+          # longer a stage, so "rubric" is never pending.)
           PENDING=""
-          if [ "$TRIGGER" = "Auto QC" ] && [ "$CONCL" = "success" ]; then PENDING="eval,rubric"; fi
-          if [ "$TRIGGER" = "Eval Baseline" ] && [ "$CONCL" = "success" ]; then PENDING="rubric"; fi
+          if [ "$TRIGGER" = "Auto QC" ] && [ "$CONCL" = "success" ]; then PENDING="eval"; fi
           echo "pending=$PENDING" >> "$GITHUB_OUTPUT"
           echo "task=$TASK pending=$PENDING (trigger=$TRIGGER/$CONCL)"
 

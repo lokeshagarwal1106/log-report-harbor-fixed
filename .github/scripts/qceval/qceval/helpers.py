@@ -51,27 +51,46 @@ def llm_judge(
 
     checks: list[CheckResult] = []
     for dim in dimensions:
-        if dim in by_id:
-            score = by_id[dim].score
-            rationale = by_id[dim].rationale
+        entry = by_id.get(dim)
+        if entry is not None and entry.score is not None:
+            score = entry.score
+            rationale = entry.rationale
         else:
-            # A dimension the judge never returned is failed closed, not skipped.
+            # The judge failed to score this dimension (absent, or unusable value, or
+            # no quorum across samples). That is judge noncompliance — it is NOT
+            # evidence the task is defective, so it must never REJECT a task: a
+            # formatting slip would silently destroy a good task. Surface it as a
+            # non-critical failure (NEEDS_REVIEW) so a human looks.
+            detail = (entry.rationale if entry is not None and entry.rationale
+                      else "dimension absent from judge response")
             checks.append(CheckResult(
                 name=dim, passed=False,
-                severity="critical" if dim in critical else "major",
-                detail="dimension absent from judge response",
-                fix="judge must score every declared dimension",
+                severity="major",
+                detail=f"not scored by the judge: {detail}",
+                fix="re-run QC; if it persists, the judge prompt and the layer's "
+                    "dimension list have drifted apart",
             ))
             continue
         passed = score >= pass_at
         borderline = (not passed) and score == pass_at - 1
+        # A critical REJECT must be UNCONTESTED. When one sample passes the bar while
+        # the median fails ([1,1,10], [4,4,10]), the judges dispute the facts — and a
+        # disputed finding is evidence for a human, not for an auto-REJECT. Observed in
+        # production: a REJECT/APPROVE flip on an identical commit, and a REJECT whose
+        # low samples quoted an instruction sentence that does not exist. A unanimous
+        # failure ([1,1,1], [4,5,6]) still rejects.
+        samples = tuple(getattr(entry, "samples", ()) or ())
+        contested = (dim in critical and not passed and not borderline
+                     and any(s >= pass_at for s in samples))
         checks.append(CheckResult(
             name=dim,
             passed=passed,
-            severity="critical" if (dim in critical and not borderline) else "major",
+            severity="critical" if (dim in critical and not borderline and not contested) else "major",
             detail=(f"score {score}/10 (pass>={pass_at})."
                     + (" borderline — one point below the bar; review, not auto-reject."
                        if borderline and dim in critical else "")
+                    + (" contested — samples disagree, at least one scores it a pass; "
+                       "review, not auto-reject." if contested else "")
                     + f" {rationale}").strip(),
             fix="" if passed else f"address: {dim}",
         ))

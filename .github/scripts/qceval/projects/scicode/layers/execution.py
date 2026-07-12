@@ -8,6 +8,7 @@ reproducible with docker alone.
 from __future__ import annotations
 
 import json
+import os
 import math
 import re
 import shutil
@@ -44,10 +45,20 @@ def _image(ctx: Context, task: TaskBundle) -> str | None:
         return ctx.cache[key]
 
 
+def _get_in(d, *keys):
+    cur = d
+    for k in keys:
+        if not isinstance(cur, dict) or k not in cur:
+            return None
+        cur = cur[k]
+    return cur
+
+
 def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
-                  *, results_rw: bool = False) -> float | None:
-    """Run the task's verifier in the image with prod-equivalent mounts and the
-    canonical test.sh; return the reward, or None if none was written."""
+                  *, results_rw: bool = False) -> tuple[float | None, dict]:
+    """Run the task's verifier in the image with prod-equivalent mounts.
+    Returns (reward | None, details) where details is the verifier's own
+    reward_details.json (setup_errors + component scores), {} if it wrote none."""
     mp = ctx.manifest.mount_paths
     tests_c = mp.get("tests", "/tests")
     base = task.dir.resolve()
@@ -74,15 +85,38 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
         if data.is_dir():
             mounts.append(f"{data}:{mp.get('data', '/home/agent/data')}:ro")
         # The canonical test.sh runs llm_judge.py in-container, which needs the keys.
-        ctx.docker.run(tag, f"bash {tests_c}/test.sh", mounts=mounts,
-                       env=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
+        res = ctx.docker.run(tag, f"bash {tests_c}/test.sh", mounts=mounts,
+                             env=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
+        # Infra failure must NOT be reported as a science failure. Discarding this result
+        # meant a docker timeout / OOM / image-start failure produced reward=None, which
+        # the caller rendered as a CRITICAL "golden must pass its own verifier; check your
+        # tolerances and rubric" — REJECTING a sound task and sending the author to audit
+        # science that was never run. Exit codes: 124 timeout, 125 daemon, 126/127 exec,
+        # 137 OOM-kill.
+        if res.exit_code in _INFRA_EXIT_CODES:
+            raise _InfraFailure(
+                f"the verifier container failed to run (exit {res.exit_code}): "
+                f"{(res.stderr or res.stdout or '').strip()[-300:]}")
+        # test.sh writes reward_details.json next to reward.txt: it carries the verifier's
+        # OWN setup_errors (e.g. "llm_judge: no API key", "ImportError: anthropic") and the
+        # component split. Reading it lets the caller say WHY a golden scored low instead of
+        # blaming the science — a missing package or key used to surface as "golden must
+        # pass its own verifier; check your tolerances and rubric".
+        details = {}
+        dj = logs / "reward_details.json"
+        if dj.exists():
+            try:
+                details = json.loads(dj.read_text())
+            except (json.JSONDecodeError, ValueError):
+                details = {}
         rt = logs / "reward.txt"
+        reward = None
         if rt.exists():
             try:
-                return float(rt.read_text().strip())
+                reward = float(rt.read_text().strip())
             except ValueError:
-                return None
-        return None
+                reward = None
+        return reward, details
 
 
 def _build_failure_fix(err: str, task_dir: Path) -> str:
@@ -168,6 +202,12 @@ def solution_docker(ctx: Context) -> LayerResult:
     except SyntaxError as e:
         return check("solve_parses", False, critical=True, detail=str(e),
                      fix="solve.py must parse")
+    # This probe exists to catch missing PIP packages before the expensive oracle
+    # run. A module that ships as a FILE in the solution tree cannot be missing
+    # from the image, and importing it bare skips whatever sys.path bootstrap
+    # solve.py does (determinism executes solve.sh for real and owns that path).
+    local = {p.stem for p in t.files("solution/*.py", "solution/**/*.py")}
+    mods -= local
     # Drop first-party modules (a sibling .py in solution/): importing them bare in the
     # image without the solution dir on sys.path would false-fail. We only probe that
     # the image supplies the third-party/stdlib deps.
@@ -191,23 +231,97 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
     t = ctx.task
     if not (t.dir / "solution").is_dir():
         return skip("no solution/ to validate")
+    # The golden's reward is 0.30*programmatic + 0.70*judge, and the judge runs INSIDE the
+    # container. With no key the judge scores 0, the golden lands at ~0.30, and the task is
+    # REJECTED for a missing credential. An unrunnable check must skip, not reject.
+    if not (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
+        return skip("no ANTHROPIC_API_KEY: the in-container judge cannot run, so the "
+                    "golden's reward would be programmatic-only and meaningless")
     tag = _image(ctx, t)
     if tag is None:
         return skip("image did not build")
     gmin = float(ctx.manifest.extra.get("golden_min_reward", 0.9))
     bmax = float(ctx.manifest.extra.get("broken_max_reward", 0.3))
 
-    golden = _run_verifier(ctx, tag, t, t.dir / "solution")
+    golden, gdetails = _run_verifier(ctx, tag, t, t.dir / "solution")
+
+    # The verifier records WHY it could not score properly. A missing `anthropic` in the
+    # image, or a judge that could not reach the API, lands the golden at ~0.30 (the
+    # programmatic weight) — and reporting that as "the golden fails its own verifier;
+    # check your tolerances and rubric" sends the author to audit science that was never
+    # graded. An environment fault is not a task defect: name it, and do not REJECT.
+    setup_errors = [str(e) for e in (gdetails.get("setup_errors") or [])]
+    if setup_errors:
+        blob = " ".join(setup_errors).lower()
+        # WHO owns the fault decides the verdict:
+        #
+        #  * the IMAGE cannot run the judge (no anthropic / no module) -> the TASK is
+        #    broken. llm_judge.py runs inside this image in production, so every model
+        #    would be graded programmatic-only with the rubric silently scoring 0 — the
+        #    exact defect that went unnoticed here for months. CRITICAL: this must block.
+        #  * a TRANSIENT API failure (429/529/overloaded/timeout) -> nothing is wrong with
+        #    the task; the check could not run. ERROR (re-run), never a rejection.
+        #
+        # (A missing key in the QC environment never reaches here — the layer skips above.)
+        transient = any(k in blob for k in (
+            "429", "529", "rate limit", "rate_limit", "overloaded", "timed out",
+            "timeout", "connection", "temporarily unavailable", "503", "502"))
+        if transient:
+            raise _InfraFailure(
+                "the rubric judge could not reach the API while grading the golden "
+                f"({'; '.join(setup_errors)[:200]}) — transient, re-run QC")
+        return checks([CheckResult(
+            "golden_passes", False, severity="critical",
+            detail=("the in-container judge could not run, so the golden was never fully "
+                    "graded: " + "; ".join(setup_errors)[:280]),
+            fix="llm_judge.py runs INSIDE the task image — make it runnable there "
+                "(e.g. install anthropic in environment/Dockerfile). Until then the rubric "
+                "scores 0 for every model and only the programmatic half is graded.",
+        )], notes="verifier setup errors: the rubric judge did not run")
+
+    gdetail = f"golden reward={golden} (need >= {gmin})"
+    if _get_in(gdetails, "components", "llm_judge", "score") is not None:
+        gdetail += f", judge={gdetails['components']['llm_judge']['score']}"
+    # A sub-gmin golden is almost always specific rubric criteria failing, and the
+    # per-criterion verdicts are already in hand (test.sh exports llm_judge_details).
+    # Without naming them, the only visible fact is a scalar, and the author is sent
+    # to "check tolerances and rubric" — an unactionable fix for a graded-artifact
+    # problem. Name the failing criteria and their weights.
+    scores = _get_in(gdetails, "llm_judge_details", "scores")
+    if isinstance(scores, dict):
+        # llm_judge.py aggregate(): {criterion_id: {"verdict", "weight", "pass"}}
+        failing = [(k, v) for k, v in scores.items()
+                   if isinstance(v, dict) and not v.get("pass")]
+        failing.sort(key=lambda kv: -float(kv[1].get("weight") or 0))
+        if failing:
+            crit_text = {}
+            rub = t.rubric
+            for r in (rub.get("rubrics", []) if isinstance(rub, dict) else []):
+                crit_text[str(r.get("id"))] = str(r.get("criterion") or "")
+            lost = sum(float(v.get("weight") or 0) for _, v in failing)
+            total = sum(float(v.get("weight") or 0) for v in scores.values()
+                        if isinstance(v, dict))
+            lines = []
+            for k, v in failing[:10]:
+                w = v.get("weight")
+                w = int(w) if isinstance(w, float) and w.is_integer() else w
+                text = crit_text.get(str(k), "")
+                text = (text[:90] + "…") if len(text) > 90 else text
+                # "criterion 3", never "#3" — GitHub autolinks #N to PRs in the QC comment
+                lines.append(f'criterion {k} (w{w}) "{text}"')
+            gdetail += (f". The golden failed criteria worth {int(lost)} of {int(total)}: "
+                        + "; ".join(lines)
+                        + (f" (+{len(failing) - 10} more)" if len(failing) > 10 else ""))
     items = [CheckResult("golden_passes", golden is not None and golden >= gmin,
                          severity="critical",
-                         detail=f"golden reward={golden} (need >= {gmin})",
-                         fix="golden must pass its own verifier; check tolerances, rubric, and that the in-container judge keys are set")]
+                         detail=gdetail,
+                         fix="golden must pass its own verifier; check tolerances and rubric")]
 
     # broken direction needs a project adapter to make a no-op/reverted variant
     if ctx.adapter is not None and hasattr(ctx.adapter, "mutate_solution"):
         try:
             broken_dir = Path(ctx.adapter.mutate_solution(t.dir))
-            broken = _run_verifier(ctx, tag, t, broken_dir)
+            broken, _ = _run_verifier(ctx, tag, t, broken_dir)
             items.append(CheckResult("broken_fails", broken is not None and broken <= bmax,
                                      severity="critical",
                                      detail=f"broken reward={broken} (need <= {bmax})",
@@ -228,6 +342,14 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
 # float non-associativity from BLAS threading; it still catches timings/RNG.
 _DETERMINISM_TOL = 1e-9
 
+# Docker-level failures: the check could not RUN. These must never be scored as though
+# the task were defective — an unrunnable check ERRORs or SKIPs, it does not REJECT.
+_INFRA_EXIT_CODES = frozenset({124, 125, 126, 127, 137})
+
+
+class _InfraFailure(RuntimeError):
+    """The container could not run the check (timeout / OOM / exec failure)."""
+
 
 def _answer_divergences(a_text: str, b_text: str, tol: float) -> tuple[bool, list[str]]:
     """Compare two answer.json texts field-by-field. Returns (parsed_ok, divergences).
@@ -244,10 +366,26 @@ def _answer_divergences(a_text: str, b_text: str, tol: float) -> tuple[bool, lis
     def is_num(x: object) -> bool:
         return isinstance(x, (int, float)) and not isinstance(x, bool)
 
+    def nums_agree(x: float, y: float) -> bool:
+        # NaN == NaN for this purpose: a legitimately-undefined statistic (an F-stat on a
+        # degenerate cell) is reproducible, and math.isclose(nan, nan) is False — which
+        # reported a perfectly deterministic golden as diverging.
+        if math.isnan(x) and math.isnan(y):
+            return True
+        if math.isinf(x) or math.isinf(y):
+            return x == y
+        # RELATIVE only. A blanket abs_tol=1e-9 made every pair of values below 1e-9
+        # compare equal, so a p-value swinging from 1.6e-83 to 1.2e-12 — 71 orders of
+        # magnitude of RNG leakage — was certified deterministic. Exact 0.0 is the one
+        # case needing an absolute floor (rel_tol is meaningless against zero).
+        if x == 0.0 or y == 0.0:
+            return abs(x - y) <= tol
+        return math.isclose(x, y, rel_tol=tol, abs_tol=0.0)
+
     def walk(path: str, x: object, y: object) -> None:
         if is_num(x) and is_num(y):
-            if not math.isclose(float(x), float(y), rel_tol=tol, abs_tol=tol):
-                out.append(f"{path} = {x} vs {y} (Δ={abs(float(x) - float(y)):.4g} > tol {tol})")
+            if not nums_agree(float(x), float(y)):
+                out.append(f"{path} = {x} vs {y} (relative Δ exceeds {tol})")
         elif isinstance(x, dict) and isinstance(y, dict):
             for k in dict.fromkeys([*x, *y]):
                 if k not in x or k not in y:
@@ -300,31 +438,88 @@ def determinism(ctx: Context) -> LayerResult:
             cmd = (f"rm -rf {solution_c} && cp -r {stage} {solution_c} && cd /home/agent && "
                    f"bash {solution_c}/solve.sh >/tmp/solve.log 2>&1 && "
                    f"printf '%s' '{sentinel}' && cat {results_c}/answer.json")
-            res = ctx.docker.run(tag, cmd, mounts=mounts)
+            # SKILL.md requires the oracle to be deterministic "(seeded, no wall clock,
+            # no network)". Enforce it by RUNNING it that way: a solve.py that quietly
+            # fetches a dataset or hits an API now fails here instead of in production.
+            res = ctx.docker.run(tag, cmd, mounts=mounts, network=False)
             out = res.stdout or ""
-            return out.split(sentinel, 1)[1] if sentinel in out else None
+            if sentinel not in out:
+                return None
+            payload = out.split(sentinel, 1)[1]
+            # `cat` failing (no answer.json) still leaves the sentinel in stdout —
+            # printf already succeeded — so the payload is "". Returning that would
+            # reach json.loads("") below and surface a MISSING file as a MALFORMED
+            # one ("Expecting value: line 1 column 1"), sending authors off to seed
+            # their RNG. Empty payload == the file was never written.
+            return payload or None
 
     a, b = one_run(), one_run()
     tol = _DETERMINISM_TOL
     if a is None or b is None:
         return check("deterministic", False, critical=True,
-                     detail="answer.json missing from at least one run (solve.sh failed or wrote nothing)",
-                     fix="make solve.sh run cleanly and write answer.json on every run")
+                     detail=("answer.json was not written to the results mount on at least one run: "
+                             "solve.sh exited non-zero, or the answer was written somewhere else "
+                             "(check that solve.sh's invocation and solve.py's default output "
+                             "directory agree — solve.sh runs solve.py with no arguments)"),
+                     fix="make solve.sh run cleanly and write answer.json into the results mount on every run")
     parsed_ok, divs = _answer_divergences(a, b, tol)
     if not parsed_ok:
         return check("deterministic", False, critical=True, detail=divs[0],
                      fix="answer.json must be valid JSON on every run")
-    if not divs:
-        return check("deterministic", True,
-                     detail=f"answer.json matches within tol {tol} across 2 runs")
-    shown = "; ".join(divs[:6]) + (f" (+{len(divs) - 6} more)" if len(divs) > 6 else "")
-    return check("deterministic", False, critical=True,
-                 detail=f"answer.json diverged across 2 runs: {shown}",
-                 fix="answer.json must reproduce exactly. Seed all randomness "
-                     "(numpy/torch/random, PYTHONHASHSEED), and do NOT write "
-                     "non-reproducible values into answer.json — wall-clock timings "
-                     "(e.g. *_runtimes_ms), timestamps, or unsorted set/dict output. "
-                     "Move incidental timings to the report, not the graded answer.")
+    if divs:
+        shown = "; ".join(divs[:6]) + (f" (+{len(divs) - 6} more)" if len(divs) > 6 else "")
+        return check("deterministic", False, critical=True,
+                     detail=f"answer.json diverged across 2 runs: {shown}",
+                     fix="answer.json must reproduce exactly. Seed all randomness "
+                         "(numpy/torch/random, PYTHONHASHSEED), and do NOT write "
+                         "non-reproducible values into answer.json — wall-clock timings "
+                         "(e.g. *_runtimes_ms), timestamps, or unsorted set/dict output. "
+                         "Move incidental timings to the report, not the graded answer.")
+    items = [CheckResult("deterministic", True,
+                         detail=f"answer.json matches within tol {tol} across 2 runs")]
+
+    # Flow edge solve.py -> committed golden. Reproducibility (above) is fresh-vs-fresh;
+    # nothing yet asks whether the COMMITTED solution/answer.json is what solve.py
+    # currently produces. Edit solve.py, forget to regenerate, and every downstream
+    # check stays green while being wrong: check_programmatic's baked constants and the
+    # rubric's quoted numbers all descend from the stale file. The fresh answer is
+    # already in hand, so the comparison is free.
+    #
+    # Both sides of this comparison must come from THIS IMAGE. The fresh run does by
+    # construction; the committed file does only if the author generated it in the image
+    # too, which is what reference/local-testing.md prescribes (docker run ... solve.sh).
+    # A golden produced on the author's host can differ from the image's BLAS/numpy by
+    # more than the near-exact tolerance and fail here while solve.py is perfectly
+    # deterministic — so every fix message below names the image explicitly.
+    committed = t.text("solution/answer.json")
+    if committed is None:
+        items.append(CheckResult(
+            "committed_golden_current", False, severity="critical",
+            detail="solve.sh produces an answer.json but solution/answer.json is not committed",
+            fix="commit the answer.json that solve.sh generates in the image"))
+    else:
+        c_ok, c_divs = _answer_divergences(committed, a, tol)
+        if not c_ok:
+            items.append(CheckResult(
+                "committed_golden_current", False, severity="critical",
+                detail=f"committed solution/answer.json does not parse: {c_divs[0]}",
+                fix="regenerate answer.json by running solve.sh in the image"))
+        elif c_divs:
+            shown = "; ".join(c_divs[:6]) + (f" (+{len(c_divs) - 6} more)" if len(c_divs) > 6 else "")
+            items.append(CheckResult(
+                "committed_golden_current", False, severity="critical",
+                detail=f"committed solution/answer.json is not what solve.py produces: {shown}",
+                fix="regenerate the golden INSIDE the task image, not on your host — see "
+                    "reference/local-testing.md (docker build environment/ && docker run ... "
+                    "solve.sh). If it was already generated in the image, then "
+                    "solve.py changed after answer.json was committed (or the image drifted). "
+                    "Regenerate answer.json by running solve.sh in the image, and re-derive "
+                    "any checker constants baked from the old values"))
+        else:
+            items.append(CheckResult(
+                "committed_golden_current", True,
+                detail=f"committed answer.json matches a fresh solve.sh run within tol {tol}"))
+    return checks(items)
 
 
 _GRADER_SENTINEL = "===QCEVAL_GRADER_JSON==="

@@ -131,7 +131,6 @@ fallback_status. -->
 
 - Sections: Why orchestration is needed, Tool selection, Stage sequence,
   Parameters, Intermediate validation, Results, Limitations
-- Minimum {{MIN_WORDS}} words <!-- set a floor appropriate to the task -->
 - Justify tool choices and the parameters set at each handoff.
 
 Self-check before submitting:

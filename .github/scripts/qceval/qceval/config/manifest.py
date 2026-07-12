@@ -38,17 +38,18 @@ class Manifest:
     # Per-run subdir under <task>/<model>/. RW uses run-1, run-2, ...; SciCode has
     # no subdir (the model dir is the cell), expressed as [""].
     eval_run_subdirs: list[str] | None = None
-    tolerance: float = 0.05
     # One-sided ceiling: a task is a keeper if AT LEAST ONE model's mean reward is
     # below the upper bound; it is rejected as too easy only when every model is at
     # or above it. There is no too-hard floor, so the lower bound is unused. post.py
     # reads calibration_band[1] as the ceiling.
     calibration_band: tuple[float, float] = (0.0, 0.5)
-    rubric_taxonomy: list[str] = field(default_factory=list)
-    task_types: list[str] = field(default_factory=list)
-    # run_validity uses this to tell TIMEOUT from a real miss, since the run
-    # artifacts don't echo the budget.
-    agent_timeout_sec: int = 7200
+    # Removed as dead (declared, read by nothing): `tolerance` (the determinism layer
+    # compares near-exactly at 1e-9 by design, not at the grading tolerance),
+    # `agent_timeout_sec` (the stored cell records no elapsed time, so no budget can be
+    # applied), `rubric_taxonomy` and `task_types` (categories are enforced by
+    # validate_task.py; per-type dispatch uses the task_types={...} arg on each @layer).
+    # A project that still declares them in TOML is unaffected: unknown keys land in
+    # `extra`.
     # canonical test.sh injected before the oracle runs the verifier; when None,
     # the task's own tests/test.sh is used.
     canonical_test_sh: str | None = None

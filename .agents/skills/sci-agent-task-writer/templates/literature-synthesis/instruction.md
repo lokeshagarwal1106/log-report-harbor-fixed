@@ -135,7 +135,6 @@ likely_reason exactly as written. One sources[] entry per paper. -->
 
 - Sections: Scope, Per-source summary, Cross-source findings, Disagreements,
   Assumption audit, Gaps, Conclusion
-- Minimum {{MIN_WORDS}} words <!-- set a floor appropriate to the task -->
 - Cite every claim by source ID; label extrapolated claims explicitly.
 
 Self-check before submitting:

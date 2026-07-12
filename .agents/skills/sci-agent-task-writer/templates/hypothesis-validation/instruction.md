@@ -125,7 +125,6 @@ verdict_impact exactly as written. -->
 `report.md` requirements:
 
 - Sections: Hypothesis, Design, Results, Verdict, Limitations, Follow-up
-- Minimum {{MIN_WORDS}} words <!-- set a floor appropriate to the task -->
 - Tie the verdict explicitly to the pre-registered decision rule and the
   computed evidence.
 

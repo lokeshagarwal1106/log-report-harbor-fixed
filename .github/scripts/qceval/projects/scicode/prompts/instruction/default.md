@@ -60,6 +60,8 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 
 # Rubrics
 
+**Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
+
 ## SC1 prompt_data_alignment  [CRITICAL]  (ground in: instruction.md + data/ inventory)
 
 **Rubric:** The instruction's stated inputs, expectations, and references match the files actually present in `data/`.

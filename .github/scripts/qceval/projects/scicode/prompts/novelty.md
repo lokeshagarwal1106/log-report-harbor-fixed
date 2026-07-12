@@ -30,3 +30,5 @@ Return ONLY a JSON object. Lead each rationale with the concrete finding; no hed
 - targets_central_novelty: the instruction's central deliverable reproduces the paper's specific novel contribution. (critical)
 - not_peripheral_subproblem: the task is not merely a sub-step, background technique, or tangent of the paper.
 - novelty_grounded_in_source: what the task treats as novel is genuinely the paper's contribution per the provenance.
+**Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
+

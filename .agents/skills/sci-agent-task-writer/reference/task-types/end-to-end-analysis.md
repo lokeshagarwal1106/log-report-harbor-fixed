@@ -65,7 +65,7 @@ Inside `/home/agent/results/`:
 | Output | What it is |
 | :---- | :---- |
 | `code/` | Reproducible pipeline that regenerates results from `/home/agent/data/` |
-| `report.md` | Scientific write-up (~900 to 1,500 words): Context, Data/QC, Methods, Results, Validation, Limitations, Conclusion |
+| `report.md` | Scientific write-up: Context, Data/QC, Methods, Results, Validation, Limitations, Conclusion |
 | `answer.json` | Structured summary of key metrics, QC counts, validation results, conclusion |
 | Figures / tables | 0 to 2 evidence figures only when named in the prompt, no decorative plots |
 

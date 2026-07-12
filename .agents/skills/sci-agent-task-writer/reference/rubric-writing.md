@@ -17,7 +17,7 @@ Reasoning and judgment the deterministic checks cannot:
 
 ## What the rubric must NOT test
 
-Anything the programmatic and structural checks already cover: exact answer.json values, file existence, schema/keys, word counts, code style. A criterion may judge the *interpretation* of a value, just not the value itself.
+Anything the programmatic and structural checks already cover: exact answer.json values, file existence, schema/keys, code style. A criterion may judge the *interpretation* of a value, just not the value itself.
 
 ## Categories
 
