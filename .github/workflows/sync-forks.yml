@@ -39,7 +39,10 @@ jobs:
                   python-version: '3.12'
 
             - name: Install dependencies
-              run: pip install PyGithub
+              # Pinned: sync_forks.py reads get_rate_limit().rate, which only exists on
+              # the RateLimitOverview object from PyGithub >= 2.6. An unpinned install
+              # would silently change that API out from under the script.
+              run: pip install PyGithub==2.9.1
 
             - name: Sync infra to all expert repos
               env:
