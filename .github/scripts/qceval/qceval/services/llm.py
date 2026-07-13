@@ -152,9 +152,8 @@ def consensus(samples: list[list[DimensionScore]]) -> list[DimensionScore]:
         med = int(round(statistics.median(d.score for d in ds)))
         # rationale from the sample nearest the median, never an outlier's
         closest = min(ds, key=lambda d: (abs(d.score - med), not d.rationale))
-        note = f"[samples {spread}] " if len(set(spread)) > 1 else ""
         out.append(DimensionScore(id=did, score=med,
-                                  rationale=f"{note}{closest.rationale or ''}".strip(),
+                                  rationale=(closest.rationale or "").strip(),
                                   samples=tuple(spread)))
     return out
 

@@ -1,9 +1,10 @@
 """Deterministic oracle for {{TASK_NAME}} (Tool Orchestration).
 
-Runs the FULL reference workflow against the cached fixtures in data/ and
-writes solution/answer.json. Grading runs OFFLINE: this script must not import
-a network library or make a live call. Every value in answer.json is produced
-by replaying the workflow over the fixtures, never typed by hand.
+Runs the FULL reference workflow offline against data/ and writes
+solution/answer.json. QC runs this script with networking DISABLED, twice, and
+compares the two answer.json outputs — so it must not import a network library or
+make a live call, and must be seeded with no wall-clock dependence. Every value in
+answer.json is produced by replaying the workflow, never typed by hand.
 
 Do not hide the workflow inside one opaque helper: keep the stages separate so
 each handoff is auditable.
@@ -20,13 +21,18 @@ _LOCAL_DATA = SOLUTION_DIR.parent / "environment" / "data"
 DATA_DIR = Path("/home/agent/data") if Path("/home/agent/data").exists() else _LOCAL_DATA
 
 
-def load_fixture(name: str) -> dict:
-    """Load a cached API fixture from DATA_DIR (same schema as the live API)."""
+def load_input(name: str) -> dict:
+    """Load a workflow input from DATA_DIR. Every input the workflow needs is local."""
     return json.loads((DATA_DIR / name).read_text())
 
 
-def stage_1_fetch() -> dict:
-    """Stage 1: call the search/lookup tool; return the record(s) to hand off."""
+def stage_1_select() -> dict:
+    """Stage 1: run the first tool over its inputs; return what stage 2 needs.
+
+    Its output must be LOAD-BEARING: if this stage is skipped or mis-parameterized,
+    the final answer must come out demonstrably wrong. Otherwise the stage is
+    decoration and the task is not Tool Orchestration.
+    """
     raise NotImplementedError
 
 
@@ -67,7 +73,6 @@ def build_answer() -> dict:
         "primary_results": {},
         "intermediate_checks": {},
         "quality_controls": {},
-        "fallback_status": "local_fallback",
         "limitations": [],
     }
 

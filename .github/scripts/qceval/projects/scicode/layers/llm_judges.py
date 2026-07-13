@@ -338,11 +338,12 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
 # pass_at-1 -> NEEDS_REVIEW): golden_passes, deterministic_gradability.
 _RUBRIC_QUALITY_DIMS = [
     "atomicity", "golden_passes", "deterministic_gradability",
-    "no_redundant_criteria", "no_overfit_criteria",
+    "no_redundant_criteria", "no_overfit_criteria", "no_output_grading",
+    "no_checker_duplication",
 ]
 # weight_calibration dropped — check_rubric (weights 1-5, must vary, >=1 weight >=4)
 # and check_task_toml_schema (programmatic/rubric split) enforce weight shape statically.
-_RUBRIC_QUALITY_CRITICAL = {"golden_passes", "deterministic_gradability"}
+_RUBRIC_QUALITY_CRITICAL = {"golden_passes", "deterministic_gradability", "no_output_grading"}
 
 
 @layer(phase="llm", blocking=True)
@@ -356,6 +357,15 @@ def rubric_quality(ctx: Context) -> LayerResult:
     prompt = _prompt(ctx, "rubric/default.md")
     if prompt is None:
         return skip("no rubric prompt")
+    # The deterministic checker sources ground no_checker_duplication: the spec
+    # forbids the rubric re-testing what the checkers already gate, but no other
+    # judge sees rubric and checkers side by side (no_redundant_criteria is
+    # rubric-internal; the verifier's B is checker-internal). llm_judge.py is
+    # canonical engine code, not a task-authored checker, so it is not attached.
+    checkers = {
+        name.removesuffix(".py"): (ctx.task.text(f"tests/{name}") or "")[:50000] or None
+        for name in ("check_programmatic.py", "check_structural.py")
+    }
     return llm_judge(
         ctx,
         prompt=prompt,
@@ -364,28 +374,15 @@ def rubric_quality(ctx: Context) -> LayerResult:
             "rubric": ctx.task.rubric,
             "golden_report": (ctx.task.text("solution/report.md") or "")[:60000] or None,
             "answer_json": ctx.task.text("solution/answer.json"),
+            # hypothesis_validation's type-defining artifact: without it, criteria
+            # about the pre-registered design were judged blind and a judge once
+            # REJECTed claiming "no golden design document is provided" while
+            # design.md sat unattached in solution/. None renders as "(absent)".
+            "golden_design": ctx.task.text("solution/design.md"),
+            **checkers,
         },
         dimensions=_RUBRIC_QUALITY_DIMS,
         critical=_RUBRIC_QUALITY_CRITICAL,
-        pass_at=7,
-    )
-
-
-@layer(phase="llm", blocking=True)
-def solution_trajectory_match(ctx: Context) -> LayerResult:
-    """If a reference trajectory exists, it describes the same problem as the instruction."""
-    traj = ctx.task.text("golden/trajectory.json") or ctx.task.text("golden_trajectory.json")
-    if not traj:  # missing OR present-but-empty: nothing to compare against
-        return skip("no reference trajectory")
-    prompt = _prompt(ctx, "solution/trajectory_match.md")
-    if prompt is None:
-        return skip("no trajectory_match prompt")
-    return llm_judge(
-        ctx,
-        prompt=prompt,
-        targets={"instruction": ctx.task.instruction, "trajectory": traj[:12000]},
-        dimensions=["same_problem"],
-        critical={"same_problem"},
         pass_at=7,
     )
 
@@ -448,7 +445,15 @@ def instruction_captures_novelty(ctx: Context) -> LayerResult:
     except DocumentRejectedError as exc:
         return _document_rejected(exc)
 
-_METHOD_DIMS = ["prescribed_method_implemented", "no_contradicted_prohibitions"]
+_METHOD_DIMS = ["prescribed_method_implemented", "no_contradicted_prohibitions",
+                "offline_only"]
+# offline_only is deliberately NON-critical. The hard gate is `determinism`, which runs
+# solve.py under `docker run --network none` — the kernel refuses the syscall, so a real
+# network dependency cannot pass. This dimension exists for the ONE case that gate is
+# blind to: a fetch wrapped in try/except with a silent fallback degrades IDENTICALLY on
+# both offline runs, so `deterministic` (fresh-vs-fresh) sees a==b and passes. Only a
+# reader of the source can see the fallback. Advisory, because an LLM reading imports
+# cannot be trusted to REJECT a correct task on its own.
 
 
 @layer(phase="llm", blocking=True)

@@ -11,28 +11,75 @@ from qceval import Context, LayerResult, checks, skip
 from qceval.registry import layer
 from qceval.result import CheckResult
 
-# The monolithic tasktype_policy layer was split into deterministic per-type layers,
-# one module each, in tasktype.py (code_generation_static, literature_synthesis_static,
-# error_diagnosis_static, result_interpretation_static, hypothesis_validation_static,
-# tool_orchestration_static, plus golden_figures_present). This file now holds only the
+# The per-task-type static layers (tasktype.py) are gone: every check they carried was
+# either a presence/enum/count fact validate_task.py enforces (and skill_validator
+# re-runs in CI), an idiom whitelist whose question the tasktype_verifier judge owns,
+# or a gate against module names that exist nowhere. This file holds only the
 # environment check, which is not task-type-specific.
+
+
+def _repository(ref: str) -> str:
+    """The repository component of an image reference: strip the @digest, then the
+    :tag (a colon counts as a tag separator only after the last slash, so a
+    registry:port/repo reference keeps its port)."""
+    ref = ref.split("@", 1)[0]
+    slash, colon = ref.rfind("/"), ref.rfind(":")
+    if colon > slash:
+        ref = ref[:colon]
+    return ref
+
+
+def _from_image_refs(df: str) -> list[str]:
+    """The EXTERNAL image reference of each FROM line, parsed per the Dockerfile
+    grammar: `FROM [--platform=<p>] <image-ref> [AS <alias>]` (after folding
+    backslash line continuations). A FROM whose reference names an earlier build
+    stage's alias is an internal stage copy, not an image pull, and is excluded.
+    """
+    folded = re.sub(r"\\\r?\n", " ", df)
+    refs: list[str] = []
+    aliases: set[str] = set()  # stage names are case-insensitive
+    for line in folded.splitlines():
+        tokens = line.split()
+        if not tokens or tokens[0].upper() != "FROM":
+            continue
+        operands = [t for t in tokens[1:] if not t.startswith("--")]
+        if not operands:
+            continue
+        ref = operands[0]
+        if len(operands) >= 3 and operands[1].upper() == "AS":
+            aliases.add(operands[2].lower())
+        if ref.lower() not in aliases:
+            refs.append(ref)
+    return refs
 
 
 @layer(phase="static", blocking=True)
 def scicode_environment(ctx: Context) -> LayerResult:
-    """Base image is on the allowlist and the image installs anthropic (judge runs
-    in-container)."""
+    """Every external FROM image is on the manifest allowlist.
+
+    Exact parse, not substring: the old check matched any allowlist repo name as a
+    substring of the whole FROM line, so `FROM ubuntu AS python-builder` PASSED
+    ("python" in the alias) while `FROM continuumio/miniconda3` FAILED (repository
+    not equal to any allowlisted name, but the substring test also missed it) —
+    both wrong. The repository component of the parsed image reference must equal
+    an allowlisted repository exactly.
+    """
     t = ctx.task
     df = t.dockerfile
     if df is None:
         return skip("no Dockerfile")
     bases = ctx.manifest.extra.get("base_images", ["python:3.11-slim"])
-    from_lines = [l for l in df.splitlines() if l.strip().upper().startswith("FROM")]
-    on_allowlist = any(any(b.split(":")[0] in l for b in bases) or "rocker" in l.lower()
-                       or "r-base" in l.lower() for l in from_lines) if from_lines else False
-    items = [check_item("base_image_allowlisted", on_allowlist,
-                        f"FROM: {from_lines[:2]}",
-                        f"base image should be one of {bases} (or an R base)")]
+    allowed = {_repository(b) for b in bases}
+    refs = _from_image_refs(df)
+    # An unparameterised ref has an exact repository; a $VAR/${VAR} ref cannot be
+    # resolved statically and is reported as off-allowlist rather than guessed at.
+    off = [r for r in refs if _repository(r) not in allowed]
+    ok = bool(refs) and not off
+    detail = (f"external FROM image(s): {refs}" if refs
+              else "no FROM line with an external image")
+    items = [check_item("base_image_allowlisted", ok, detail,
+                        f"every FROM image's repository must be one of {bases}; "
+                        f"off-allowlist: {off or refs}")]
     # NOTE: no check here for "does the image install anthropic". A text scan for the word
     # passed on a Dockerfile that merely MENTIONS it in a comment (the template and 2 of 3
     # shipped examples do) — so it could report PASS on an image where the rubric judge

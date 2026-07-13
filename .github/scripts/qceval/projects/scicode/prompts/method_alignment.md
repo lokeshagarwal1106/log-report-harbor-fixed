@@ -53,4 +53,31 @@ exactly 6 and name the step — an untraceable step is a review, not a rejection
 - `no_contradicted_prohibitions` — everywhere the instruction says "do X, not Y" or "without
   Z", the code does not do Y or Z. Score 10 if the instruction contains no such prohibitions.
 
+- `offline_only` — solve.py does not depend on the network. **Every task in this benchmark is
+  offline**: tools are installed in `environment/Dockerfile`, inputs live in `environment/data/`
+  (mounted read-only at `/home/agent/data/`), and no graded value may come from a live service.
+  This is a project-wide rule, so judge it even though the instruction never states it.
+
+  **What is a defect.** Code on an executable path that fetches from a live source: `requests` /
+  `urllib` / `httpx` / `aiohttp` / `ftplib` / raw `socket` used to retrieve, a `subprocess` call to
+  `curl` or `wget`, an API client constructed and called, a dataset downloaded on first use.
+
+  **The case that matters most, because nothing else can catch it:** a live fetch wrapped in
+  `try/except` (or `if network_available()`) that **falls back** to a cached file, a default, or
+  empty values. QC re-runs solve.py with networking disabled and compares two runs to each other —
+  a fallback degrades *identically* both times, so that gate passes and the task ships with a golden
+  built from the fallback. If you see a fetch with a fallback, say so plainly and score low: you are
+  the only check that can see it.
+
+  **What is NOT a defect — do not flag these.** A URL in a comment, docstring, citation, or
+  provenance note. An import that is present but never used to make a call. Reading local files from
+  `/home/agent/data/`. A `pip install` in the Dockerfile (build time is not run time). An earlier
+  version of this check was deleted for regex-matching URLs inside comments and reporting a numpy
+  docs link as an unapproved API host — do not repeat that.
+
+  - 10: every input is read from `/home/agent/data/` or computed in-process; no live call anywhere.
+  - 7: a network library is imported but demonstrably never used to fetch.
+  - 5: a live fetch exists on some executable path.
+  - 1: solve.py fetches a graded input from a live endpoint, or fetches with a silent fallback.
+
 Return JSON: {"dimensions": [{"id": ..., "score": ..., "rationale": ...}, ...]}

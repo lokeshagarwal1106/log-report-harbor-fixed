@@ -1,6 +1,6 @@
 <!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the Execution mode and File-writing
-preamble blockquote intact verbatim. Delete every other HTML comment before
+generated; you write this file). Keep the standard Execution mode and
+File-writing preamble blockquote. Delete every other HTML comment before
 submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no leaked conclusions. The synthesis and assumption audit are the

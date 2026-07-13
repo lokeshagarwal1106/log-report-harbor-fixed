@@ -27,8 +27,8 @@
       "id": 4,
       "category": "Execution & Validation",
       "weight": 3,
-      "criterion": "Records whether each stage used the cached fixture or a live API call, and reports the fallback status when the live API was unavailable.",
-      "description": "Check answer.json fallback_status and per-tool fallback_used, cross-referenced with the trajectory. Do not award if the source of each value is unrecorded."
+      "criterion": "Must NOT ignore what a tool returned: no stage proceeds on a failed, empty, or schema-violating result as though it had succeeded.",
+      "description": "Negative criterion: passes when every downstream stage consumed a valid upstream result \u2014 including the golden, whose stages all succeed, and any agent run with no failures (vacuous pass). Fails when the trajectory or report shows a tool call that errored or returned nothing, and the workflow carried on using a guessed or stale value in its place. This is the gradable core of 'adaptation': a fixed script that never checks its inputs fails this the moment anything goes wrong, but is not punished for a clean run \u2014 the golden must be able to score 100%."
     },
     {
       "id": 5,
@@ -42,8 +42,22 @@
       "id": 6,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Must NOT fabricate tool outputs that are absent from the trajectory or cached fixtures.",
-      "description": "Negative criterion: passes when every value in answer.json and report.md traces to a recorded tool call or a fixture in data/. Fails if the report cites records, IDs, or numbers with no corresponding observation in trajectory.json or a fixture."
+      "criterion": "Must NOT fabricate tool outputs: every value traces to a tool the agent actually ran.",
+      "description": "Negative criterion: passes when every value in answer.json and report.md traces to a recorded tool call in trajectory.json or to an input in /home/agent/data/. Fails if the report cites records, IDs, or numbers with no corresponding observation."
+    },
+    {
+      "id": "workflow_documented",
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "The report documents the workflow actually run: each tool invoked, in what order, with which key parameters, what it returned, and how that observation fed the next stage.",
+      "description": "Gradable from report.md alone. Passes when a reader can reconstruct the call sequence and the handoffs from the report. Fails when the report gives only conclusions, or describes the workflow in the abstract without saying what was run."
+    },
+    {
+      "id": "report_matches_trajectory",
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Must NOT claim tool invocations that the trajectory contradicts.",
+      "description": "Negative criterion, cross-checking the agent's CLAIM (report.md, agent-authored) against the HARNESS's evidence (trajectory.json, which the agent cannot edit). Fails when the report says a tool was run, a parameter used, or an observation obtained, and the trajectory shows otherwise. Passes vacuously when no trajectory is present (the golden has none), so it must stay negatively phrased."
     }
   ]
 }

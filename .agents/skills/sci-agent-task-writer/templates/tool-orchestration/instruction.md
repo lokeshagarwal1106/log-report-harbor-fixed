@@ -1,6 +1,6 @@
 <!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the Execution mode and File-writing
-preamble blockquote intact verbatim. Delete every other HTML comment before
+generated; you write this file). Keep the standard Execution mode and
+File-writing preamble blockquote. Delete every other HTML comment before
 submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no pseudocode that gives away the solution, no leaked answers.
@@ -39,18 +39,17 @@ libraries), not benchmark-specific MCPs.
   version it was cached against. -->
 - Library versions:
 
-<!-- List the pre-vetted APIs you rely on. Approved without review: NCBI
-E-utilities, UniProt REST, PDB FTP/API, Materials Project (API key), PubChem
-PUG REST, Semantic Scholar. Anything else must be flagged in #scicode-faq
-before you submit. -->
+<!-- List every tool the workflow drives: what it is, its version, and how it is
+invoked. Every one must be installed in environment/Dockerfile. -->
 
-Cached API fixtures for offline grading live under `/home/agent/data/`. Each
-fixture uses the same schema as the live response, so the workflow runs
-end to end with no network. Prefer the fixture; fall back to live only when a
-fixture is absent, and record that you did.
+Every input the workflow needs is under `/home/agent/data/`, and every tool is
+installed in the image. The workflow runs end to end with no network.
 
-<!-- COMMENT: The live API must NEVER be the only grading path. Every graded
-value must be reproducible from a cached fixture with the identical schema. -->
+<!-- COMMENT: Tools are LOCAL. No task may depend on the network: solve.py is
+regenerated with networking disabled, and a live source cannot be graded fairly
+(the agent could fetch data that has drifted from the golden's, and be punished
+for a correct answer). Vendor every input into environment/data/ and install
+every tool in the Dockerfile. -->
 
 ## Workflow stages
 
@@ -99,7 +98,7 @@ Write every file below under `/home/agent/results/`.
 
 | Path | Contents |
 | :---- | :---- |
-| `code/` | Reproducible orchestration rerunnable from the inputs and fixtures |
+| `code/` | Reproducible orchestration, rerunnable offline from `/home/agent/data/` |
 | `intermediate/` | Artifacts proving each key handoff occurred (fetched records, normalized tables, per-stage logs) |
 | `answer.json` | Workflow metadata plus the final scientific results |
 | `report.md` | Tool choices, sequence, parameters, validation, results, limitations |
@@ -108,8 +107,7 @@ Write every file below under `/home/agent/results/`.
 `answer.json` must follow this schema:
 
 <!-- Put the task-specific scientific answer in primary_results with concrete
-numeric keys. Keep the controlled vocabularies for role, workflow_status, and
-fallback_status. -->
+numeric keys. Keep the controlled vocabularies for role and workflow_status. -->
 
 ```json
 {
@@ -122,7 +120,6 @@ fallback_status. -->
   "primary_results": {},
   "intermediate_checks": {},
   "quality_controls": {},
-  "fallback_status": "none|live_api|local_fallback|mixed",
   "limitations": ["string"]
 }
 ```
@@ -137,6 +134,5 @@ Self-check before submitting:
 
 - [ ] Every workflow stage ran and left an artifact in `results/intermediate/`
 - [ ] Each handoff record was validated against its expected schema before use downstream
-- [ ] Any live-API fallback is recorded in `answer.json` under `fallback_status`
 - [ ] `results/answer.json` parses, follows the schema, and contains the final scientific results
-- [ ] The orchestration in `results/code/` reruns from the fixtures with no network
+- [ ] The orchestration in `results/code/` reruns offline from `/home/agent/data/`

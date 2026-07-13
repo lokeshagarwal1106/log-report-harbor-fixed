@@ -179,14 +179,21 @@ def _assert_complete(tree, label: str) -> None:
 
 
 def get_template_data(template_repo, branch: str) -> tuple:
-    """Fetch and cache template SHA and blob map."""
+    """Fetch and cache template head sha, blob map, and head-commit subject line.
+
+    The subject rides along in the get_branch payload, so surfacing it costs no
+    extra API call. It goes into each fork's sync-commit message so the fork's
+    history says WHAT each sync brought, instead of repeating an identical line.
+    """
     cache_key = "{}:{}".format(template_repo.full_name, branch)
     if cache_key not in _template_cache:
-        sha = template_repo.get_branch(branch).commit.sha
+        head = template_repo.get_branch(branch).commit
+        sha = head.sha
+        subject = head.commit.message.split("\n")[0][:72]
         tree = template_repo.get_git_tree(sha, recursive=True)
         _assert_complete(tree, "template")
         blobs = {item.path: item for item in tree.tree if item.type == "blob"}
-        _template_cache[cache_key] = (sha, blobs)
+        _template_cache[cache_key] = (sha, blobs, subject)
     return _template_cache[cache_key]
 
 
@@ -218,7 +225,7 @@ def sync_fork(template_repo, fork_repo, branch: str = "main", dry_run: bool = Fa
     #   - tasks/ files: preserved from fork (expert work)
     #   - trajectories/ files: preserved from fork (eval results)
     try:
-        template_sha, template_blobs = get_template_data(template_repo, branch)
+        template_sha, template_blobs, template_subject = get_template_data(template_repo, branch)
         print("branch..", end="", flush=True)
         fork_sha = _retry_gh(
             "get_branch", fork_repo.get_branch, branch
@@ -362,7 +369,7 @@ def sync_fork(template_repo, fork_repo, branch: str = "main", dry_run: bool = Fa
         new_commit = _retry_gh(
             "create_git_commit",
             fork_repo.create_git_commit,
-            message="chore: sync infra from {}".format(template_repo.full_name),
+            message="chore: sync infra — {} {}".format(template_sha[:7], template_subject),
             tree=new_tree,
             parents=parents,
         )

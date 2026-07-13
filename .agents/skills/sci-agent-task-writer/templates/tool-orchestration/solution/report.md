@@ -40,5 +40,5 @@ answer.json, with author-year citation. -->
 
 ## Limitations
 
-<!-- Fixture provenance, fallback status when live APIs were unavailable, and
+<!-- Tool versions, input provenance, and
 any assumptions that bound the result. -->

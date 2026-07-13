@@ -83,63 +83,18 @@ def line_endings(ctx: Context) -> LayerResult:
 
 # --------------------------------------------------------------------------- #
 @layer(phase="static", blocking=True)
-def instruction_static(ctx: Context) -> LayerResult:
-    """instruction.md present, substantial, and not pointing at the wrong data path."""
-    t = ctx.task
-    instr = t.instruction
-    items = [
-        CheckResult("instruction_present", instr is not None,
-                    severity="critical", fix="add instruction.md"),
-    ]
-    if instr:
-        leaks_path = "environment/data" in instr
-        items.append(CheckResult("no_environment_data_ref", not leaks_path,
-                                 detail="references environment/data/" if leaks_path else "",
-                                 fix=f"use the mount path {ctx.manifest.data_mount}/"))
-    return checks(items)
-
-
-# --------------------------------------------------------------------------- #
-@layer(phase="static", blocking=True)
 def environment_static(ctx: Context) -> LayerResult:
-    """Dockerfile present; COPY sources resolve; no mount-shadowing; no secret leak in."""
+    """No COPY into a harness-managed bind-mount.
+
+    Dockerfile presence and COPY-source resolution live in validate_task.py
+    (ALWAYS_REQUIRED + check_dockerfile, both directions), which skill_validator
+    re-runs in CI; they are not duplicated here.
+    """
     t = ctx.task
     df = t.dockerfile
     if df is None:
-        return check("dockerfile_present", False, critical=True,
-                     fix="add environment/Dockerfile")
-    items: list[CheckResult] = [CheckResult("dockerfile_present", True)]
-    ctx_dir = t.dir / "environment" if (t.dir / "environment").is_dir() else t.dir
-
-    # COPY sources resolve within the build context
-    unresolved = []
-    for src, _dest in t.dockerfile_copies():
-        if src.startswith(("http://", "https://", "$")):
-            continue
-        if not list(ctx_dir.glob(src)) and not (ctx_dir / src).exists():
-            unresolved.append(src)
-    if unresolved:
-        src = unresolved[0]
-        rel = src.lstrip("./")
-        first_want = "environment/" + rel
-        srcs = ", ".join(unresolved)
-        if (t.dir / rel).exists():
-            copy_detail = (f"environment/Dockerfile copies {srcs}, but the source is at the task "
-                           f"root ({src}), not {first_want}")
-            copy_fix = (f"move {src} into environment/ so it becomes {first_want}. Docker builds "
-                        "from environment/ and cannot see files at the task root, so do not "
-                        "delete the COPY line or the agent loses its inputs.")
-        else:
-            wants = ", ".join("environment/" + s.lstrip("./") for s in unresolved)
-            copy_detail = f"environment/Dockerfile copies {srcs}, which does not exist at {wants}"
-            copy_fix = (f"create the missing path (e.g. {first_want}) with the files the task "
-                        "needs, or delete the COPY line from environment/Dockerfile. Docker copies "
-                        f"from environment/, so a Dockerfile path like '{src}' means '{first_want}'.")
-    else:
-        copy_detail = ""
-        copy_fix = ""
-    items.append(CheckResult("copy_sources_resolve", not unresolved,
-                             detail=copy_detail, fix=copy_fix))
+        return skip("no Dockerfile (validate_task.py fails the task for that)")
+    items: list[CheckResult] = []
 
     # COPY destinations must not be shadowed by a harness-managed bind-mount: results,
     # tests, and solution are always harness-managed, so COPYing into them is always
@@ -234,63 +189,6 @@ def answer_leak_scan(ctx: Context) -> LayerResult:
                  fix="never ship golden/solution/test/spec files (or construction notes) "
                      "where the agent can read them — check environment/data/ and every "
                      "directory the Dockerfile COPYs into /home/agent")
-
-
-# --------------------------------------------------------------------------- #
-@layer(phase="static", blocking=True)
-def mount_completeness(ctx: Context) -> LayerResult:
-    """Data the task ships must actually reach the container.
-
-    Structural, not prose. The trigger used to be a substring scan of instruction.md
-    (`"data/" in instr`), which fires on any prose containing it — "metadata/" is enough —
-    and then demanded a data dir the task never needed. Worse, it passed as soon as
-    environment/data/ merely EXISTED, so the real failure (data shipped but never COPY'd,
-    hence invisible to the agent) went unreported whenever the instruction happened not to
-    name a path.
-
-    The decidable question is the delivery one: if environment/data/ ships files, the
-    Dockerfile must COPY them into the data mount — Harbor does not mount task files, so
-    that COPY is the only way in. Whether the PROSE promises data that does not exist is a
-    semantic question and belongs to the instruction judge (prompt_data_alignment /
-    data_completeness).
-    """
-    t = ctx.task
-    dm = ctx.manifest.data_mount
-    d = t.data_dir
-    if d is None or not any(d.iterdir()):
-        return skip("no environment/data/ to deliver")
-    copied = bool(t.copies_into(dm))
-    return check("data_reachable", copied,
-                 detail=f"environment/data/ ships files; Dockerfile COPY into {dm}: {copied}",
-                 fix=f"add `COPY data/ {dm}/` to environment/Dockerfile — Harbor does not mount "
-                     "task files, so data reaches the agent only through the image")
-
-
-@layer(phase="static", blocking=True)
-def solution_static(ctx: Context) -> LayerResult:
-    """Reference solution present and not relying on writer-local paths."""
-    t = ctx.task
-    has_py = t.exists("solution/solve.py")
-    has_sh = t.exists("solution/solve.sh")
-    if not (has_py or has_sh):
-        return skip("no solution/ (may be a patch-style task)")
-    items = [
-        CheckResult("solve_entrypoint_present", has_py or has_sh, severity="critical",
-                    fix="add solution/solve.py or solve.sh"),
-    ]
-    # `no_environment_data_ref` and `no_write_to_data_mount` used to text-scan solve.py.
-    # Both were unsound and fired on correct code:
-    #   * the write scan could not tell a read from a write, so the most ordinary line in
-    #     a scientific solve.py — `open("/home/agent/data/params.json")`, a READ — was
-    #     reported as an illegal write to the read-only mount;
-    #   * the path scan matched the string "environment/data" anywhere, including inside
-    #     the local-run fallback the skill's OWN templates ship, and inside comments.
-    # Both questions are answered authoritatively at runtime: the data mount is bind-
-    # mounted READ-ONLY (execution.py) and only solution/ is copied into the container, so
-    # a real write, or a real dependence on the writer-side path, fails the `determinism`
-    # and `solution_docker` layers with a true error. Keep only the prose check on the
-    # agent-facing instruction (that one IS a prose question) — it lives in its own layer.
-    return checks(items)
 
 
 # --------------------------------------------------------------------------- #

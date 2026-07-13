@@ -28,6 +28,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,24 +49,19 @@ LAYER_STAGE = {
     # sourcing
     "source_suitability": "sourcing", "provenance_scrub": "sourcing",
     # instruction
-    "instruction_static": "instruction", "instruction_quality": "instruction",
+    "instruction_quality": "instruction",
     "instruction_captures_novelty": "instruction",
     # environment
     "environment_static": "environment", "scicode_environment": "environment",
-    "mount_completeness": "environment", "asset_integrity": "environment",
+    "asset_integrity": "environment",
     "line_endings": "environment", "answer_leak_scan": "environment",
     "build_reproducible": "environment",
     # solution (the golden: what it ships and whether it implements the prompt)
-    "solution_static": "solution", "solution_docker": "solution",
-    "solution_trajectory_match": "solution", "golden_figures_present": "solution",
+    "solution_docker": "solution",
     "method_alignment": "solution",
-    # tests (the graders and the rubric, incl. the per-type verifier contracts)
+    # tests (the graders and the rubric)
     "grader_robustness": "tests",
     "tasktype_verifier": "tests", "rubric_quality": "tests",
-    "code_generation_static": "tests",
-    "literature_synthesis_static": "tests", "error_diagnosis_static": "tests",
-    "result_interpretation_static": "tests", "hypothesis_validation_static": "tests",
-    "tool_orchestration_static": "tests",
     # structure
     "skill_validator": "structure", "dup_task_detect": "structure",
     # integration (runs the thing: docker/harness, and the post-rollout run grid)
@@ -77,8 +73,10 @@ LAYER_STAGE = {
 }
 PHASE_ORDER = {"static": 0, "llm": 1, "docker": 2, "harness": 3, "post": 4, "corpus": 5}
 
-# qceval LLM-judge checks carry "score N/10 (pass>=K). rationale" details.
-_SCORE_RE = re.compile(r"^score (\d+)/10 \(pass>=\d+\)\.\s*(.*)$", re.DOTALL)
+# qceval LLM-judge checks carry "score N/10 (pass>=K[; samples a, b, c]). rationale"
+# details. The samples clause is present only when the judge's samples disagreed.
+_SCORE_RE = re.compile(
+    r"^score (\d+)/10 \(pass>=\d+(?:; samples ([\d, ]+))?\)\.\s*(.*)$", re.DOTALL)
 _BUDGET = 55_000  # < GitHub's 65536-byte comment cap
 
 
@@ -115,10 +113,11 @@ def _load(qc_dir: str) -> list[dict]:
     return results
 
 
-def _dim_of(c: dict) -> tuple[int, str] | None:
-    """(score, rationale) when the check is an LLM-judge dimension, else None."""
+def _dim_of(c: dict) -> tuple[int, str, str] | None:
+    """(score, samples, rationale) when the check is an LLM-judge dimension, else None.
+    samples is "" when the judge's samples agreed (no spread worth showing)."""
     m = _SCORE_RE.match(c.get("detail") or "")
-    return (int(m.group(1)), m.group(2)) if m else None
+    return (int(m.group(1)), m.group(2) or "", m.group(3)) if m else None
 
 
 def _status_cell(r: dict) -> str:
@@ -161,8 +160,9 @@ def _findings_block(r: dict) -> str:
         dim = _dim_of(c)
         crit = " **[CRITICAL]**" if c.get("severity") == "critical" else ""
         if dim:
-            score, rationale = dim
-            parts.append(f"- `{c['name']}` ({score}){crit} — {_inline(rationale)}")
+            score, spread, rationale = dim
+            shown = f"**{score}/10**" + (f" (samples {spread})" if spread else "")
+            parts.append(f"- `{c['name']}` {shown}{crit} — {_inline(rationale)}")
         else:
             line = f"- `{c['name']}`{crit}"
             if c.get("detail"):
@@ -264,10 +264,11 @@ def _cell_status(task: str, model_dir: Path):
     """(reward, validity) for one eval cell.
 
     Validity comes from the real classifier (post.classify), NOT from the reward alone. A
-    run that crashed or was refused still has a reward of 0.0, because test.sh writes 0.0
+    run that crashed or never acted still has a reward of 0.0, because test.sh writes 0.0
     upfront so a killed verifier still yields a number — so counting it as an honest score
     would certify a too-easy task as a keeper on the strength of a broken run. Non-VALID
-    cells are excluded from the verdict and shown as excluded.
+    cells are excluded from the verdict and shown as excluded; UNKNOWN (the classifier
+    could not decide structurally) is excluded too and rendered as needs-human-review.
     """
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -277,8 +278,54 @@ def _cell_status(task: str, model_dir: Path):
         cls, why = classify(cell)
         return _reward(model_dir), ("VALID" if cls is Cls.VALID else cls.value), why
     except Exception:
-        # Never let the classifier take the whole comment down: fall back to the reward.
+        # Never let the classifier take the whole comment down: fall back to the reward,
+        # with the same standing as a classifier-produced UNKNOWN (quarantined, human call).
         return _find_reward(model_dir), "UNKNOWN", "validity classifier unavailable"
+
+
+def _cell_is_stale(task: str, model_dir: Path) -> bool:
+    """True when the task's grading-relevant content changed after this cell was stored.
+
+    Primary signal: the task_fingerprint store_run.py stamped into meta.json at run
+    time, recomputed against the working tree now. Cells stored before the fingerprint
+    existed fall back to git: the last commit touching the grading-relevant paths
+    (instruction.md, task.toml, environment/, tests/) vs the cell's timestamp_utc.
+    If neither signal is available (no meta, no git history), the cell is NOT called
+    stale — absence of evidence must not quarantine a possibly-current run.
+    """
+    try:
+        meta = json.loads((model_dir / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    stamped = meta.get("task_fingerprint")
+    if stamped:
+        try:
+            import importlib.util
+            fp_path = Path(__file__).resolve().parent.parent / "task_fingerprint.py"
+            spec = importlib.util.spec_from_file_location("task_fingerprint", fp_path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod.task_fingerprint(Path(task)) != stamped
+        except Exception:
+            return False
+    ts = meta.get("timestamp_utc")
+    if not ts:
+        return False
+    try:
+        paths = [f"{task}/{p}" for p in ("instruction.md", "task.toml", "environment", "tests")]
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%cI", "--"] + paths,
+            capture_output=True, text=True, timeout=30,
+        )
+        last_change = out.stdout.strip()
+        if out.returncode != 0 or not last_change:
+            return False
+        from datetime import datetime
+        changed = datetime.fromisoformat(last_change)
+        stored = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        return changed > stored
+    except Exception:
+        return False
 
 
 def _calibration_block(task: str) -> list[str]:
@@ -293,15 +340,19 @@ def _calibration_block(task: str) -> list[str]:
     if not present:
         return head + [f"⏳ Pending — no eval cells committed yet. {rule}", ""]
 
-    # Expected grid first, then any extra dirs on disk that aren't in the manifest.
+    # The gate is the manifest's target matrix and nothing else. A cell for a model
+    # outside the matrix (a leftover from an older matrix, or a mistyped model id) must
+    # not enter the table or the verdict — a stray model scoring under the ceiling would
+    # otherwise certify the task as a keeper on a model nobody targets. Extras are named
+    # below the table so they get cleaned up rather than silently ignored.
     targets = _target_models()
-    models = targets + [m for m in sorted(present) if m not in targets] if targets \
-        else sorted(present)
+    models = targets if targets else sorted(present)
+    extras = sorted(set(present) - set(models))
 
     rows = ["| Model | Reward | Run |", "|---|---|---|"]
     valid: dict[str, float] = {}
     not_run: list[str] = []       # no cell committed yet
-    quarantined: list[str] = []   # ran, but the run is not scorable (crash / refusal / …)
+    quarantined: list[str] = []   # ran, but the run is not scorable (crash / stale / …)
     for model in models:
         d = present.get(model)
         if d is None:
@@ -309,12 +360,20 @@ def _calibration_block(task: str) -> list[str]:
             not_run.append(model)
             continue
         rw, status, why = _cell_status(task, d)
+        if _cell_is_stale(task, d):
+            # The run predates the current grading-relevant task content, so whatever it
+            # says — a reward, a crash, a refusal — describes a task that no longer
+            # exists. It can neither pass nor fail the current one, and a crash label
+            # would misread as "the current task crashes this model". Excluded; re-run.
+            was = "" if status == "VALID" else f" (was: {status.lower()})"
+            status, why = "STALE", f"task changed after this run{was}; re-run"
         shown = round(rw, 3) if rw is not None else "—"
         if status == "VALID" and rw is not None:
             valid[model] = rw
             rows.append(f"| `{model}` | {shown} | ✓ valid |")
         elif status == "UNKNOWN":
-            rows.append(f"| `{model}` | {shown} | ❔ validity unknown |")
+            rows.append(f"| `{model}` | {shown} | ❔ UNKNOWN — needs human review "
+                        f"({_inline(why)[:60]}) |")
             quarantined.append(model)
         else:
             rows.append(f"| `{model}` | {shown} | ⚠️ {status} — excluded ({_inline(why)[:60]}) |")
@@ -348,7 +407,11 @@ def _calibration_block(task: str) -> list[str]:
             verdict += (f" _Note: {'; '.join(caveat)} — a re-run of those could still land at or "
                         f"below the ceiling and flip this to a pass._")
         verdict += " _Advisory: one run per model._"
-    return head + rows + ["", verdict, ""]
+    tail = ["", verdict, ""]
+    if extras:
+        tail += [f"<sub>Ignored eval dir(s) not in the target matrix: "
+                 f"{', '.join(f'`{m}`' for m in extras)} — stale leftovers; delete them.</sub>", ""]
+    return head + rows + tail
 
 
 def _pipelines_table(task: str, runs: list[dict], pending: set[str]) -> list[str]:

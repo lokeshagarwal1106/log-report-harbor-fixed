@@ -82,15 +82,17 @@ def llm_judge(
         samples = tuple(getattr(entry, "samples", ()) or ())
         contested = (dim in critical and not passed and not borderline
                      and any(s >= pass_at for s in samples))
+        spread_txt = (f"; samples {', '.join(str(s) for s in samples)}"
+                      if len(samples) > 1 and len(set(samples)) > 1 else "")
         checks.append(CheckResult(
             name=dim,
             passed=passed,
             severity="critical" if (dim in critical and not borderline and not contested) else "major",
-            detail=(f"score {score}/10 (pass>={pass_at})."
+            detail=(f"score {score}/10 (pass>={pass_at}{spread_txt})."
                     + (" borderline — one point below the bar; review, not auto-reject."
                        if borderline and dim in critical else "")
-                    + (" contested — samples disagree, at least one scores it a pass; "
-                       "review, not auto-reject." if contested else "")
+                    + (" contested — the samples split and one clears the bar; review, "
+                       "not auto-reject." if contested else "")
                     + f" {rationale}").strip(),
             fix="" if passed else f"address: {dim}",
         ))

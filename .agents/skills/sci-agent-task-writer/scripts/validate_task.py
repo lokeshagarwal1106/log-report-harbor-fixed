@@ -19,8 +19,10 @@ Task layout (spec/ is eliminated; instruction.md and task.toml are authored):
     |                    hypothesis_validation, *.png rules per type)
     +-- environment/     Dockerfile (+data/ rules per type)
 
-Checks: required files per task type, every Python file compiles, every JSON
-file parses, rubric.json schema rules, task.toml (the approved rich schema:
+Checks: required files per task type, every authored Python file compiles and
+every authored JSON file parses (environment/data/ is task input and may be
+broken by design — an error_diagnosis broken_project, a parser-bug fixture — so
+those two sweeps skip it), rubric.json schema rules, task.toml (the approved rich schema:
 [metadata] domain/task_type/tags with one tag per COG/TOOL/DATA/INT/TSK
 taxonomy; [task]/[input_data]/[expected_output.schema]/[eval_config]/
 [reference_solution] sections; eval weights matching the task type), non-empty
@@ -37,9 +39,11 @@ Usage:
     python3 validate_task.py <task_dir> [--type <task_type>] [--json]
 
 If --type is omitted the task type is read from task.toml [metadata].
-Placeholder scanning covers instruction.md, README.md, task.toml, tests/
-(except tests/llm_judge.py, whose prompt uses {{ }} for str.format escaping),
-and solution/. environment/data/ contents are task inputs and are not scanned.
+Placeholder scanning covers instruction.md, README.md, task.toml, tests/ and
+solution/, matching only the placeholder vocabulary harvested from templates/**
+(so brace escapes in real code — f-strings, str.format, llm_judge.py's prompt —
+are never flagged). environment/data/ contents are task inputs and are not
+scanned.
 
 Exit code 0 if no FAIL, 1 otherwise.
 """
@@ -47,6 +51,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import hashlib
 import json
 import re
@@ -81,16 +86,23 @@ ALLOWED_CATEGORIES: frozenset[str] = frozenset({
 
 TAXONOMIES: tuple[str, ...] = ("COG", "TOOL", "DATA", "INT", "TSK")
 
-# Unfilled template placeholder: {{UPPER_SNAKE}} with at least two chars. The
-# two-char floor avoids flagging legitimate f-string / str.format brace escapes
-# of single capital letters (e.g. \hat{{K}}, {{W}}) in real solution code.
-PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Z][A-Z0-9_]+\s*\}\}")
+# Unfilled template placeholders are matched against the templates' OWN vocabulary,
+# harvested from templates/** at runtime (template_placeholder_tokens below), never
+# against the {{CAPS}} shape: shipped code legitimately brace-escapes capitals in
+# f-strings/str.format (f"$\\mathrm{{CO2}}$", \hat{{K}}), and a shape match FAILed
+# those. This regex parses the placeholder format the templates define — it never
+# runs against task prose to decide a verdict.
+_PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
 
 # A negative criterion prohibits a behavior (an anti-gaming / anti-hardcoding
-# gate). By convention every rubric must carry at least one, phrased with the
-# fixed marker "Must not" (see reference/rubric-writing.md). Enforcing one exact
-# phrase keeps this check unambiguous instead of guessing intent from prose.
-NEGATIVE_RE = re.compile(r"must\s+not", re.IGNORECASE)
+# gate). Every rubric should carry at least one (see reference/rubric-writing.md),
+# in any natural negative phrasing — the old mandated "Must not" marker was
+# compliance ritual, not substance. A rubric with none is a review flag (WARN),
+# not a structural error.
+NEGATIVE_RE = re.compile(
+    r"must\s+not|must\s+never|no\s+credit|fails?\s+if|penali[sz]e",
+    re.IGNORECASE,
+)
 
 BINARY_SUFFIXES: frozenset[str] = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".pyc", ".npz", ".npy",
@@ -112,8 +124,6 @@ TASK_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*-[A-Z0-9]+-20\d{2}-\d+\b")
 # Harbor requires [task].name in org/name format (each segment starts alphanumeric,
 # then [A-Za-z0-9._-]; no leading dot, no '..'). A bare name fails harbor validation.
 TASK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-EMPTY_HIDDEN_CASES_RE = re.compile(r"HIDDEN_CASES\s*(?::[^=\n]+)?=\s*\[\s*\]")
 
 # Harbor task-config tables a SciCode task.toml must NOT carry. Each is a real table harbor
 # reads (harbor.models.task.config.TaskConfig), which is exactly why it is dangerous: harbor
@@ -220,6 +230,56 @@ def approved_task_toml_keys() -> set[str]:
         "reference_solution", "reference_solution.script",
         "reference_solution.golden_answer_json", "reference_solution.figures",
     }
+
+
+# Frozen fallback for template_placeholder_tokens(), verified identical to the tokens
+# harvested from templates/** (same single-definition pattern as approved_task_toml_keys:
+# the live templates are THE definition; this list only covers a validator copied out on
+# its own).
+_FALLBACK_PLACEHOLDER_TOKENS: frozenset[str] = frozenset({
+    "{{AFFECTED_FUNCTION}}", "{{APPLICABILITY}}", "{{ASSUMPTION}}", "{{BUG_FILE}}",
+    "{{BUG_LOCATION}}", "{{CHANGED_FILE}}", "{{CI_OR_VARIABILITY_STATEMENT}}", "{{CLAIM}}",
+    "{{COMPARISON_1}}", "{{COMPARISON_2}}", "{{CONCLUSION}}", "{{CONCRETE_NEXT_CHECK}}",
+    "{{CONDITIONS_THE_RESULTS_DO_NOT_COVER}}", "{{CONFOUNDER_OR_ALTERNATIVE}}", "{{DATE}}",
+    "{{DOMAIN_CODE_COMPACT}}", "{{DOMAIN_CODE}}", "{{DOMAIN_NAME}}", "{{EFFECT_NAME}}",
+    "{{EVIDENCE_TIED_LIMITATION}}", "{{FIGURE_FILES}}", "{{FIGURE}}", "{{FILE_1}}",
+    "{{FILE_2}}", "{{FILE_DESCRIPTION}}", "{{FILE_NAME}}", "{{FILE}}", "{{FORMAT}}",
+    "{{FUNCTION_NAME}}", "{{GAP}}", "{{HIDDEN_GENERALIZATION_CLAIM}}",
+    "{{HYPOTHESIS_STATEMENT}}", "{{INVARIANT_NAME}}", "{{MODULE_NAME}}", "{{NATURE}}",
+    "{{NEXT_VALIDATION}}", "{{ONE_SENTENCE_CONCLUSION}}",
+    "{{ONE_SENTENCE_INPUT_DESCRIPTION}}", "{{ONE_SENTENCE_OUTPUT_DESCRIPTION}}",
+    "{{ONE_SENTENCE_TASK_DESCRIPTION}}", "{{PAPER_1_FILE}}", "{{PAPER_1_TITLE}}",
+    "{{PAPER_2_FILE}}", "{{PAPER_2_TITLE}}", "{{PAPER_3_FILE}}", "{{PAPER_3_TITLE}}",
+    "{{PATCH_SUMMARY}}", "{{PRIMARY_METRIC}}", "{{QUESTION_1}}", "{{QUESTION_2}}",
+    "{{REPORT_SECTIONS}}", "{{REPRODUCTION_COMMAND}}", "{{RESOLUTION}}", "{{RISK}}",
+    "{{ROBUSTNESS_CHECK_RESULT}}", "{{ROOT_CAUSE_SUMMARY}}", "{{SCIENTIFIC_IMPACT}}",
+    "{{SEED_OR_NULL}}", "{{SOURCE_AUTHORS}}", "{{SOURCE_DATE}}", "{{SOURCE_LICENSE}}",
+    "{{SOURCE_TITLE}}", "{{SOURCE_URL}}", "{{STATISTIC_1}}", "{{STATISTIC_2}}",
+    "{{STATISTIC_AND_VALUE}}", "{{STRESS_TEST_OR_BASELINE_OR_SENSITIVITY_REQUIREMENT}}",
+    "{{TASK_DIR_NAME}}", "{{TASK_NAME}}", "{{TASK_NUM}}", "{{TASK_TITLE}}",
+    "{{TASK_TYPE_SNAKE}}", "{{TASK_TYPE}}", "{{TOPIC}}", "{{TYPE_CODE}}", "{{UNITS}}",
+    "{{VALIDATION}}", "{{WHAT_THE_EFFECT_MEANS_IN_PRACTICE}}",
+    "{{WHY_THIS_SUPPORTS_THE_VERDICT}}",
+})
+
+
+def template_placeholder_tokens() -> frozenset[str]:
+    """The placeholder vocabulary, harvested from the scaffolding templates every task is
+    built from, so the vocabulary has ONE definition and the validator cannot drift from
+    it. A {{CAPS}} string a template never emits (an f-string escape like
+    f"$\\mathrm{{CO2}}$" in shipped code) is therefore never flagged. If the templates are
+    not alongside the script, fall back to the frozen set above."""
+    tpl_dir = Path(__file__).resolve().parent.parent / "templates"
+    tokens: set[str] = set()
+    if tpl_dir.is_dir():
+        for p in sorted(tpl_dir.rglob("*")):
+            if not p.is_file() or p.suffix in BINARY_SUFFIXES:
+                continue
+            try:
+                tokens.update(_PLACEHOLDER_TOKEN_RE.findall(p.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError):
+                continue
+    return frozenset(tokens) if tokens else _FALLBACK_PLACEHOLDER_TOKENS
 
 
 @dataclass(frozen=True)
@@ -348,8 +408,19 @@ def check_task_toml(toml_data: dict[str, Any], report: Report) -> Optional[str]:
     return normalized
 
 
-def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], report: Report) -> None:
-    """Validate the approved rich task.toml schema beyond [metadata]."""
+def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], report: Report,
+                           task_dir: Optional[Path] = None) -> None:
+    """Validate the approved rich task.toml schema beyond [metadata].
+
+    task_dir is only used to quote line numbers in schema-deviation messages; without
+    it the messages still name the exact table and key.
+    """
+    raw_toml_lines: list[str] = []
+    if task_dir is not None:
+        try:
+            raw_toml_lines = (task_dir / "task.toml").read_text(encoding="utf-8").splitlines()
+        except OSError:
+            pass
     for section in ("task", "input_data", "expected_output", "eval_config", "reference_solution"):
         if isinstance(toml_data.get(section), dict):
             report.passed("task.toml", f"[{section}] present")
@@ -385,10 +456,11 @@ def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], 
     # run conditions are owned by the harness and must be identical across tasks, or rewards
     # are not comparable and the difficulty calibration is meaningless.
     # task.toml carries EXACTLY the template's key set — no additions, no omissions. The
-    # template itself says so ("Keep this section set; do not add others"), and consistency
-    # is not cosmetic here: harbor reads this file, so an unrecognised table is not inert
-    # decoration, it is a run-config override (see _FORBIDDEN_HARBOR_TABLES). An allowlist
-    # catches the ones nobody has thought of yet, which a blocklist cannot.
+    # template itself says so ("Keep this section set; do not add others"). Three distinct
+    # dangers, reported distinctly below: a harbor run-config table silently rewires the run
+    # (_FORBIDDEN_HARBOR_TABLES, worst); a known off-schema harbor key signals a copied
+    # example (_OFF_SCHEMA_NOTES); anything else is drift or a typo, which the allowlist
+    # turns into a loud failure instead of inert decoration a grader never reads.
     approved = approved_task_toml_keys()
     present = _flatten_keys(toml_data)
 
@@ -398,30 +470,55 @@ def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], 
         parts = key.split(".")
         return not any(".".join(parts[:i]) in dev for i in range(1, len(parts)))
 
+    def _locate(key: str) -> str:
+        """'[eval_config] programmatic_tolerance (task.toml line 34)' — where to delete."""
+        parts = key.split(".")
+        label = f"[{'.'.join(parts[:-1])}] {parts[-1]}" if len(parts) > 1 else parts[-1]
+        val = toml_data
+        for p in parts:
+            val = val.get(p) if isinstance(val, dict) else None
+        if isinstance(val, dict):
+            label = f"[{key}] (the whole table)"
+            pat = re.compile(r"^\s*\[+\s*" + re.escape(key) + r"\s*[\].]")
+        else:
+            pat = re.compile(r"^\s*(['\"]?)" + re.escape(parts[-1]) + r"\1\s*=")
+        if raw_toml_lines:
+            for n, line in enumerate(raw_toml_lines, 1):
+                if pat.match(line):
+                    return f"{label} (task.toml line {n})"
+        return label
+
+    def _relocation_hint(key: str) -> str:
+        last = key.split(".")[-1]
+        if "tolerance" in last:
+            return (" Numeric tolerances live as named constants in tests/check_programmatic.py, "
+                    "matching the instruction's tolerance language — not in task.toml.")
+        if last in ("level", "difficulty"):
+            return (" Difficulty is not declared in task.toml; it is measured by the "
+                    "calibration runs.")
+        return (" If the value matters, it belongs in tests/, README.md or the instruction — "
+                "nothing reads it here.")
+
     extra = present - approved
     reported = sorted(k for k in extra if _top(extra, k))
-    generic: list[str] = []
     for key in reported:
         if key in _FORBIDDEN_HARBOR_TABLES:
-            report.fail("task.toml", f"[{key}] is present; delete it. {_FORBIDDEN_HARBOR_TABLES[key]}")
+            report.fail("task.toml", f"{_locate(key)}: delete it. {_FORBIDDEN_HARBOR_TABLES[key]}")
         elif key in _OFF_SCHEMA_NOTES:
             report.fail(
                 "task.toml",
-                f"{key} is not in the approved schema ({_OFF_SCHEMA_NOTES[key]}); remove it. Its "
+                f"{_locate(key)}: not in the schema ({_OFF_SCHEMA_NOTES[key]}); delete it. Its "
                 "presence usually means this task.toml was copied from a harbor example — check "
                 "that no run-config table ([agent], [environment], [solution], [[steps]]) came "
                 "with it.",
             )
         else:
-            generic.append(key)
-    if generic:
-        report.fail(
-            "task.toml",
-            "keys not in the approved schema: " + ", ".join(generic) + ". task.toml must carry "
-            "exactly the template's key set (templates/_common/task.toml) — harbor reads this "
-            "file, so an unrecognised table is not inert decoration, it silently overrides how "
-            "the task is built, run or scored. Remove them.",
-        )
+            report.fail(
+                "task.toml",
+                f"{_locate(key)}: not a key in the schema — delete that line. task.toml carries "
+                "exactly the key set of templates/_common/task.toml, so a stray or misspelled key "
+                f"fails loudly instead of being silently ignored.{_relocation_hint(key)}",
+            )
 
     missing = sorted(approved - present)
     if missing:
@@ -497,6 +594,50 @@ def is_nonempty_dir(path: Path) -> bool:
     return path.is_dir() and any(path.iterdir())
 
 
+def _hidden_cases_binding(text: str) -> tuple[bool, Optional[bool]]:
+    """(binds, nonempty) for HIDDEN_CASES, decided from the AST, never from the source
+    text: the old check was `"HIDDEN_CASES" in text`, which a comment satisfied — and
+    CI's AST twin (qceval tasktype._binds_name) then disagreed with the pre-flight.
+
+    binds: the module really BINDS the name (assignment, annotated assignment, loop
+    target, with-as, import-as; Store-context Name or import alias).
+    nonempty: True if some binding is a non-empty list literal; False only when every
+    binding is an empty list literal AND the name is never read afterwards (so no
+    .extend/.append can have filled it — `HIDDEN_CASES: list = []` later .extend()ed
+    was a false FAIL under the old regex); None when the value is not a literal (a
+    call, a name) — not statically decidable, so the runtime gate owns it."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return True, None  # the compile check reports this; don't double-report
+    binds = False
+    read = False
+    values: list[ast.expr] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "HIDDEN_CASES":
+            if isinstance(node.ctx, ast.Store):
+                binds = True
+            else:
+                read = True
+        elif isinstance(node, ast.alias) and \
+                (node.asname or node.name.split(".")[0]) == "HIDDEN_CASES":
+            binds = True
+            read = True  # imported: the value lives elsewhere, not decidable here
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "HIDDEN_CASES" for t in node.targets):
+            values.append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) \
+                and node.target.id == "HIDDEN_CASES" and node.value is not None:
+            values.append(node.value)
+    if not binds:
+        return False, None
+    if any(isinstance(v, ast.List) and v.elts for v in values):
+        return True, True
+    if values and not read and all(isinstance(v, ast.List) and not v.elts for v in values):
+        return True, False
+    return True, None
+
+
 def check_hidden_cases(task_dir: Path, task_type: str, report: Report) -> None:
     path = task_dir / "tests" / "check_programmatic.py"
     if not path.is_file():
@@ -507,20 +648,28 @@ def check_hidden_cases(task_dir: Path, task_type: str, report: Report) -> None:
         report.fail("hidden_cases", f"tests/check_programmatic.py is not readable as UTF-8: {exc}; "
                     "re-save the file as UTF-8")
         return
-    if "HIDDEN_CASES" not in text:
+    binds, nonempty = _hidden_cases_binding(text)
+    if not binds:
         report.fail(
             "hidden_cases",
-            f"tests/check_programmatic.py has no HIDDEN_CASES list (required for {task_type}); "
+            f"tests/check_programmatic.py binds no HIDDEN_CASES list (required for {task_type}); "
             "add a non-empty HIDDEN_CASES list of held-out cases the agent cannot see",
         )
-    elif EMPTY_HIDDEN_CASES_RE.search(text):
+    elif nonempty is False:
         report.fail(
             "hidden_cases",
-            f"tests/check_programmatic.py HIDDEN_CASES is empty (required non-empty for {task_type}); "
-            "populate it with held-out cases so the grader is not trivially passable",
+            f"tests/check_programmatic.py binds HIDDEN_CASES to an empty list and never touches it "
+            f"again (required non-empty for {task_type}); populate it with held-out cases so the "
+            "grader is not trivially passable",
         )
-    else:
+    elif nonempty:
         report.passed("hidden_cases", "tests/check_programmatic.py defines non-empty HIDDEN_CASES")
+    else:
+        report.passed(
+            "hidden_cases",
+            "tests/check_programmatic.py binds HIDDEN_CASES (value not a list literal, so "
+            "non-emptiness is not statically decidable; the runtime gate owns it)",
+        )
 
 
 def check_required_files(task_dir: Path, spec: TypeSpec, task_type: str, report: Report) -> None:
@@ -597,17 +746,30 @@ def check_required_files(task_dir: Path, spec: TypeSpec, task_type: str, report:
         report.passed("files", f"solution figures: found {len(pngs)} figure(s)")
 
 
-def iter_task_files(task_dir: Path) -> list[Path]:
+def iter_task_files(task_dir: Path, *, skip_environment_data: bool = False) -> list[Path]:
     # eval/ holds committed baseline runs (agent output), not task-authored files.
+    #
+    # skip_environment_data is for the COMPILE and JSON sweeps only: environment/data/
+    # is task INPUT, not authored code, and some task types ship it broken BY DESIGN —
+    # an error_diagnosis task's broken_project has the syntax error the agent must fix,
+    # a parser-bug task ships malformed JSON on purpose. Sweeping it fails the task
+    # type's whole premise. Checks that legitimately look at data/ (PDF magic bytes,
+    # declared-file existence) must keep seeing it, hence a scoped opt-out here rather
+    # than an entry in the shared skip set.
     skip = {"__pycache__", ".git", "eval"}
-    return sorted(
-        p for p in task_dir.rglob("*")
-        if p.is_file() and not (skip & set(p.parts))
-    )
+    out: list[Path] = []
+    for p in sorted(task_dir.rglob("*")):
+        if not p.is_file() or skip & set(p.parts):
+            continue
+        if skip_environment_data and p.relative_to(task_dir).parts[:2] == ("environment", "data"):
+            continue
+        out.append(p)
+    return out
 
 
 def check_python_compiles(task_dir: Path, report: Report) -> None:
-    py_files = [p for p in iter_task_files(task_dir) if p.suffix == ".py"]
+    py_files = [p for p in iter_task_files(task_dir, skip_environment_data=True)
+                if p.suffix == ".py"]
     if not py_files:
         report.warn("python", "no .py files found under the task directory")
         return
@@ -626,7 +788,7 @@ def load_json(path: Path) -> Any:
 
 def check_json_parses(task_dir: Path, report: Report) -> dict[Path, Any]:
     parsed: dict[Path, Any] = {}
-    for path in iter_task_files(task_dir):
+    for path in iter_task_files(task_dir, skip_environment_data=True):
         if path.suffix != ".json":
             continue
         rel = path.relative_to(task_dir)
@@ -649,12 +811,19 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
         return
 
     n = len(rubrics)
-    if spec.rubric_min <= n <= spec.rubric_max:
-        report.passed("rubric", f"{n} criteria (allowed {spec.rubric_min}-{spec.rubric_max})")
-    else:
-        report.fail("rubric", f"tests/rubric.json has {n} criteria, expected "
-                    f"{spec.rubric_min}-{spec.rubric_max}; add or remove criteria to fit the range; "
+    if n < spec.rubric_min:
+        report.fail("rubric", f"tests/rubric.json has {n} criteria, fewer than the required "
+                    f"{spec.rubric_min}; add criteria to reach the floor; "
                     "see reference/rubric-writing.md")
+    elif n > spec.rubric_max:
+        # Advisory: the ceiling is a typical bound, not a structural one — a task
+        # can legitimately need more criteria, it just needs a reason a reviewer sees.
+        report.warn("rubric", f"tests/rubric.json has {n} criteria, above the typical ceiling of "
+                    f"{spec.rubric_max}; more is allowed but needs a reason — check for stacked or "
+                    "redundant criteria first; see reference/rubric-writing.md")
+    else:
+        report.passed("rubric", f"{n} criteria (floor {spec.rubric_min}, "
+                      f"typical ceiling {spec.rubric_max})")
 
     ids = [item.get("id") for item in rubrics if isinstance(item, dict)]
     if ids == list(range(1, n + 1)):
@@ -669,6 +838,8 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
     categories: set[str] = set()
     negative_found = False
     todo_items: list[str] = []
+    sg_total = 0
+    sg_missing_source: list[str] = []
     for i, item in enumerate(rubrics, start=1):
         if not isinstance(item, dict):
             missing_fields.append(f"item {i} is not an object")
@@ -684,9 +855,17 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
             categories.add(category)
         else:
             bad_categories.append(f"item {i} category={category!r}")
+        if category == "Source Grounding":
+            sg_total += 1
+            src = item.get("source")
+            if not (isinstance(src, str) and src.strip()):
+                sg_missing_source.append(f"item {i}")
         criterion = str(item.get("criterion", ""))
         description = str(item.get("description", ""))
-        if NEGATIVE_RE.search(criterion) or NEGATIVE_RE.search(description):
+        # criterion field ONLY: descriptions follow the "Award if ... Fail if ..."
+        # house style, so searching them matched nearly every ordinary criterion and
+        # the anti-gaming WARN could never fire
+        if NEGATIVE_RE.search(criterion):
             negative_found = True
         if "TODO:" in criterion or "TODO:" in description:
             todo_items.append(f"item {i}")
@@ -737,16 +916,23 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
                     "need at least 3; broaden the criteria across categories; "
                     "see reference/rubric-writing.md")
     if negative_found:
-        report.passed("rubric", "contains at least one negative criterion (Must NOT)")
+        report.passed("rubric", "contains at least one negative (anti-gaming) criterion")
     else:
-        report.fail("rubric", "tests/rubric.json has no negative criterion; add at least one "
-                    "criterion phrased with 'Must not' (an anti-gaming gate); "
+        report.warn("rubric", "no negative (anti-gaming) criterion detected; add at least one "
+                    "criterion that prohibits a failure mode (e.g. 'Must not include fabricated "
+                    "citations'), or ignore this if one exists in phrasing the detector misses; "
                     "see reference/rubric-writing.md")
     if todo_items:
         report.fail("rubric", "tests/rubric.json still has TODO: markers in criteria: "
                     + ", ".join(todo_items[:10]) + "; fill them in; see reference/rubric-writing.md")
     else:
         report.passed("rubric", "no TODO: markers in criteria")
+    if sg_missing_source:
+        report.warn("rubric", "Source Grounding criteria without a 'source' field: "
+                    + ", ".join(sg_missing_source[:10]) + "; each should name the source it is "
+                    "graded against; see reference/rubric-writing.md")
+    elif sg_total:
+        report.passed("rubric", f"all {sg_total} Source Grounding criteria carry a 'source'")
 
 
 def check_tags(toml_data: Optional[dict[str, Any]], report: Report) -> None:
@@ -772,20 +958,48 @@ def check_tags(toml_data: Optional[dict[str, Any]], report: Report) -> None:
         report.passed("labels", "at least one tag per taxonomy (COG/TOOL/DATA/INT/TSK)")
 
 
-_COPY_RE = re.compile(r"^\s*(?:COPY|ADD)\s+(.+?)\s*$", re.MULTILINE)
 # environment/ entries that are build orchestration, not container payload.
 DOCKER_BUILD_FILES = {"Dockerfile", ".dockerignore",
                       "docker-compose.yaml", "docker-compose.yml"}
 
 
-def _dockerfile_copy_sources(text: str) -> list[str]:
-    """Source operands of every COPY/ADD line (all tokens but the destination)."""
-    srcs: list[str] = []
-    for m in _COPY_RE.finditer(text):
-        toks = [t for t in m.group(1).split() if not t.startswith("--")]
-        if len(toks) >= 2:
-            srcs.extend(toks[:-1])
-    return srcs
+def _dockerfile_copies(text: str) -> list[tuple[list[str], str]]:
+    """[(sources, dest)] from COPY/ADD lines, ported from qceval context.dockerfile_copies
+    (glob-aware CI twin) and generalized to keep every source operand.
+
+    `COPY --from=<stage>` lines are skipped: they reference an earlier build stage, not
+    the build context, so resolving their sources under environment/ is meaningless.
+    Both the shell and JSON-array forms parse."""
+    out: list[tuple[list[str], str]] = []
+    for line in text.splitlines():
+        m = re.match(r"\s*(?:COPY|ADD)\s+(.+)", line, re.IGNORECASE)
+        if not m:
+            continue
+        body = m.group(1)
+        if re.search(r"--from=", body, re.IGNORECASE):
+            continue
+        if body.lstrip().startswith("["):
+            items = re.findall(r'"([^"]+)"', body)
+        else:
+            items = [p for p in body.split() if not p.startswith("--")]
+        if len(items) >= 2:
+            out.append((items[:-1], items[-1]))
+    return out
+
+
+def _copy_source_matches(root: Path, src: str) -> list[Path]:
+    """Build-context paths a COPY source operand resolves to. Docker COPY sources may
+    be Go filepath.Match globs (COPY data/*.csv ...), so resolve with glob first."""
+    rel = src.lstrip("./").rstrip("/")
+    if not rel:
+        return [root]
+    try:
+        hits = [p for p in root.glob(rel)]
+    except (ValueError, NotImplementedError):
+        hits = []  # absolute or otherwise non-relative pattern; fall through
+    if not hits and (root / rel).exists():
+        hits = [root / rel]
+    return hits
 
 
 def check_dockerfile(task_dir: Path, report: Report) -> None:
@@ -800,42 +1014,51 @@ def check_dockerfile(task_dir: Path, report: Report) -> None:
                     "re-save the file as UTF-8")
         return
 
-    copy_srcs = _dockerfile_copy_sources(text)
+    copies = _dockerfile_copies(text)
+    copy_srcs = [s for srcs, _dest in copies for s in srcs]
     copies_all = any(s in (".", "./") for s in copy_srcs)
     concrete = [s for s in copy_srcs
                 if s not in (".", "./") and not s.startswith(("http://", "https://", "$"))]
 
-    # Direction A: every COPY source must exist in the build context (environment/).
+    # Direction A: every COPY source must resolve in the build context (environment/),
+    # glob-aware — `COPY data/*.csv /x` is Docker-legal and resolves via glob, and
+    # --from= sources never reach here (skipped at parse time: not context paths).
     forward_ok = True
     for src in concrete:
-        rel = src.lstrip("./").rstrip("/")
-        if (env / rel).exists():
+        if _copy_source_matches(env, src):
             continue
         forward_ok = False
-        if (task_dir / rel).exists():
+        rel = src.lstrip("./").rstrip("/")
+        if _copy_source_matches(task_dir, src):
             continue  # one level too high; check_top_level_layout reports the move fix
         report.fail(
             "dockerfile",
-            f"environment/Dockerfile copies {src}, which does not exist at environment/{rel}; "
-            f"docker build will fail. Create environment/{rel} with the intended contents, or "
-            "remove the COPY line if it is not needed.",
+            f"environment/Dockerfile copies {src}, which matches nothing under environment/ "
+            f"(expected at environment/{rel}); docker build will fail. Create it with the "
+            "intended contents, or remove the COPY line if it is not needed.",
         )
 
-    # Direction B: every input in environment/ must be COPY'd, or it never reaches the container.
+    # Direction B, advisory: an environment/ entry no COPY reaches likely never gets into
+    # the container. WARN, not FAIL: exactness is impossible in this direction — an entry
+    # can reach the image through channels this static scan cannot see (a multi-stage
+    # build's earlier stage, RUN --mount=type=bind, an ADD-extracted archive).
     if not copies_all:
-        copied = {s.lstrip("./").rstrip("/") for s in concrete}
+        reached: set[Path] = set()
+        for src in concrete:
+            reached.update(_copy_source_matches(env, src))
         for entry in sorted(env.iterdir()):
             if entry.name in DOCKER_BUILD_FILES or entry.name in IGNORED_TOP_LEVEL:
                 continue
-            if entry.name in copied:
+            if any(entry == p or entry in p.parents or p in entry.parents for p in reached):
                 continue
             slash = "/" if entry.is_dir() else ""
             kind = "directory" if entry.is_dir() else "file"
-            report.fail(
+            report.warn(
                 "dockerfile",
                 f"environment/{entry.name}{slash} exists but no COPY line in environment/Dockerfile "
-                f"references it, so this {kind} never reaches the container. Add "
-                f"'COPY {entry.name}{slash} /home/agent/{entry.name}{slash}' or remove it.",
+                f"reaches it, so this {kind} likely never gets into the container. Add "
+                f"'COPY {entry.name}{slash} /home/agent/{entry.name}{slash}', or ignore this if it "
+                "reaches the image another way (multi-stage COPY --from, RUN --mount).",
             )
     if concrete and forward_ok:
         report.passed("dockerfile", "every COPY source resolves under environment/")
@@ -850,9 +1073,11 @@ STD_TOP_LEVEL = {
     "instruction.md", "task.toml", "README.md",   # files
     "environment", "solution", "tests", "eval",   # directories
 }
-# Local build/VCS junk that is never committed and is not the author's concern.
-IGNORED_TOP_LEVEL = {".DS_Store", ".git", ".gitignore", "__pycache__",
-                     ".pytest_cache", ".ipynb_checkpoints"}
+# Local build/VCS junk plus VCS policy files that are not the author's concern.
+# .gitattributes in particular is the FIX the line-endings check recommends
+# (*.sh text eol=lf), so the layout check must not flag it as a stray entry.
+IGNORED_TOP_LEVEL = {".DS_Store", ".git", ".gitignore", ".gitattributes",
+                     "__pycache__", ".pytest_cache", ".ipynb_checkpoints"}
 
 
 def check_top_level_layout(task_dir: Path, report: Report) -> None:
@@ -921,19 +1146,21 @@ def authored_files(task_dir: Path) -> list[Path]:
 
 
 def check_placeholders(task_dir: Path, report: Report) -> None:
+    vocab = template_placeholder_tokens()
     offenders: list[str] = []
     for path in authored_files(task_dir):
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        # Only unfilled template placeholders ({{UPPER_SNAKE}}), not Python
-        # str.format / f-string brace escaping ({{, {{value}}) in real code.
-        if PLACEHOLDER_RE.search(text):
-            offenders.append(str(path.relative_to(task_dir)))
+        # Exact-token match against the templates' own placeholder vocabulary, so
+        # brace escapes in real code ({{, f"$\mathrm{{CO2}}$") are never flagged.
+        found = sorted(tok for tok in vocab if tok in text)
+        if found:
+            offenders.append(f"{path.relative_to(task_dir)} ({', '.join(found[:4])})")
     if offenders:
-        report.fail("placeholders", "files still contain '{{...}}' template placeholders: "
-                    + ", ".join(offenders) + "; replace each placeholder with the real value")
+        report.fail("placeholders", "files still contain unfilled template placeholders: "
+                    + "; ".join(offenders) + "; replace each placeholder with the real value")
     else:
         report.passed("placeholders", "no '{{' template placeholders in authored files")
 
@@ -977,12 +1204,21 @@ def check_task_id_consistency(task_dir: Path, toml_data: Optional[dict[str, Any]
         detail = "; ".join(
             f"{mid} in {', '.join(sorted(files)[:3])}" for mid, files in list(others.items())[:5]
         )
-        report.fail("task_id", f"task.toml [metadata] task_id is {task_id!r} but other task id(s) "
-                    f"appear in authored files: {detail}; replace the stale id(s) with {task_id!r}")
+        # WARN, not FAIL: TASK_ID_RE describes a shape, and unrelated identifiers share
+        # it — a grant number like NSF-AST-2023-004 in the README prose matches. Whether
+        # a match is a stale id or a legitimate identifier is not decidable from the text.
+        report.warn("task_id", f"task.toml [metadata] task_id is {task_id!r} but other "
+                    f"task-id-shaped string(s) appear in authored files: {detail}. If one is a "
+                    f"stale id from migration, replace it with {task_id!r}; an unrelated "
+                    "identifier (a grant number, an instrument code) is fine as is")
     else:
         report.passed("task_id", f"task_id {task_id!r} is consistent across authored files")
 
 
+# Name-based heuristic, advisory only (WARN): these substrings usually mean a
+# wall-clock value, but deterministic science legitimately uses every one of them
+# (event_timestamp, epoch, runtime_complexity, elapsed_proper_time), so a name can
+# never be a FAIL verdict. The runtime determinism gate owns the real property.
 _NONREPRODUCIBLE_FIELD_RE = re.compile(
     r"(runtime|elapsed|wall[_-]?clock|walltime|perf[_-]?counter|cpu[_-]?time"
     r"|\blatency\b|timestamp|datetime|\bepoch\b)", re.IGNORECASE,
@@ -1002,8 +1238,14 @@ def _collect_keys(obj: Any, out: set[str]) -> None:
 def check_answer_reproducible(
     task_dir: Path, toml_data: Optional[dict[str, Any]], parsed: dict[Path, Any], report: Report
 ) -> None:
-    """answer.json must not carry non-reproducible fields (wall-clock timings, timestamps).
-    They never match across runs, so grading them is non-deterministic."""
+    """Advisory: field NAMES that usually mean wall-clock values (timings, timestamps).
+
+    A name is not a verdict: `event_timestamp` is a deterministic seismic arrival,
+    `epoch` a J2000 astronomy epoch, `runtime_complexity` an asymptotic bound,
+    `elapsed_proper_time` a relativity observable — all reproducible science that
+    this pattern matches. So this only WARNs. The real check is the runtime
+    determinism gate, which runs solve.py twice and compares the answer.json
+    outputs; an actual wall-clock field fails it with a true error."""
     keys: set[str] = set()
     if toml_data is not None:
         schema = (toml_data.get("expected_output") or {}).get("schema") or {}
@@ -1012,11 +1254,14 @@ def check_answer_reproducible(
     _collect_keys(parsed.get(task_dir / "solution" / "answer.json"), keys)
     bad = sorted(k for k in keys if _NONREPRODUCIBLE_FIELD_RE.search(k))
     if bad:
-        report.fail(
+        report.warn(
             "reproducibility",
-            "answer.json declares non-reproducible field(s): " + ", ".join(bad) + ". Wall-clock "
-            "timings/timestamps never reproduce across runs and cannot be graded deterministically; "
-            "move them to solution/report.md and keep answer.json to reproducible results.",
+            "answer.json field name(s) suggest wall-clock values: " + ", ".join(bad) + ". If they "
+            "are actual runtimes/timestamps they never reproduce across runs — every agent fails "
+            "the comparison — so move them to solution/report.md. If they are deterministic "
+            "science (an event arrival time, a reference epoch, a complexity bound), ignore this: "
+            "the runtime determinism gate (solve.py run twice, answer.json compared) is the real "
+            "check.",
         )
     else:
         report.passed("reproducibility", "answer.json has no wall-clock timing / timestamp fields")
@@ -1025,25 +1270,28 @@ def check_answer_reproducible(
 def check_schema_consistency(
     task_dir: Path, toml_data: Optional[dict[str, Any]], parsed: dict[Path, Any], report: Report
 ) -> None:
-    """Warn on off-template [expected_output.schema] keys and on answer_json_keys that
-    do not match solution/answer.json's top-level keys."""
+    """FAIL when answer_json_keys do not match solution/answer.json's top-level keys.
+
+    Off-template [expected_output.schema] keys are NOT re-checked here: the exact
+    key-set check in check_task_toml_schema (present - approved) already reports every
+    stray key under expected_output.schema, so a second branch was pure redundancy."""
     if toml_data is None:
         return
     eo = toml_data.get("expected_output")
     schema = eo.get("schema") if isinstance(eo, dict) else None
     if not isinstance(schema, dict):
         return
-    allowed = {"answer_json_keys", "code_files", "figures", "report_sections"}
-    extra = [k for k in schema if k not in allowed]
-    if extra:
+    keys = schema.get("answer_json_keys")
+    ans_path = task_dir / "solution" / "answer.json"
+    ans = parsed.get(ans_path)
+    # Non-empty answer_json_keys promise a golden answer.json; without the file the
+    # key-match below silently skipped and the missing golden went unreported.
+    if isinstance(keys, list) and keys and not ans_path.is_file():
         report.fail(
             "schema",
-            "off-template [expected_output.schema] keys (the schema defines only "
-            "answer_json_keys/code_files/figures/report_sections): " + ", ".join(sorted(extra))
-            + "; remove the off-template key(s)",
+            "[expected_output.schema] answer_json_keys is non-empty but solution/answer.json "
+            "does not exist; ship the golden answer.json those keys describe",
         )
-    keys = schema.get("answer_json_keys")
-    ans = parsed.get(task_dir / "solution" / "answer.json")
     if isinstance(keys, list) and isinstance(ans, dict):
         declared = {k for k in keys if isinstance(k, str)}
         actual = set(ans.keys())
@@ -1203,11 +1451,12 @@ def _hidden_cases_region(text: str) -> str:
 # with a setup_error. Exiting nonzero on an imperfect score therefore discards every
 # legitimate partial score (an honest 0.0 included).
 #
-# Detected with the AST, conservatively: we flag an exit/return whose VALUE is derived
-# from a score-like name, and never a bare `sys.exit(1)` in an error path — graders are
-# explicitly allowed to exit nonzero when the checker itself cannot run, so flagging that
-# would push authors to delete correct defensive code. False negatives here are caught at
-# runtime by the grader_robustness layer, which runs both graders on empty input.
+# Detected with the AST plus a NAME heuristic, so it can only ever WARN: whether an
+# identifier holds a score is guessed from its spelling, and the guess misfires on the
+# explicitly-allowed defensive pattern `if total_cases == 0: sys.exit(2)` ("total"
+# matches, but that exit means the CHECKER could not run, which is correct). The real
+# property is proven at runtime by the grader_robustness layer, which runs both graders
+# on empty input and requires exit 0.
 _SCORE_NAME_RE = re.compile(r"score|reward|frac|ratio|pass(?:ed|_rate)?|total|points", re.I)
 
 
@@ -1271,21 +1520,25 @@ def check_graders_exit_zero(task_dir: Path, report: Report) -> None:
         if _score_conditional_exit(tree):
             offenders.append(name)
     if offenders:
-        report.fail(
+        report.warn(
             "grader_exit_code",
             ", ".join(offenders)
-            + " exit(s) nonzero when the submission scores below full marks — test.sh reads a nonzero "
-            "exit as a HARNESS failure and overwrites the real score with a setup_error, so every "
-            "legitimate partial score (an honest 0.0 included) is discarded. The score belongs in the "
-            "result JSON; exit nonzero only if the checker itself could not run.",
+            + " look(s) like exiting nonzero because the submission scored badly — test.sh reads a "
+            "nonzero exit as a HARNESS failure and overwrites the real score with a setup_error, so "
+            "every legitimate partial score (an honest 0.0 included) would be discarded. The score "
+            "belongs in the result JSON; exit nonzero only if the checker itself could not run. If "
+            "this exit IS such a defensive cannot-run path (e.g. `if total_cases == 0: sys.exit(2)`), "
+            "it is correct and this warning is a name-heuristic misfire; the runtime "
+            "grader_robustness gate proves the real property.",
         )
     else:
         report.passed("grader_exit_code", "graders do not exit nonzero on a low score")
 
 
 def check_hidden_cases_held_out(task_dir: Path, report: Report) -> None:
-    """No high-precision float literal from the HIDDEN_CASES assignment may appear
-    verbatim in instruction.md: hidden inputs must differ from every prompt example."""
+    """Advisory: a high-precision float from the HIDDEN_CASES assignment appearing
+    verbatim in instruction.md usually means a hidden input leaked into the prompt —
+    but a shared physical constant is legitimate in both, so this never FAILs."""
     cp = task_dir / "tests" / "check_programmatic.py"
     instruction = task_dir / "instruction.md"
     if not cp.is_file() or not instruction.is_file():
@@ -1295,19 +1548,22 @@ def check_hidden_cases_held_out(task_dir: Path, report: Report) -> None:
         instr = instruction.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         return  # encoding failures are reported by the dedicated checks
-    if "HIDDEN_CASES" not in text:
-        return  # presence/non-emptiness is check_hidden_cases' job
     region = _hidden_cases_region(text)
     if not region:
-        return
+        return  # presence/non-emptiness is check_hidden_cases' job (AST there too)
     literals = sorted(set(_HELD_OUT_FLOAT_RE.findall(region)))
     leaked = [v for v in literals if v in instr]
     if leaked:
-        report.fail(
+        # WARN, not FAIL: a float shared by the instruction and a hidden case is not
+        # necessarily a leaked held-out input — a physical constant (6.62607015e-34)
+        # legitimately appears in both. Only the author can tell a constant from a case.
+        report.warn(
             "hidden_cases",
             "hidden case value(s) " + ", ".join(leaked[:5])
             + (f" (+{len(leaked) - 5} more)" if len(leaked) > 5 else "")
-            + " appear in instruction.md — hidden inputs must differ from every prompt example",
+            + " appear verbatim in instruction.md. If a value is a held-out INPUT, change it — "
+            "hidden inputs must differ from every prompt example; if it is a shared physical "
+            "constant, this is fine as is",
         )
     else:
         report.passed(
@@ -1315,6 +1571,229 @@ def check_hidden_cases_held_out(task_dir: Path, report: Report) -> None:
             f"no HIDDEN_CASES float literal appears verbatim in instruction.md "
             f"({len(literals)} literal(s) checked)",
         )
+
+
+def _has_crlf(p: Path) -> bool:
+    """Read in bounded chunks; stop at the first CR (don't slurp huge files).
+    Ported from qceval static.line_endings, CI's blocking twin."""
+    try:
+        with p.open("rb") as fh:
+            while chunk := fh.read(65536):
+                if b"\r" in chunk:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def check_line_endings(task_dir: Path, report: Report) -> None:
+    """No CRLF in shell scripts, Dockerfiles, or patch payloads: a \\r at the end of a
+    shebang execs "sh\\r", a patch hunk with \\r fails to apply. Exact — a byte either
+    is 0x0d or is not."""
+    targets = [p for p in iter_task_files(task_dir)
+               if p.suffix in (".sh", ".patch") or p.name == "Dockerfile"]
+    bad = [str(p.relative_to(task_dir)) for p in targets if _has_crlf(p)]
+    if bad:
+        report.fail(
+            "line_endings",
+            "CRLF line endings in: " + ", ".join(bad[:5])
+            + (f" (+{len(bad) - 5} more)" if len(bad) > 5 else "")
+            + "; normalize to LF (dos2unix, or .gitattributes '*.sh text eol=lf') — a "
+            "carriage return in a shebang or a patch hunk breaks it at run time",
+        )
+    elif targets:
+        report.passed("line_endings", f"no CRLF in {len(targets)} .sh/.patch/Dockerfile file(s)")
+
+
+# Paths the harness bind-mounts into the containers, so a COPY destination under any of
+# them is silently shadowed at run time. Values from qceval's
+# projects/scicode/manifest.toml mount_paths (results/tests/solution). The data mount
+# (/home/agent/data) is deliberately absent: COPYing environment/data/ into it is the
+# intended delivery path.
+_HARNESS_MOUNTS = ("/home/agent/results", "/tests", "/home/agent/solution")
+
+
+def check_mount_shadow(task_dir: Path, report: Report) -> None:
+    """Ported from qceval static.environment_static's no_mount_shadow."""
+    path = task_dir / "environment" / "Dockerfile"
+    if not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return  # check_dockerfile reports the encoding failure
+    shadowed = []
+    for _srcs, dest in _dockerfile_copies(text):
+        d = dest.rstrip("/")
+        if any(d == m or d.startswith(m + "/") for m in _HARNESS_MOUNTS):
+            shadowed.append(dest)
+    if shadowed:
+        report.fail(
+            "mount_shadow",
+            "environment/Dockerfile COPYs into harness-mounted path(s): " + ", ".join(shadowed)
+            + ". The harness bind-mounts " + ", ".join(_HARNESS_MOUNTS) + " over the image at "
+            "run time, so anything COPY'd there is invisible; deliver files elsewhere "
+            "(agent inputs belong in /home/agent/data via COPY data/).",
+        )
+    else:
+        report.passed("mount_shadow", "no COPY destination under a harness mount")
+
+
+def check_path_lengths(task_dir: Path, report: Report) -> None:
+    """Ported from qceval static.asset_integrity: 240 leaves headroom under common
+    255-byte filesystem and archiver limits."""
+    too_long = [str(p) for p in iter_task_files(task_dir) if len(str(p)) > 240]
+    if too_long:
+        report.fail(
+            "path_lengths",
+            f"{len(too_long)} path(s) exceed 240 characters (first: {too_long[0]}); "
+            "shorten the file or directory names",
+        )
+    else:
+        report.passed("path_lengths", "all file paths are within 240 characters")
+
+
+# Canonical vocabularies from the type specs (reference/task-types/*.md). These copies
+# are THE definitions: qceval's (projects/scicode/layers/tasktype.py _BUG_TYPES /
+# _VERDICT_VOCAB) are being retired in favour of these.
+_BUG_TYPES = frozenset({
+    "indexing", "orientation", "unit_conversion", "statistical_formula", "parser",
+    "sparse_access", "numerical_stability", "data_alignment", "other"})
+_VERDICT_VOCAB = frozenset({
+    "supported", "not_supported", "inconclusive", "partially_supported"})
+
+
+def check_answer_enums(
+    task_dir: Path, task_type: str, parsed: dict[Path, Any], report: Report
+) -> None:
+    """Golden answer.json enum fields must use the controlled vocabulary of their task
+    type. Exact: membership of a JSON value in a spec-defined enum."""
+    ans = parsed.get(task_dir / "solution" / "answer.json")
+    if not isinstance(ans, dict):
+        return
+    if task_type == "error_diagnosis" and "bug_type" in ans:
+        bt = ans["bug_type"]
+        if bt in _BUG_TYPES:
+            report.passed("answer_enums", f"bug_type {bt!r} is in the canonical vocabulary")
+        else:
+            report.fail("answer_enums", f"solution/answer.json bug_type is {bt!r}; set it to one "
+                        f"of {sorted(_BUG_TYPES)} (the canonical error_diagnosis vocabulary)")
+    if task_type == "hypothesis_validation" and "hypothesis_verdict" in ans:
+        v = ans["hypothesis_verdict"]
+        if v in _VERDICT_VOCAB:
+            report.passed("answer_enums", f"hypothesis_verdict {v!r} is in the canonical vocabulary")
+        else:
+            report.fail("answer_enums", f"solution/answer.json hypothesis_verdict is {v!r}; set it "
+                        f"to one of {sorted(_VERDICT_VOCAB)} (the canonical vocabulary)")
+
+
+# Spec basis: reference/task-types/literature-synthesis.md (3-10 source papers).
+_MIN_SOURCE_PDFS = 3
+_MAX_SOURCE_PDFS = 10
+
+
+def check_source_pdf_count(task_dir: Path, task_type: str, report: Report) -> None:
+    """literature_synthesis needs several papers for real cross-source pressure.
+    Recursive: the spec fixes the COUNT of source papers, not the directory layout,
+    so environment/data/papers/*.pdf is legitimate. The floor FAILs; the ceiling
+    only WARNs — too many papers dilutes synthesis depth, but that is a review
+    call, not a structural error."""
+    if task_type != "literature_synthesis":
+        return
+    data_dir = task_dir / "environment" / "data"
+    pdfs = sorted(p for p in data_dir.rglob("*.pdf") if p.is_file()) if data_dir.is_dir() else []
+    if len(pdfs) < _MIN_SOURCE_PDFS:
+        report.fail("source_pdfs", f"literature_synthesis ships {len(pdfs)} PDF(s) under "
+                    f"environment/data/ but needs at least {_MIN_SOURCE_PDFS}; with fewer "
+                    "papers the task reduces to retrieval, not synthesis")
+    elif len(pdfs) > _MAX_SOURCE_PDFS:
+        report.warn("source_pdfs", f"literature_synthesis ships {len(pdfs)} PDF(s) under "
+                    f"environment/data/; the spec corpus is {_MIN_SOURCE_PDFS}-"
+                    f"{_MAX_SOURCE_PDFS} papers — trim the corpus, or keep it only if every "
+                    "paper carries synthesis weight")
+    else:
+        report.passed("source_pdfs", f"{len(pdfs)} source PDF(s) under environment/data/ "
+                      f"(spec corpus {_MIN_SOURCE_PDFS}-{_MAX_SOURCE_PDFS})")
+
+
+def check_judge_config(task_dir: Path, parsed: dict[Path, Any], report: Report) -> None:
+    """tests/judge_config.json shape: llm_judge.py indexes these fields directly, so a
+    shape violation crashes the judge (and the 0.70-weight component silently scores 0).
+    Shape only — the VALUES (paths, tags, prose) are the author's."""
+    path = task_dir / "tests" / "judge_config.json"
+    data = parsed.get(path)
+    if data is None:
+        return  # absence and parse failures are reported by the dedicated checks
+    problems: list[str] = []
+    if not isinstance(data, dict):
+        problems.append("top level must be a JSON object")
+    else:
+        tc = data.get("task_context")
+        if not (isinstance(tc, str) and tc.strip()):
+            problems.append("task_context must be a non-empty string")
+        td = data.get("text_deliverables")
+        if not isinstance(td, list):
+            problems.append("text_deliverables must be a list")
+        else:
+            for i, entry in enumerate(td):
+                if not isinstance(entry, dict):
+                    problems.append(f"text_deliverables[{i}] must be an object")
+                    continue
+                if not (isinstance(entry.get("tag"), str) and entry.get("tag")):
+                    problems.append(f"text_deliverables[{i}] needs a non-empty 'tag' string")
+                if not (isinstance(entry.get("path"), str) or isinstance(entry.get("code_dir"), str)):
+                    problems.append(f"text_deliverables[{i}] needs a 'path' or 'code_dir' string")
+        if "figure_files" in data and not isinstance(data["figure_files"], list):
+            problems.append("figure_files must be a list when present")
+    if problems:
+        report.fail("judge_config", "tests/judge_config.json shape violation(s): "
+                    + "; ".join(problems[:5]) + "; llm_judge.py indexes these fields directly "
+                    "and crashes on the wrong shape")
+    else:
+        report.passed("judge_config", "tests/judge_config.json has the shape llm_judge.py expects")
+
+
+def check_declared_files_exist(task_dir: Path, toml_data: dict[str, Any], report: Report) -> None:
+    """Every file task.toml declares must exist: [reference_solution] paths (task-root
+    relative) and [input_data] files[].name entries (under environment/data/; a name may
+    be a glob like "P*.pdf" covering a paper corpus, so match glob-aware)."""
+    problems: list[str] = []
+    ref = toml_data.get("reference_solution")
+    if isinstance(ref, dict):
+        declared = [v for k in ("script", "golden_answer_json")
+                    if isinstance(v := ref.get(k), str) and v]
+        figs = ref.get("figures")
+        if isinstance(figs, list):
+            declared.extend(v for v in figs if isinstance(v, str) and v)
+        for rel in declared:
+            if not (task_dir / rel).is_file():
+                problems.append(f"[reference_solution] declares {rel} but the file does not exist")
+    data_dir = task_dir / "environment" / "data"
+    files = (toml_data.get("input_data") or {}).get("files")
+    if isinstance(files, list):
+        basenames = ({p.name for p in data_dir.rglob("*") if p.is_file()}
+                     if data_dir.is_dir() else set())
+        for i, entry in enumerate(files):
+            if not isinstance(entry, dict):
+                continue  # shape is checked by check_task_toml_schema
+            name = entry.get("name")
+            if not (isinstance(name, str) and name):
+                continue
+            try:
+                hits = list(data_dir.glob(name)) if data_dir.is_dir() else []
+            except (ValueError, NotImplementedError):
+                hits = []
+            if hits or any(fnmatch.fnmatch(b, name) for b in basenames):
+                continue
+            problems.append(f"[input_data] files[{i}] names {name!r}, which matches nothing "
+                            "under environment/data/")
+    if problems:
+        report.fail("declared_files", "; ".join(problems[:5])
+                    + (f" (+{len(problems) - 5} more)" if len(problems) > 5 else "")
+                    + "; every declared file must ship, or the declaration must go")
+    else:
+        report.passed("declared_files", "all [reference_solution] and [input_data] file "
+                      "declarations resolve to shipped files")
 
 
 _MARKER = {"PASS": "✓", "WARN": "!", "FAIL": "✗"}
@@ -1382,7 +1861,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         check_rubric(task_dir, spec, parsed, report)
         check_tags(toml_data, report)
         if toml_data is not None:
-            check_task_toml_schema(toml_data, task_type, report)
+            check_task_toml_schema(toml_data, task_type, report, task_dir)
             check_task_id_consistency(task_dir, toml_data, report)
             check_schema_consistency(task_dir, toml_data, parsed, report)
             check_answer_reproducible(task_dir, toml_data, parsed, report)
@@ -1396,6 +1875,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         check_pdf_validity(task_dir, report)
         check_hidden_cases_held_out(task_dir, report)
         check_graders_exit_zero(task_dir, report)
+        check_line_endings(task_dir, report)
+        check_mount_shadow(task_dir, report)
+        check_path_lengths(task_dir, report)
+        check_answer_enums(task_dir, task_type, parsed, report)
+        check_source_pdf_count(task_dir, task_type, report)
+        check_judge_config(task_dir, parsed, report)
+        if toml_data is not None:
+            check_declared_files_exist(task_dir, toml_data, report)
 
     exit_code = 1 if report.has_fail else 0
     if args.json:

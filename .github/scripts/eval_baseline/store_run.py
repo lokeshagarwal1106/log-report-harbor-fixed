@@ -247,6 +247,12 @@ def main() -> int:
 
     # ---- 4. meta.json ----
 
+    # Fingerprint of the grading-relevant task content AT RUN TIME. The report
+    # renderer recomputes it; a mismatch marks this cell STALE (task changed since
+    # the run) so it cannot certify the current task's difficulty.
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from task_fingerprint import task_fingerprint
+
     meta = {
         "task": task_dir.name,
         "model": args.model,
@@ -255,6 +261,7 @@ def main() -> int:
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "exit_code": args.exit_code,
         "final_reward": reward_payload.get("final_reward"),
+        "task_fingerprint": task_fingerprint(task_dir),
         "found": found,
     }
     (out_root / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")

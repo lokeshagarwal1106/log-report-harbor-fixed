@@ -63,7 +63,6 @@ Two design rules the layers follow:
       adapter.py           # project hooks (classify_source_type, mutate_solution)
       layers/              # THE CHECKS (one module per group)
         static.py          #   file/leak/env/solution static checks
-        tasktype.py        #   per-task-type static checks (one layer per type)
         scicode_checks.py  #   scicode environment check
         llm_judges.py      #   LLM judge layers
         execution.py       #   docker + harness layers (build, oracle, determinism)
@@ -229,7 +228,7 @@ decorate it with `@layer(phase="static")`, return via `check`/`checks`. It auto-
 on import. No engine change.
 
 ### Add a per-task-type check
-Add it to `layers/tasktype.py` with a `task_types` scope:
+Scope any layer with `task_types`:
 
 ```python
 @layer(phase="static", blocking=True, task_types={"code_generation"})
@@ -237,7 +236,10 @@ def code_generation_extra(ctx: Context) -> LayerResult:
     ...
 ```
 
-It runs only for that type and is `SKIPPED` for the rest.
+It runs only for that type and is `SKIPPED` for the rest. Before adding one, check it is
+not already a presence/enum/count fact validate_task.py enforces (skill_validator re-runs
+that in CI) or a semantic question an LLM judge already owns — the old tasktype.py module
+was deleted because every check in it was one of those.
 
 ### Add or change an LLM judge
 1. Drop a prompt at `projects/scicode/prompts/<area>/<name>.md` that returns the dimension JSON.
@@ -266,10 +268,9 @@ Optional project hooks the engine calls if present:
 | Key | Used by | Meaning |
 |-----|---------|---------|
 | `layer_modules` | engine | modules to import so their layers register |
-| `secret_files` | answer_leak_scan, mount_completeness | globs that must never reach the agent |
+| `secret_files` | answer_leak_scan | globs that must never reach the agent |
 | `mount_paths` | leak/mount/docker layers | container paths for data/results/tests/solution |
 | `base_images` (extra) | scicode_environment | allowlisted Dockerfile bases |
-| `figures_expected` / `figures_soft_max` (extra) | golden_figures_present | advisory: types that warn if the golden has no figures; soft cap above which any task warns |
 | `golden_min_reward` / `broken_max_reward` (extra) | oracle_bidirectional | the golden must score >= 0.9; a no-op solution <= 0.3 |
 | `attribution_terms` | provenance_scrub | harness author tells to flag. Only tokens that CANNOT occur in science prose: a generic word flags a legitimate task (`terminus` is a Harbor agent name *and* ordinary biology/geoscience vocabulary — "the amino terminus", "glacier terminus" — so it was removed). |
 | `calibration_band` | calibration_band | one-sided ceiling on mean reward (e.g. [_, 0.5]); a task is a keeper if any model's mean is below the upper bound, rejected as too easy only when every model is at/above it. Lower bound unused (no too-hard floor). |
@@ -277,8 +278,8 @@ Optional project hooks the engine calls if present:
 | `canonical_test_sh` | oracle | a test.sh to inject before running the verifier |
 
 `_KNOWN` manifest fields are derived from the dataclass; anything else in the TOML lands in
-`manifest.extra` (that is where `base_images`, `build_archs`, `figures_expected`,
-`figures_soft_max`, `golden_min_reward`, `broken_max_reward` live).
+`manifest.extra` (that is where `base_images`, `build_archs`, `golden_min_reward`,
+`broken_max_reward` live).
 
 **Removed as dead** — declared but read by nothing. Do not re-add one without a layer that
 consumes it:

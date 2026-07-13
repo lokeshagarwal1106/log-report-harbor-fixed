@@ -68,8 +68,7 @@ broken_max_reward = 0.3
 # is a runtime property and is proved at runtime: test.sh runs llm_judge.py inside this
 # image during oracle_bidirectional, which reads the verifier's setup_errors and names a
 # missing package or key precisely.
-# Figures are advisory, never blocking (see the golden_figures layer). The two
-# types whose specs expect evidence figures warn if the golden ships none; any
-# task warns if it ships more than figures_soft_max (specs put figures at 1-3).
-figures_expected = ["hypothesis_validation", "literature_synthesis"]
-figures_soft_max = 3
+# REMOVED: figures_expected / figures_soft_max. They fed only the golden_figures_present
+# layer, which duplicated validate_task.py's per-type png_min/png_max bounds (TypeSpec) —
+# and validate_task.py's bounds are the stricter, per-type ones. skill_validator re-runs
+# that validator in CI, so the figure policy is enforced in exactly one place.

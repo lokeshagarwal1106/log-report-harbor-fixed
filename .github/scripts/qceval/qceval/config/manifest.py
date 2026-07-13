@@ -53,9 +53,11 @@ class Manifest:
     # canonical test.sh injected before the oracle runs the verifier; when None,
     # the task's own tests/test.sh is used.
     canonical_test_sh: str | None = None
-    attribution_terms: list[str] = field(default_factory=lambda: [
-        "opus", "gemini", "claude", "anthropic", "terminus", "atif.ai", "gpt-",
-    ])
+    # Empty by default: an attribution term is a project policy, not an engine one.
+    # The old default list was prose words (opus, gemini, claude, anthropic, terminus,
+    # gpt-) documented to flag correct science; a project that wants scanning opts in
+    # via its manifest.toml (scicode ships only literal harness markers).
+    attribution_terms: list[str] = field(default_factory=list)
     # free-form extras a project may add
     extra: dict[str, Any] = field(default_factory=dict)
 

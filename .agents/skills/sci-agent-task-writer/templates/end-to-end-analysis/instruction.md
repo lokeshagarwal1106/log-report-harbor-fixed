@@ -1,6 +1,6 @@
 <!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the Execution mode and File-writing
-preamble blockquote intact verbatim. Delete every other HTML comment before
+generated; you write this file). Keep the standard Execution mode and
+File-writing preamble blockquote. Delete every other HTML comment before
 submitting.
 Rules: a concrete scientific question, full schema documentation, name method
 families not every command, no step-by-step recipe that solves the task, no

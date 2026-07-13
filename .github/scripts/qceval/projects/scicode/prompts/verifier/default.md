@@ -12,7 +12,7 @@ You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<task_toml>` — task metadata including `[metadata].level`, `[eval_config]` tolerances, `[expected_output]` schema declarations
 - `<golden_report>` — the golden report (solution/report.md): the expert's writeup and reasoning (ground truth)
 - `<answer_json>` — concrete golden output the verifier should accept
-- `<tests>` — the bespoke graders `check_programmatic.py` and `check_structural.py` (each truncated to its first 8000 chars)
+- `<tests>` — the bespoke graders `check_programmatic.py` and `check_structural.py` (each truncated to its first 50,000 chars)
 - `<rubric>` — `tests/rubric.json`, the criteria the LLM-judge step scores
 
 **Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
@@ -32,6 +32,13 @@ Each scored 1–10 in bands at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** 
 
 ### A. Coverage of Required Outputs  *(critical)*
 Every required deliverable in `instruction.md` (and `task.toml [expected_output]`) has at least one verifier check.
+
+**A is an EXISTENCE test, and nothing more.** The only question is: for each required deliverable, does *some* check touch it? A check that exists but is shallow, weak, or gameable **scores A at 8-10** — it exists. Its weakness is a real finding, but it is **not** an A finding:
+- the check can be passed by a substantively wrong submission (fabricated logs, an artifact checked only for existence or size, evidence the agent could author itself) → that is **I. Discriminating Power**;
+- the check gates on something the instruction never demanded → that is **D**;
+- the tolerance is wrong → that is **C**.
+
+Score A at 5 or below **only** when you can name a required deliverable with **no check at all**. Because A is critical, misfiling a weak-check finding here turns a "tighten this grader" note into a blocking REJECT of a task whose science is verified. If a deliverable is checked at all, A is satisfied — say so, score it 8-10, and take the weakness to I.
 
 **Scope — what the deterministic graders are responsible for.** `check_structural.py` checks SHAPE (declared files exist, are valid non-empty artifacts, schema keys present with the right types, report sections present); `check_programmatic.py` checks SCIENCE (declared values, within stated tolerances). For figures, that means the deterministic graders own existence + validity (decodable image, plausible dimensions) and any *numeric* figure content the task declares (e.g. a `figure_data` block in answer.json). They do NOT own visual semantics — axis labels, titles, legends, colorbars, log scales, plotted-curve appearance. Those are graded by the rubric's vision-capable judge. Do NOT mark A down because the deterministic grader fails to OCR an axis label or verify a colorbar; that is the rubric's job and asking for it here would push authors to write unreasonable checks. (Same for report *prose quality* — the graders check required sections exist; the rubric judges what they say.)
 
@@ -93,6 +100,13 @@ Numeric checks use seeded RNGs where applicable, fixed-precision comparisons wit
 
 ### I. Discriminating Power
 A substantively wrong submission (wrong methods, wrong numerical magnitudes, missing analysis) fails the verifier. A correct-but-stylistically-different submission passes.
+
+**Three defects belong here. They are the most common way a grader looks rigorous while checking nothing:**
+- **Keyword/substring scoring.** A score decided by `"--quiet" in text`, a regex over the report, or a marker looked up in concatenated text is not verification — a comment or docstring satisfies it just as well as a real invocation. Structural verification (parse the JSON/DIMACS, import and call the code, run the checker's own solver) or it does not count.
+- **Agent-authored files read as proof of agent behaviour.** Everything under `results/` is written by the agent and can be fabricated by it. A `.log` checked only for non-emptiness, a script checked only for existence or byte count, a `{"status": "UNSAT"}` the agent typed — none of these show a tool ran. An artifact's *content* may be verified mathematically (does the witness satisfy the CNF? does the checker's own solver refute it?); it may never be read as a record of *what happened*.
+- **A deterministic grader that opens the trajectory at all.** Process belongs to the rubric judge, which already receives the trajectory via `judge_config.json`. A checker that parses it is no longer outcome-based (a different valid route to the correct result fails) and is model-unfair (agents emit different tool-call shapes), which corrupts the calibration. Flag any `find_trajectory`/trajectory read in `check_programmatic.py` or `check_structural.py`.
+
+All three cap I at 5 or below: a submission that fabricates the artifacts and never runs the tools passes such checks. Report them under **I** — the deliverable *is* checked, so A stays 8-10 (see A).
 - 10: Clear separation. Wrong-answer submissions fail; correct ones pass even when formatting varies.
 - 8: Strong discrimination; edge cases exist.
 - 7: Reasonable discrimination; some wrong submissions could pass via lucky numeric coincidence.
@@ -114,6 +128,10 @@ Every field name, key, file path, regex pattern in the checks corresponds to an 
 Return ONLY a single JSON object, no markdown, no prose.
 
 **Rationale discipline (every dimension):** lead with the single most important concrete defect — name the file and what the grader assumes vs what the instruction/task.toml declares — then the fix. Address ONLY this dimension: an unchecked required output is dimension A, a loose/weak check is D or I — do not fold those into another dimension (e.g. anchoring). State definite findings — no hedging words ("somewhat", "arguably", "plausibly", "borderline", "not entirely"). Ground each point in a specific file/line; if a dimension genuinely has no defect, say what makes it clearly satisfied (cite the specific check or line) and score it 8-10 — do not manufacture a criticism to fill the field.
+
+**Substantiate every finding by quotation.** A score below 8 must quote the code it indicts — the actual expression, verbatim, from the file you are reading (e.g. `pipeline.exists() and pipeline.stat().st_size > 500`). A finding no reader can check against the source in ten seconds is worthless: it costs a human a full read of the grader to discover it was wrong.
+
+This binds hardest on **negative claims** — "it never executes the pipeline", "nothing verifies the invocation", "the only check is existence". A negative claim asserts the absence of code, so quoting is impossible; instead **name the whole surface you inspected and what you searched it for**, e.g. "check_programmatic.py defines eight `score_*` functions; none calls `subprocess`, `runpy`, or `exec`". If you did not inspect the whole file, do not make the negative claim — a check you failed to read is not a check that is missing, and asserting otherwise blocks a sound task. Where a function you are indicting delegates elsewhere (`check_parameter_correctness(...)`, a helper, an import), read the callee before judging the caller: a strong check one level down is the single most common thing a shallow read gets wrong.
 
 {"dimensions": [
   {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<lead with the concrete defect + fix>"}

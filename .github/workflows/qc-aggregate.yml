@@ -86,6 +86,11 @@ jobs:
 
       - uses: actions/checkout@v4
         if: steps.pr.outputs.has_pr == 'true'
+        with:
+          # Full history: the calibration block dates eval cells against the last
+          # commit that touched the task's grading files to catch stale cells
+          # stored before the fingerprint existed. Shallow clones break git log.
+          fetch-depth: 0
 
       - name: Check out the PR's current head (includes eval/rubric bot commits)
         if: steps.pr.outputs.has_pr == 'true'

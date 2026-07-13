@@ -203,15 +203,11 @@ def solution_docker(ctx: Context) -> LayerResult:
         return check("solve_parses", False, critical=True, detail=str(e),
                      fix="solve.py must parse")
     # This probe exists to catch missing PIP packages before the expensive oracle
-    # run. A module that ships as a FILE in the solution tree cannot be missing
-    # from the image, and importing it bare skips whatever sys.path bootstrap
-    # solve.py does (determinism executes solve.sh for real and owns that path).
+    # run, so drop first-party modules: a module that ships as a FILE anywhere in the
+    # solution tree cannot be missing from the image, and importing it bare would skip
+    # whatever sys.path bootstrap solve.py does and false-fail (determinism executes
+    # solve.sh for real and owns that path). Only the third-party/stdlib deps remain.
     local = {p.stem for p in t.files("solution/*.py", "solution/**/*.py")}
-    mods -= local
-    # Drop first-party modules (a sibling .py in solution/): importing them bare in the
-    # image without the solution dir on sys.path would false-fail. We only probe that
-    # the image supplies the third-party/stdlib deps.
-    local = {p.stem for p in (t.dir / "solution").glob("*.py")}
     mods -= local
     if not mods:
         return skip("no third-party top-level imports to check")
@@ -263,6 +259,14 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
         #    the task; the check could not run. ERROR (re-run), never a rejection.
         #
         # (A missing key in the QC environment never reaches here — the layer skips above.)
+        #
+        # TODO(doctrine): this keyword branch over setup_errors text violates the
+        # no-keyword-matching rule and is DEFERRED, not endorsed: the fix is structured
+        # setup_errors (a machine-set transient/permanent field emitted by the hash-pinned
+        # test.sh template), which is cross-cutting — it changes the template every task
+        # vendors. Until that lands, these strings parse the verifier's semi-structured
+        # error records, and the failure mode is bounded: a miss means an ERROR'd QC run
+        # gets re-run, never a wrong verdict on the task.
         transient = any(k in blob for k in (
             "429", "529", "rate limit", "rate_limit", "overloaded", "timed out",
             "timeout", "connection", "temporarily unavailable", "503", "502"))
@@ -385,7 +389,17 @@ def _answer_divergences(a_text: str, b_text: str, tol: float) -> tuple[bool, lis
     def walk(path: str, x: object, y: object) -> None:
         if is_num(x) and is_num(y):
             if not nums_agree(float(x), float(y)):
-                out.append(f"{path} = {x} vs {y} (relative Δ exceeds {tol})")
+                # Report the ABSOLUTE delta alongside the relative one. A quantity whose
+                # true value is zero (a constraint residual, an exact-recovery error) is
+                # computed at ~1e-16 and never lands on exactly 0.0, so it takes the
+                # relative branch and prints a terrifying "150% divergence" for an
+                # absolute difference of 4e-16. That reads as a numerical bug in solve.py
+                # and sends the author hunting for one. The absolute delta is what tells
+                # them the truth: machine epsilon means the two files came from different
+                # numerical environments, not that the maths is wrong.
+                ad = abs(float(x) - float(y))
+                rel = f"{ad / abs(float(y)):.1e}" if float(y) != 0.0 else "n/a"
+                out.append(f"{path} = {x} vs {y} (Δ {ad:.1e} abs / {rel} rel; rel tol {tol})")
         elif isinstance(x, dict) and isinstance(y, dict):
             for k in dict.fromkeys([*x, *y]):
                 if k not in x or k not in y:
@@ -508,13 +522,22 @@ def determinism(ctx: Context) -> LayerResult:
             shown = "; ".join(c_divs[:6]) + (f" (+{len(c_divs) - 6} more)" if len(c_divs) > 6 else "")
             items.append(CheckResult(
                 "committed_golden_current", False, severity="critical",
-                detail=f"committed solution/answer.json is not what solve.py produces: {shown}",
-                fix="regenerate the golden INSIDE the task image, not on your host — see "
-                    "reference/local-testing.md (docker build environment/ && docker run ... "
-                    "solve.sh). If it was already generated in the image, then "
-                    "solve.py changed after answer.json was committed (or the image drifted). "
-                    "Regenerate answer.json by running solve.sh in the image, and re-derive "
-                    "any checker constants baked from the old values"))
+                detail=(f"committed solution/answer.json is not what solve.py produces in this "
+                        f"image: {shown}"),
+                # We only reach this branch after the two fresh in-image runs above agreed,
+                # i.e. the image is already PROVEN bit-reproducible for this solve.py. So a
+                # divergence here cannot be solve.py being non-deterministic — the committed
+                # file simply was not produced by this image. Say that, instead of offering
+                # the author a menu of maybes. Deltas at machine epsilon (see the abs Δ in
+                # the detail) are the fingerprint of a different BLAS/numpy, i.e. the golden
+                # was generated on the host.
+                fix="solve.py IS deterministic here (two fresh runs in the image agreed), so "
+                    "the committed answer.json was not produced by this image. Either it was "
+                    "generated on your host — different BLAS/numpy rounds differently, and "
+                    "machine-epsilon abs deltas above are the tell — or solve.py changed after "
+                    "it was committed. Regenerate it in the image (reference/local-testing.md: "
+                    "docker build environment/ && docker run ... solve.sh), then re-derive any "
+                    "checker constants baked from the old values"))
         else:
             items.append(CheckResult(
                 "committed_golden_current", True,

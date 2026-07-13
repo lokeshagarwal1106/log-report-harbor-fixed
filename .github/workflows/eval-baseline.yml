@@ -524,6 +524,30 @@ jobs:
             sleep $((ATTEMPT * 3))
           done
           if [ "$PUSHED" != "true" ]; then
+            # The head branch can vanish mid-run: a slow model is still evaluating when
+            # the PR merges and its branch is auto-deleted. That is a success race, not
+            # a failure — the task landed; only the cell has nowhere to go. Retrying
+            # into a dead ref cannot help (it orphaned a completed one-hour
+            # claude-sonnet-4-6 run in production, recoverable only from the workflow
+            # artifact). If the branch is gone and its PR merged, land the cell on a
+            # recovery branch and open a PR to the merge target.
+            if ! git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              MERGED_BASE=$(gh api \
+                "repos/${{ github.repository }}/pulls?state=closed&head=${{ github.repository_owner }}:$BRANCH&per_page=1" \
+                --jq '.[0] | select(.merged_at != null) | .base.ref' 2>/dev/null || echo "")
+              if [ -n "$MERGED_BASE" ]; then
+                RECOVERY="eval-recovery/$(basename "$BRANCH")-${MODEL_SAFE}"
+                git push -f origin "HEAD:refs/heads/$RECOVERY"
+                gh pr create --base "$MERGED_BASE" --head "$RECOVERY" \
+                  --title "Recover ${{ matrix.agent.model }} baseline for $(basename "${{ matrix.task }}")" \
+                  --body "The eval-baseline run completed after PR branch \`$BRANCH\` was merged and auto-deleted, so the commit-back had no ref to push to. This lands the cell from run ${{ github.run_id }} onto \`$MERGED_BASE\`." \
+                  2>/dev/null || echo "recovery PR already open for $RECOVERY"
+                echo "::warning::head branch $BRANCH was merged and deleted mid-run; baseline landed via recovery PR from $RECOVERY"
+                exit 0
+              fi
+              echo "::warning::head branch $BRANCH is gone without a merged PR (closed or force-deleted); baseline not committed — the run artifact preserves it"
+              exit 0
+            fi
             echo "::error::failed to push baseline for ${{ matrix.task }} / ${{ matrix.agent.model }} after 3 attempts"
             exit 1
           fi

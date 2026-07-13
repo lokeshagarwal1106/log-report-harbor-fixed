@@ -9,6 +9,5 @@ Files are grouped by stage/phase:
   post         — post-Harbor run-grid checks
   corpus       — cross-task checks
   scicode_checks — scicode-specific static environment check
-  tasktype     — deterministic per-task-type static layers (one per task type)
 """
-from . import static, llm_judges, execution, post, corpus, scicode_checks, tasktype  # noqa: F401
+from . import static, llm_judges, execution, post, corpus, scicode_checks  # noqa: F401

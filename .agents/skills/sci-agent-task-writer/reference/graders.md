@@ -1,6 +1,33 @@
 # Writing the graders (tests/)
 
-Every task ships its graders in `tests/`. At grade time the verifier container
+## The graders test OUTPUT. Only output.
+
+The two halves of the grade own different KINDS of question, and the line is absolute:
+
+- **The deterministic graders test OUTPUT** — what the agent produced. The values in
+  `answer.json`, the artifacts on disk, schema and types. An output is graded by
+  **computing on it**: compared against a golden baked from solve.py, checked against an
+  invariant, reproduced by re-running the submitted code. If a check cannot be settled by
+  computation, it does not belong in a grader.
+- **The rubric judge tests BEHAVIOUR and MEANING** — how the agent worked (the trajectory:
+  did it really run the tools, use each observation, recover from errors) and what it
+  understood (the report: is the method justified, the interpretation sound). No
+  computation settles these. See `reference/rubric-writing.md`.
+
+Two consequences, both absolute:
+
+**Graders never read the trajectory** (see below), and never pattern-match prose or logs.
+Behaviour is not theirs to grade, and the attempt always degenerates into keyword search.
+
+**Graders own `answer.json` outright.** The rubric may not grade a value — a judge shown
+`"efficiency": 0.87` cannot tell a computed number from a typed one. So every required
+value in `answer.json` must be checked HERE, against the golden. A value no grader checks
+is a value nobody checks: it is unearned credit the agent gets for typing, and the rubric
+cannot rescue it.
+
+## The verifier container
+
+At grade time the verifier container
 has `/tests/` (read-only), the agent's `/home/agent/results/`, the agent's ATIF
 trajectory at `/logs/agent/trajectory.json` (written by Harbor before the
 verifier runs; the agent's raw session logs are under `/logs/agent/sessions/`),
@@ -49,6 +76,43 @@ verification (import and run the agent's code, rerun the patched pipeline)
 over brittle proxies (exact line numbers, exact patch text, root-cause prose,
 keyword matching).
 
+### Never grade by keyword search
+
+**No substring, keyword, or regex search may decide a score.** Not over the
+report, not over the agent's code, not over logs, not over the trajectory. A
+grader either verifies a fact structurally or does not check it at all: parse
+the JSON, parse the DIMACS, import the module and call it, run the checker's own
+solver against the agent's CNF. `"--quiet" in text` is not verification — it
+matches a comment, a docstring, or a README as readily as a real invocation, and
+a reward computed from it is noise. This is the same rule qceval's own layers
+follow: structural facts (AST, parsed schema) or nothing.
+
+### Grade the RESULT, not the PROCESS. Never read the trajectory.
+
+**The deterministic graders must not open the trajectory.** Not `check_programmatic.py`,
+not `check_structural.py`. Process — which tools ran, in what order, with which flags —
+is the **rubric judge's** job, and the trajectory is already wired to it through
+`judge_config.json` (`"trajectory": true`, see above). A deterministic grader that
+reads it breaks three ways at once: it stops being outcome-based (a different but
+valid route to the same correct result fails), it becomes model-unfair (codex,
+claude-code and gemini-cli emit different tool-call shapes, so a grader tuned to one
+quietly penalizes the others, and that lands straight in the calibration number), and
+it couples the task's reward to an agent-harness format that will change.
+
+What the graders own is the **result**, verified **mathematically** on the agent's
+artifacts, in a way that cannot be faked because the maths has to hold: does the
+witness assignment satisfy the CNF, does the coloring avoid the monochromatic
+pattern, does the checker's **own** solver refute the upper bound, is the conserved
+quantity conserved. A correct result is a correct result however it was obtained.
+
+What the graders must never do is read agent-authored files as a record of agent
+behaviour. Everything under `results/` — code, logs, JSON, the pipeline script — is
+written by the agent and can be fabricated by it. A `.log` that is merely non-empty,
+a script that merely exists or exceeds some byte count, a `{"status": "UNSAT"}` the
+agent typed: none of these show that a solver ran, and no amount of pattern-matching
+over them will. Verify the artifact's *content* mathematically, or leave the question
+to the judge.
+
 ## Fairness rules (both checkers)
 
 A checker that can fail a correct solution or pass a hollow one invalidates
@@ -72,6 +136,8 @@ the task. Before submitting, verify every rule:
   from the examples shown in the prompt (this is what HIDDEN_CASES are for).
 - Missing or malformed agent output scores 0 gracefully. Checkers must not
   crash the harness on bad input, and must not award points for it either.
+  QC proves this directly: it runs each checker against an EMPTY results dir
+  and requires exit 0 with a parseable result JSON scoring at most 0.05.
 - **Always exit 0.** A checker's exit code reports whether the CHECKER ran, not
   whether the submission was good — the score goes in the result JSON. `test.sh`
   treats a nonzero exit as a harness failure and replaces your score with a
