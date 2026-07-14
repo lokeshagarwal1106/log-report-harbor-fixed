@@ -57,6 +57,23 @@ def _as_document_rejection(exc: Exception, documents: list[dict] | None) -> Docu
 
 DEFAULT_MODEL = "gpt-5.6-terra"
 
+# One number for both providers. Anthropic REQUIRES max_tokens; OpenAI defaults to the
+# model maximum when unset — that asymmetry hid a 4000-token cap that truncated Sonnet's
+# multi-dimension judgments mid-JSON while GPT ran uncapped. The largest measured
+# judgment (instruction_quality, 19 dims) is ~3,600 tokens of text; the extra headroom
+# is for OpenAI, where max_completion_tokens also counts hidden REASONING tokens — a
+# reasoning-heavy sample spends its budget before writing the JSON. A ceiling costs
+# nothing unless hit.
+MAX_COMPLETION_TOKENS = 32_000
+
+# Retry policy lives in ONE place: _complete_retry (exponential backoff on transient
+# errors). Both SDKs default to 2 internal retries, which silently compounded with ours;
+# pinning 0 makes the outer loop the only loop, identically for both providers.
+SDK_INTERNAL_RETRIES = 0
+
+# Temperature is deliberately unset on both paths (provider defaults): judge() takes a
+# 3-sample consensus, which wants sample variance, not determinism.
+
 
 def _load_dotenv() -> None:
     """Load KEY=VALUE pairs from the nearest .env (cwd upward) into os.environ,
@@ -220,13 +237,15 @@ class LlmService:
             key = os.environ.get("ANTHROPIC_API_KEY")
             if not key:
                 raise RuntimeError("ANTHROPIC_API_KEY unset")
-            c = anthropic.Anthropic(api_key=key, timeout=self.timeout)
+            c = anthropic.Anthropic(api_key=key, timeout=self.timeout,
+                                    max_retries=SDK_INTERNAL_RETRIES)
         else:
             from openai import OpenAI
             key = os.environ.get("OPENAI_API_KEY")
             if not key:
                 raise RuntimeError("OPENAI_API_KEY unset")
-            c = OpenAI(api_key=key, timeout=self.timeout)
+            c = OpenAI(api_key=key, timeout=self.timeout,
+                       max_retries=SDK_INTERNAL_RETRIES)
         self._clients[provider] = c
         return c
 
@@ -237,6 +256,9 @@ class LlmService:
             return user
         blocks: list[dict] = [
             {"type": "document",
+             # title mirrors the openai path's filename: judges are told filenames are
+             # hints, so both providers must see the same ones
+             "title": str(d.get("name", "document.pdf")),
              "source": {"type": "base64",
                         "media_type": d.get("media_type", "application/pdf"),
                         "data": base64.b64encode(d["data"]).decode("ascii")}}
@@ -267,12 +289,13 @@ class LlmService:
         try:
             if provider == "anthropic":
                 resp = client.messages.create(
-                    model=model, max_tokens=4000, system=system,
+                    model=model, max_tokens=MAX_COMPLETION_TOKENS, system=system,
                     messages=[{"role": "user",
                                "content": self._anthropic_user_content(user, documents)}])
                 return "".join(getattr(b, "text", "") for b in resp.content)
             resp = client.chat.completions.create(
                 model=model,
+                max_completion_tokens=MAX_COMPLETION_TOKENS,
                 messages=[{"role": "system", "content": system},
                           {"role": "user",
                            "content": self._openai_user_content(user, documents)}])

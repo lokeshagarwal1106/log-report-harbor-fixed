@@ -24,6 +24,11 @@ permissions:
 
 env:
   QCEVAL_DIR: .github/scripts/qceval
+  # If the primary judge model fails outright (all 5 transient retries exhausted, or an
+  # auth/model error), each judge call retries once on Sonnet before erroring the layer.
+  # Per-call, so a mid-run outage yields mixed-model samples rather than a dead run.
+  # A provider-rejected PDF is never re-tried here — it would fail on any model.
+  QCEVAL_LLM_FALLBACK: claude-sonnet-5
 
 jobs:
   detect-task:
@@ -113,6 +118,8 @@ jobs:
         working-directory: ${{ env.QCEVAL_DIR }}
         env:
           OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          # the Sonnet fallback (QCEVAL_LLM_FALLBACK) needs the Anthropic key too
+          ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
         run: |
           poetry run python -m qceval run --project scicode \
             --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
