@@ -209,8 +209,15 @@ class LlmService:
         self.fallback_model = fallback_model or os.environ.get("QCEVAL_LLM_FALLBACK") or None
         self.max_retries = max_retries if max_retries is not None else int(
             os.environ.get("QCEVAL_LLM_RETRIES", "5"))
+        # 600s, not 120: Sonnet generates a 19-dimension judgment noticeably slower
+        # than GPT, and the PDF-attaching judges add input-processing time on top.
+        # A timeout is transient to _complete_retry, so a too-tight limit doesn't
+        # just fail — it kills slow-but-succeeding calls and retries them into the
+        # same wall, burning up to 5 attempts per sample. The explicit client
+        # timeout also keeps the Anthropic SDK happy about a 32k max_tokens
+        # non-streaming request.
         self.timeout = timeout if timeout is not None else float(
-            os.environ.get("QCEVAL_LLM_TIMEOUT", "120"))
+            os.environ.get("QCEVAL_LLM_TIMEOUT", "600"))
         self._clients: dict[str, object] = {}
 
     @staticmethod
