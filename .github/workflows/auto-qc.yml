@@ -31,6 +31,35 @@ env:
   QCEVAL_LLM_FALLBACK: claude-sonnet-5
 
 jobs:
+  # A qc-override was granted for a SPECIFIC state of the task. If a push changes
+  # task files (excluding the eval cells the pipeline commits back), the overridden
+  # verdict no longer describes what is in the PR — clear the label so the reviewer
+  # re-adjudicates the new state. Diffs the PUSH (event.before...after), not the PR:
+  # rebases without content change, infra sync merges, and eval commit-backs keep
+  # the label.
+  clear-stale-override:
+    if: github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Clear qc-override when this push changed task files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          HAS_LABEL=$(gh api "repos/$REPO/issues/$PR/labels"             --jq '[.[].name] | contains(["qc-override"])' 2>/dev/null || echo "false")
+          [ "$HAS_LABEL" = "true" ] || { echo "no qc-override label; nothing to do"; exit 0; }
+          CHANGED=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER"             --jq '.files[].filename' 2>/dev/null             | grep '^tasks/' | grep -v '/eval/' || true)
+          [ -n "$CHANGED" ] || { echo "push touched no task files; label kept"; exit 0; }
+          gh api -X DELETE "repos/$REPO/issues/$PR/labels/qc-override"
+          gh pr comment "$PR" -R "$REPO" --body "Removed \\`qc-override\\`: this push changed task files, so the overridden QC verdict no longer describes the PR's current state. Files: $(echo "$CHANGED" | head -5 | tr '\n' ' '). Re-apply after re-review if the override still holds."
+          echo "cleared qc-override (changed: $(echo "$CHANGED" | head -3 | tr '\n' ' '))"
+
   detect-task:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     outputs:

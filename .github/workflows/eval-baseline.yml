@@ -212,27 +212,41 @@ jobs:
           fi
 
           if [ -n "$PRIMARY" ]; then
-            # Eval-affecting paths = agent-visible inputs (instruction.md, task.toml, environment/, data/).
-            HAS_INPUT_CHANGE="false"
-            if git diff --name-only "$BASE...$HEAD" -- "$PRIMARY" \
-                | grep -E '/(instruction\.md|task\.toml|environment/|data/)' \
-                | grep -vE '^tasks/[^/]+/tests/synth' \
-                | grep -v '/eval/' | grep -q .; then
-              HAS_INPUT_CHANGE="true"
-            fi
-            # store_run writes eval/<model>/meta.json per model (not reward.txt).
-            MISSING_ANY_MODEL="false"
+            # Rerun evals only when eval-affecting task files changed SINCE THE CELLS
+            # WERE PRODUCED. The old gate diffed $BASE...$HEAD — the cumulative PR diff —
+            # which contains the task's original input commits for the PR's entire
+            # lifetime, so EVERY push (infra syncs, the eval commit-back itself)
+            # re-ran the full matrix. Anchoring each cell to its own commit makes the
+            # decision incremental: sync pushes skip, genuine input edits rerun.
+            # Eval-affecting = everything in the task dir except the eval cells,
+            # synthesized rubric artifacts, and the reviewer-facing README (never in
+            # the image, never graded). tests/ IS included: the checkers and rubric
+            # compute the recorded reward.
+            NEEDS_RERUN="false"
+            RERUN_WHY=""
             for MODEL in $TRACKED_MODELS; do
-              if [ ! -f "$PRIMARY/eval/$MODEL/meta.json" ]; then
-                MISSING_ANY_MODEL="true"; break
+              META="$PRIMARY/eval/$MODEL/meta.json"
+              if [ ! -f "$META" ]; then
+                NEEDS_RERUN="true"; RERUN_WHY="no eval cell for $MODEL"; break
+              fi
+              CELL_COMMIT=$(git log -1 --format=%H -- "$PRIMARY/eval/$MODEL/" 2>/dev/null || true)
+              if [ -z "$CELL_COMMIT" ]; then
+                NEEDS_RERUN="true"; RERUN_WHY="cell for $MODEL has no commit (untracked?)"; break
+              fi
+              STALE=$(git diff --name-only "$CELL_COMMIT" "$HEAD" -- "$PRIMARY" 2>/dev/null                 | grep -v '/eval/'                 | grep -vE 'tests/synth|/tests/rubric\.refined\.json$|/README\.md$' || true)
+              if [ -n "$STALE" ]; then
+                NEEDS_RERUN="true"
+                RERUN_WHY="task files changed since ${MODEL}'s cell ($(echo "$STALE" | head -3 | tr '\n' ' '))"
+                break
               fi
             done
-            if [ "$HAS_INPUT_CHANGE" = "false" ] && [ "$MISSING_ANY_MODEL" = "false" ]; then
-              # Stays green (not NOEVAL): eval already ran for every model and nothing
-              # eval-affecting changed. Reddening this would flag the post-eval commit-back
-              # re-trigger (which lands only eval/ files) as a failure of a successful eval.
-              echo "skip $PRIMARY: eval already exists for all models and no eval-affecting inputs changed"
+            if [ "$NEEDS_RERUN" = "false" ]; then
+              # Stays green (not NOEVAL): every model has a cell and no eval-affecting
+              # file changed since any cell was produced.
+              echo "skip $PRIMARY: eval cells current for all models (no task-file changes since they were produced)"
               PRIMARY=""
+            else
+              echo "rerun $PRIMARY: $RERUN_WHY"
             fi
           fi
 
