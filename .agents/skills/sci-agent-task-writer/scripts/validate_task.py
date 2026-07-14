@@ -86,6 +86,12 @@ ALLOWED_CATEGORIES: frozenset[str] = frozenset({
 
 TAXONOMIES: tuple[str, ...] = ("COG", "TOOL", "DATA", "INT", "TSK")
 
+# A rubric `source` names a location in the SHIPPED corpus, never a link: the agent
+# reads the mounted PDF, and a URL/DOI can drift from it or die. Matching a URI scheme
+# at the start of the string is exact, so this stays static rather than going to a judge.
+_URL_SOURCE_RE = re.compile(r"^\s*(?:https?|ftp)://|^\s*doi:|^\s*10\.\d{4,9}/", re.I)
+
+
 # Unfilled template placeholders are matched against the templates' OWN vocabulary,
 # harvested from templates/** at runtime (template_placeholder_tokens below), never
 # against the {{CAPS}} shape: shipped code legitimately brace-escapes capitals in
@@ -840,6 +846,7 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
     todo_items: list[str] = []
     sg_total = 0
     sg_missing_source: list[str] = []
+    sg_url_source: list[str] = []
     for i, item in enumerate(rubrics, start=1):
         if not isinstance(item, dict):
             missing_fields.append(f"item {i} is not an object")
@@ -860,6 +867,13 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
             src = item.get("source")
             if not (isinstance(src, str) and src.strip()):
                 sg_missing_source.append(f"item {i}")
+            elif _URL_SOURCE_RE.match(src.strip()):
+                # A scheme test, not a content search: "does this string start with a
+                # URI scheme" is exactly decidable, so it belongs here rather than in a
+                # judge. The rule it enforces is that `source` names a place in the
+                # SHIPPED corpus -- the file the agent actually reads -- so the criterion
+                # can be checked against it. A link points outside the task.
+                sg_url_source.append(f"item {i} -> {src.strip()[:60]!r}")
         criterion = str(item.get("criterion", ""))
         description = str(item.get("description", ""))
         # criterion field ONLY: descriptions follow the "Award if ... Fail if ..."
@@ -928,11 +942,22 @@ def check_rubric(task_dir: Path, spec: TypeSpec, parsed: dict[Path, Any], report
     else:
         report.passed("rubric", "no TODO: markers in criteria")
     if sg_missing_source:
-        report.warn("rubric", "Source Grounding criteria without a 'source' field: "
-                    + ", ".join(sg_missing_source[:10]) + "; each should name the source it is "
-                    "graded against; see reference/rubric-writing.md")
+        report.fail("rubric", "Source Grounding criteria without a 'source' field: "
+                    + ", ".join(sg_missing_source[:10]) + "; each must name where in the shipped "
+                    "corpus its content comes from, so a reviewer (and the rubric_source_fidelity "
+                    "QC layer) can confirm the criterion is what the paper actually says; "
+                    "see reference/rubric-writing.md")
     elif sg_total:
         report.passed("rubric", f"all {sg_total} Source Grounding criteria carry a 'source'")
+    if sg_url_source:
+        report.fail("rubric", "Source Grounding 'source' fields that are links, not corpus "
+                    "locations: " + ", ".join(sg_url_source[:10]) + ". `source` must point INTO "
+                    "the shipped corpus (paper + section/table/equation, or `corpus`): that is the "
+                    "text the agent actually reads and the only thing a reviewer can check the "
+                    "criterion against. A URL or DOI points outside the task and can drift from "
+                    "the mounted PDF; see reference/rubric-writing.md")
+    elif sg_total:
+        report.passed("rubric", f"all {sg_total} Source Grounding 'source' fields point into the corpus")
 
 
 def check_tags(toml_data: Optional[dict[str, Any]], report: Report) -> None:

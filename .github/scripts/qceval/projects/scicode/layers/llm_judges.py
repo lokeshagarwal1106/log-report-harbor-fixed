@@ -95,7 +95,17 @@ _INSTRUCTION_CRITICAL = {
 def instruction_quality(ctx: Context) -> LayerResult:
     """Full instruction QC: the 19-dimension SciCode rubric (data alignment, framing,
     deliverable contract, leakage, determinism, consistency, scope, novelty, ...),
-    grounded in instruction.md + task.toml + README.md + the data inventory."""
+    grounded in instruction.md + task.toml + README.md + the data inventory + the rubric.
+
+    The rubric is here for SC12 (no_information_leakage), whose test was circular without
+    it. SC12 exempts "a method the task PRESCRIBES" and says to flag only a mechanism the
+    agent is "meant to derive blind" -- but the sole evidence of what the agent was meant
+    to derive was the prompt itself, so writing the leak down converted it into a
+    prescription and the exemption swallowed the rule. Intent has to be anchored OUTSIDE
+    the prompt, and the rubric is where the task declares it: a Source Grounding category
+    carrying real weight says the agent is supposed to RETRIEVE that content. The judge
+    does not need to read the papers to see the contradiction between a prompt that
+    specifies the whole pipeline and a rubric that grades recovering it from a source."""
     prompt = _prompt(ctx, "instruction/default.md")
     if prompt is None:
         return skip("no instruction prompt")
@@ -107,6 +117,7 @@ def instruction_quality(ctx: Context) -> LayerResult:
             "task_toml": ctx.task.toml_text,
             "readme": ctx.task.text("README.md"),
             "data_inventory": ctx.task.data_inventory(),
+            "rubric": ctx.task.rubric,
         },
         dimensions=_INSTRUCTION_DIMS,
         critical=_INSTRUCTION_CRITICAL,
@@ -116,28 +127,48 @@ def instruction_quality(ctx: Context) -> LayerResult:
 
 # ---- real-source content for the sourcing/novelty judges ------------------ #
 
-def _source_documents(ctx: Context, max_docs: int = 3,
-                      max_bytes: int = 10_000_000) -> tuple[list[dict], str]:
-    """environment/data PDFs as provider-native document attachments, largest
-    first. Returns (documents, notes): up to max_docs PDFs each <= max_bytes;
-    files skipped by either cap are listed in notes so the judge (and report)
-    know coverage was partial."""
+# Every paper-reading judge asks a PER-SOURCE question -- does THIS paper say what the
+# criterion claims / is THIS paper in policy / does THIS paper carry the method the task
+# reproduces. None of them compares one paper against another (which paper is the primary
+# anchor is read off the INSTRUCTION, not by ranking the corpus). So no request ever needs
+# to carry the corpus, and the attachment budget that forced -- a budget whose invented
+# 10 MB per-file cap had been silently dropping the sole anchor paper of two shipped tasks
+# -- is gone. One paper per call: our largest anchor (12.4 MB, ~16.5 MB base64) is nowhere
+# near the API's 32 MB request limit, so nothing is dropped and nothing is truncated.
+def _per_paper_judge(ctx: Context, *, prompt: str, targets: dict, dimensions: list[str],
+                     critical: set[str] | frozenset[str], pass_at: int) -> LayerResult:
+    """One judge call per shipped PDF, merged. Each check is reported under the paper it
+    came from, so a failure names WHICH source is at fault.
+
+    A paper the provider cannot read (oversized, malformed) is a major finding on that
+    paper alone -- its criteria are recorded as UNVERIFIED and the remaining papers are
+    still reviewed. An environment limit must not block a task, and one bad PDF must not
+    leave a nine-paper corpus unchecked.
+    """
     pdfs = sorted(ctx.task.files("environment/data/**/*.pdf"),
-                  key=lambda p: p.stat().st_size, reverse=True)
-    docs: list[dict] = []
-    skipped: list[str] = []
+                  key=lambda p: p.stat().st_size)
+    if not pdfs:
+        return skip("no source PDFs shipped")
+    items: list[CheckResult] = []
     for p in pdfs:
-        size = p.stat().st_size
-        if size > max_bytes:
-            skipped.append(f"{p.name} ({size} B > {max_bytes} B per-file cap)")
+        doc = {"name": p.name, "media_type": "application/pdf", "data": p.read_bytes()}
+        try:
+            res = llm_judge(ctx, prompt=prompt,
+                            targets={**targets, "paper_under_review": p.name},
+                            documents=[doc], dimensions=dimensions,
+                            critical=critical, pass_at=pass_at)
+        except DocumentRejectedError as exc:
+            items.append(CheckResult(
+                f"source_readable[{p.name}]", False, severity="major",
+                detail=f"could not be read by the judge ({exc}); its criteria are UNVERIFIED",
+                fix="shrink or re-export the PDF (the API caps a request at 32 MB, and "
+                    "attachments are base64-encoded, so ~24 MB of raw PDF), or verify this "
+                    "paper by hand"))
             continue
-        if len(docs) >= max_docs:
-            skipped.append(f"{p.name} (over the {max_docs}-document cap)")
-            continue
-        docs.append({"name": p.name, "media_type": "application/pdf",
-                     "data": p.read_bytes()})
-    notes = ("not attached (caps): " + "; ".join(skipped)) if skipped else ""
-    return docs, notes
+        for c in res.checks:
+            items.append(CheckResult(name=f"{c.name}[{p.name}]", passed=c.passed,
+                                     severity=c.severity, detail=c.detail, fix=c.fix))
+    return checks(items, notes=f"{len(pdfs)} paper(s), one judge call each")
 
 
 _TEXTUAL_SUFFIXES = frozenset({".md", ".txt", ".csv", ".json", ".yaml", ".yml"})
@@ -201,24 +232,11 @@ def _source_text_excerpts(ctx: Context, stype: str) -> dict[str, str]:
 
 
 # The classifier picks ONE anchor kind, but a task can ship a paper *and* data (11 of our 12
-# do). dataset.md/github.md/expert.md say nothing about paper recency, so a paper-anchored
-# task that also ships a CSV was classified "dataset" and its paper was never date-checked --
-# which is why a filename regex was standing in for this rule. Any shipped paper gets the
-# paper recency policy, whatever the anchor kind.
-_PAPER_POLICY = """
+# do). dataset.md/github.md/expert.md say nothing about paper recency, so a paper-anchored task
+# that also ships a CSV was classified "dataset" and its paper was never date-checked -- which
+# is why a filename regex was standing in for this rule. sourcing/paper_recency.md closes that:
+# whatever the anchor kind, every shipped paper is date-checked against the document itself.
 
-## Paper recency policy (applies because this task ships paper(s), attached above)
-
-Single-paper: the paper is published (or first submitted) after 2025-08-31.
-Multi-paper: the PRIMARY anchor -- the one whose method or result the task reproduces -- after
-2025-08-31; every other paper after 2025-03-31.
-
-Read the date OUT OF THE ATTACHED DOCUMENT (arXiv submission line, venue/copyright line,
-"Preprint" header). A filename is not evidence; where filename and document disagree, the
-document wins. Fold a violation into `in_policy`, naming the paper and the date line you read
-it from. If a paper is attached and you genuinely cannot establish its date, score `in_policy`
-5 and say which paper is undatable -- do not reject on it.
-"""
 
 def _document_rejected(exc: DocumentRejectedError) -> LayerResult:
     return checks([CheckResult(
@@ -243,7 +261,13 @@ def source_suitability(ctx: Context) -> LayerResult:
     from the attached PDFs) and flags the rest for the reviewer, who can look it up in seconds.
     It no longer REJECTs.
 
-    Runs for ALL task types: the policy is a property of the SOURCE, not the task type."""
+    Runs for ALL task types, but the ANCHOR decides which judge sees what. A paper-anchored
+    task is judged one call per shipped PDF. A dataset/repo/expert task is judged from its own
+    source (the repo's live README, the data files' text) -- fanning out over PDFs would do
+    nothing for it, because its anchor is not a paper. Papers such a task also ships are
+    SUPPORTING references, not the thing it reproduces, so only the recency policy reaches
+    them: asking the full paper prompt whether a background citation "introduces the new method
+    the task reproduces" fails `novelty` on a paper that was never claimed to be the anchor."""
     stype = None
     if ctx.adapter is not None and hasattr(ctx.adapter, "classify_source_type"):
         try:
@@ -259,26 +283,37 @@ def source_suitability(ctx: Context) -> LayerResult:
         "readme": ctx.task.text("README.md"),
         "data_inventory": ctx.task.data_inventory(),
     }
-    docs, notes = _source_documents(ctx, max_docs=10)
-    documents = docs or None
-    if notes:
-        targets["skipped_documents"] = notes
-    if stype != "paper":
-        targets.update(_source_text_excerpts(ctx, stype))
-    if documents and stype != "paper":
-        prompt = prompt + _PAPER_POLICY
+    dims = ["suitability", "novelty", "in_policy"]
+    pdfs = ctx.task.files("environment/data/**/*.pdf")
+
+    if stype == "paper":
+        if not pdfs:
+            return checks([CheckResult(
+                "source_paper_shipped", False, severity="major",
+                detail="classified paper-anchored, but no PDF ships under environment/data",
+                fix="ship the anchor paper, or correct the source type")])
+        # suitability / novelty / in_policy are each a property of ONE paper, and which paper
+        # is the primary anchor is read off the instruction rather than by ranking the corpus.
+        # So one call per paper: no request carries the corpus, and no budget is needed.
+        return _per_paper_judge(ctx, prompt=prompt, targets=targets, dimensions=dims,
+                                critical=set(), pass_at=6)
+
+    items: list[CheckResult] = []
+    if pdfs:
+        recency = _prompt(ctx, "sourcing/paper_recency.md")
+        if recency is not None:
+            res = _per_paper_judge(ctx, prompt=recency, targets=targets,
+                                   dimensions=["in_policy"], critical=set(), pass_at=6)
+            items.extend(res.checks)
+
+    targets.update(_source_text_excerpts(ctx, stype))
     try:
-        return llm_judge(
-            ctx,
-            prompt=prompt,
-            targets=targets,
-            documents=documents,
-            dimensions=["suitability", "novelty", "in_policy"],
-            critical=set(),
-            pass_at=6,
-        )
+        src = llm_judge(ctx, prompt=prompt, targets=targets, documents=None,
+                        dimensions=dims, critical=set(), pass_at=6)
     except DocumentRejectedError as exc:
         return _document_rejected(exc)
+    items.extend(src.checks)
+    return checks(items, notes=f"{stype} anchor; {len(pdfs)} supporting paper(s) date-checked")
 
 
 # Full verifier-QC rubric (10 dimensions, A-K with G handled by execution) in
@@ -350,11 +385,38 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
 _RUBRIC_QUALITY_DIMS = [
     "atomicity", "golden_passes", "deterministic_gradability",
     "no_redundant_criteria", "no_overfit_criteria", "no_output_grading",
-    "no_checker_duplication",
+    "no_checker_duplication", "source_grounding_requires_the_source",
+    "criteria_evidence_attached", "no_dead_deliverables",
 ]
 # weight_calibration dropped — check_rubric (weights 1-5, must vary, >=1 weight >=4)
 # and check_task_toml_schema (programmatic/rubric split) enforce weight shape statically.
-_RUBRIC_QUALITY_CRITICAL = {"golden_passes", "deterministic_gradability", "no_output_grading"}
+_RUBRIC_QUALITY_CRITICAL = {
+    "golden_passes",
+    "deterministic_gradability",
+    "no_output_grading",
+    # Source Grounding is defined as content the instruction DELIBERATELY WITHHOLDS
+    # (reference/rubric-writing.md). A criterion satisfiable from the paper's title,
+    # the instruction, or ordinary domain knowledge does not test retrieval at all --
+    # it pays the model for knowing the field. Critical because the whole category is
+    # then inert while still carrying weight: one shipped task spent 21 of 70 rubric
+    # points on grounding criteria a model could satisfy without opening a PDF.
+    "source_grounding_requires_the_source",
+    # A criterion grading an artifact judge_config.json does not attach is not merely
+    # unverifiable — the eval-time judge does not abstain, it asserts the artifact is
+    # missing and FAILS that criterion for every submission, the golden included. The
+    # recorded reward of every eval cell for the task is then silently wrong. Same
+    # class as golden_passes/deterministic_gradability: it corrupts grading, so it
+    # blocks.
+    "criteria_evidence_attached",
+    # And a DEAD deliverable corrupts grading by the same route. llm_judge.py splits
+    # the usable context EQUALLY across text_deliverables
+    # (_per_deliverable_budget_chars), so every attachment no criterion grades shrinks
+    # the share of the ones that matter — truncate the report and the judge fails
+    # criteria whose evidence was cut off. Padding is not merely wasteful; it
+    # manufactures unwarranted failures, so it blocks too. Two dimensions because they
+    # are distinct defects with distinct fixes, not because one is milder.
+    "no_dead_deliverables",
+}
 
 
 @layer(phase="llm", blocking=True)
@@ -390,10 +452,81 @@ def rubric_quality(ctx: Context) -> LayerResult:
             # REJECTed claiming "no golden design document is provided" while
             # design.md sat unattached in solution/. None renders as "(absent)".
             "golden_design": ctx.task.text("solution/design.md"),
+            # Self-containedness fixes the STANDARD (the criterion carries what passing
+            # looks like, so the judge needs no paper) but not the EVIDENCE: the
+            # eval-time judge sees exactly the deliverables judge_config.json attaches
+            # and nothing else the agent wrote. Nothing else reads this file.
+            "judge_config": ctx.task.json("tests/judge_config.json"),
             **checkers,
         },
         dimensions=_RUBRIC_QUALITY_DIMS,
         critical=_RUBRIC_QUALITY_CRITICAL,
+        pass_at=7,
+    )
+
+
+_FIDELITY_DIMS = ["criteria_faithful_to_source", "source_locations_resolve"]
+_FIDELITY_CRITICAL = {"criteria_faithful_to_source"}
+
+
+@layer(phase="llm", blocking=True)
+def rubric_source_fidelity(ctx: Context) -> LayerResult:
+    """A Source Grounding criterion embeds the content the report must recover, so the
+    grading judge decides report-vs-criterion and never opens the paper. That is the right
+    split -- typing a fact the instruction withheld IS the proof of retrieval, and shipping
+    the corpus to the judge on every eval run would be enormous. But it leaves the
+    criterion's OWN claim unchecked, and the criterion is now ground truth.
+
+    Nothing verified that the embedded claim is what the source actually says. If a
+    criterion asserts a coefficient the paper does not have, the submission that read the
+    paper FAILS and the one that guessed passes -- correct science punished by an
+    authoring error, the K defect, moved into the rubric. It is not hypothetical:
+    variant_classification shipped a weight-3 criterion asserting a significant window that
+    the task's own data does not support (raw p = 0.1188), and docked a frontier model for
+    correctly declining to claim it.
+
+    So the criterion-vs-source half runs HERE, once, at QC time, with the corpus attached
+    provider-natively -- not per eval. This is the reviewer check in
+    reference/rubric-writing.md ("the reviewer grades criterion-vs-source"), automated."""
+    if not ctx.task.rubric:
+        return skip("no rubric to QC")
+    rubrics = (ctx.task.rubric or {}).get("rubrics")
+    if not isinstance(rubrics, list):
+        return skip("rubric has no 'rubrics' array")
+    grounding = [r for r in rubrics
+                 if isinstance(r, dict) and r.get("category") == "Source Grounding"]
+    if not grounding:
+        return skip("no Source Grounding criteria to verify")
+
+    if not ctx.task.files("environment/data/**/*.pdf"):
+        # No corpus means nothing to check the criteria against. Do not pass by default,
+        # and do not merely SKIP: a Source Grounding criterion whose source was never
+        # shipped is unverifiable BY CONSTRUCTION, and a skipped layer moves no verdict --
+        # it would be exactly the silence this check exists to break.
+        return checks([CheckResult(
+            "source_shipped_for_grounding", False, severity="major",
+            detail=f"{len(grounding)} Source Grounding criterion(s), but no PDF ships under "
+                   "environment/data; their claims cannot be checked against any source",
+            fix="ship the source the criteria cite, or re-categorize them")])
+
+    prompt = _prompt(ctx, "rubric_fidelity/default.md")
+    if prompt is None:
+        return skip("no rubric_fidelity prompt")
+
+    # One call per paper, via the shared primitive. Fidelity is a per-source question --
+    # "does THIS paper say what the criterion claims it says" -- so no request carries the
+    # corpus, each verdict is reported under the paper it came from, and an unreadable PDF
+    # costs that paper's criteria rather than the whole review. This layer hand-rolled that
+    # loop once; the copy is how the two paths drift.
+    return _per_paper_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "grounding_criteria": grounding,
+        },
+        dimensions=_FIDELITY_DIMS,
+        critical=_FIDELITY_CRITICAL,
         pass_at=7,
     )
 
@@ -439,22 +572,166 @@ def instruction_captures_novelty(ctx: Context) -> LayerResult:
         "readme": readme[:12000],
         "papers": t.data_inventory(),
     }
-    docs, notes = _source_documents(ctx)
-    if notes:
-        targets["skipped_documents"] = notes
-    try:
-        return llm_judge(
-            ctx,
-            prompt=prompt,
-            targets=targets,
-            documents=docs or None,
-            dimensions=["targets_central_novelty", "not_peripheral_subproblem",
-                        "novelty_grounded_in_source"],
-            critical={"targets_central_novelty"},
-            pass_at=7,
-        )
-    except DocumentRejectedError as exc:
-        return _document_rejected(exc)
+    # "Is the instruction targeting THIS paper's central contribution" is a per-paper
+    # question too, and this layer is scoped to the single-anchor types anyway.
+    return _per_paper_judge(
+        ctx, prompt=prompt, targets=targets,
+        dimensions=["targets_central_novelty", "not_peripheral_subproblem",
+                    "novelty_grounded_in_source"],
+        critical={"targets_central_novelty"}, pass_at=7)
+
+_GOLDEN_REPORT_DIMS = ["report_matches_the_numbers", "report_claims_hold_in_the_data",
+                       "report_describes_the_method_that_ran",
+                       "instruction_claims_hold_in_the_data"]
+_GOLDEN_REPORT_CRITICAL = set(_GOLDEN_REPORT_DIMS)
+
+
+@layer(phase="llm", blocking=True)
+def golden_report_consistency(ctx: Context) -> LayerResult:
+    """Flow edges solve.py -> report.md and answer.json -> report.md: the golden's prose
+    agrees with the code that ran and the numbers it produced.
+
+    Every automated grade descends from solve.py -- committed answer.json, checker
+    constants, rubric numbers -- and method_alignment guards the edge INTO solve.py
+    (instruction -> solve.py). But report.md is the one golden artifact that does NOT
+    descend from solve.py. It is hand-written, and nothing reads it against either the
+    code or the numbers.
+
+    Both edges matter, and they fail differently. answer.json settles what the numbers
+    ARE, so it catches a false claim ABOUT them. Only the code settles what was DONE to
+    get them, so it catches a report that states every value correctly and still
+    misdescribes the procedure ("standardized on the training split", "ties broken
+    lexicographically").
+
+    That matters because the rubric is authored FROM the report, and rubric_quality's
+    golden_passes then validates the rubric AGAINST the report. Both sides of that check
+    share the same unverified prose, so a false claim is not caught, it is RATIFIED --
+    and every model that declines to repeat it is marked down for correct science.
+
+    robust_adaptive_time_series_anomaly_detection shipped exactly this. The report calls
+    the oracle "the per-series upper bound"; the golden's own answer.json has
+    weighted_top2 at 0.923835 on test_id against the oracle's 0.916871. The oracle bounds
+    single-detector selection, not a two-detector combination, so it is not an upper bound
+    at all -- but the claim became a weight-5 criterion, and a model that noticed the
+    exceedance would fail it.
+
+    Runs for ALL task types: any task that ships a report can assert something its numbers
+    do not support."""
+    report = ctx.task.text("solution/report.md")
+    if report is None:
+        return skip("no solution/report.md")
+    answer = ctx.task.text("solution/answer.json")
+    if answer is None:
+        return skip("no solution/answer.json to check the report against")
+    prompt = _prompt(ctx, "golden_report/default.md")
+    if prompt is None:
+        return skip("no golden_report prompt")
+
+    # The report cites the intermediates as often as answer.json, and a claim about a
+    # table the judge cannot see is unfalsifiable -- it would have to guess.
+    intermediates = {
+        f"intermediate:{p.name}": p.read_text(encoding="utf-8", errors="ignore")[:20000]
+        for p in sorted(ctx.task.files("solution/intermediate/*"))[:8]
+        if p.suffix.lower() in (".csv", ".json", ".txt", ".md")
+    }
+    # answer.json settles what the numbers ARE; only the code settles what was DONE to get
+    # them. A report can state every value correctly and still misdescribe the procedure --
+    # "standardized on the training split", "ties broken lexicographically" -- and that
+    # claim becomes a rubric criterion just the same. solve.py usually delegates the
+    # science to solution/code/, so attach both, as method_alignment does.
+    support = {
+        f"solution/code/{p.name}": p.read_text(encoding="utf-8", errors="ignore")[:50000]
+        for p in sorted(ctx.task.files("solution/code/*.py"))[:6]
+    }
+    return llm_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "golden_report": report[:60000],
+            "answer_json": answer,
+            "solve_py": (ctx.task.text("solution/solve.py") or "")[:60000] or None,
+            **support,
+            **intermediates,
+        },
+        dimensions=_GOLDEN_REPORT_DIMS,
+        critical=_GOLDEN_REPORT_CRITICAL,
+        pass_at=7,
+    )
+
+
+@layer(phase="llm", blocking=True)
+def instruction_vs_source(ctx: Context) -> LayerResult:
+    """Flow edge source -> instruction.md: the prompt does not contradict the paper the
+    task ships.
+
+    This is an INTERNAL consistency check, not a science one. Both artifacts are in the
+    repo, and the question is only whether they disagree -- no judgement about whether the
+    paper is right. A prompt that misstates its own mounted source is broken in the worst
+    way, because the agent is TOLD the false thing: it either repeats it and is rewarded,
+    or reports what the paper actually says and is marked down for being right. The rubric
+    is authored from the same belief, so the error is graded in both directions.
+
+    robust_adaptive_time_series_anomaly_detection tells the agent the per-series oracle is
+    "the upper bound". The paper defines it as the best SINGLE detector per series -- a
+    bound on single-detector selection, not on a two-detector combination -- and the
+    task's own answer.json duly has weighted_top2 beating it on test_id. No other layer
+    reads the prompt next to the paper: method_alignment reads it next to solve.py (which
+    implements the definition correctly, so it passes), and rubric_source_fidelity reads
+    the RUBRIC next to the paper."""
+    prompt = _prompt(ctx, "instruction_source/default.md")
+    if prompt is None:
+        return skip("no instruction_source prompt")
+    return _per_paper_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "readme": (ctx.task.text("README.md") or "")[:12000] or None,
+        },
+        dimensions=["prompt_does_not_contradict_the_source"],
+        critical={"prompt_does_not_contradict_the_source"},
+        pass_at=7,
+    )
+
+
+@layer(phase="llm", blocking=False)
+def fixture_reproduces_the_source(ctx: Context) -> LayerResult:
+    """ADVISORY. Does the task's own data actually exhibit the phenomenon its source
+    describes?
+
+    Deliberately non-blocking. Whether a fixture reproduces a paper's finding is a
+    scientific judgement, and scientific accuracy is the reviewer's to rule on -- an LLM
+    should surface it, not reject on it. But a reviewer cannot see it without doing the
+    arithmetic themselves, so it is worth surfacing.
+
+    The failure it exists to raise: robust_adaptive_time_series_anomaly_detection mounts a
+    paper whose contribution its own README states as "probability-weighted top-k
+    combination trades a small in-distribution cost for robustness". Its golden has
+    weighted_top2 at 0.923835 vs selected_top1 at 0.916871 on test_id and 0.863133 vs
+    0.815735 on test_ood -- better on BOTH splits. There is no trade-off in the fixture:
+    the synthetic data does not show the effect the task was built to reproduce. Every
+    other check passes, because every other check compares the task to itself."""
+    prompt = _prompt(ctx, "fixture_source/default.md")
+    if prompt is None:
+        return skip("no fixture_source prompt")
+    answer = ctx.task.text("solution/answer.json")
+    if answer is None:
+        return skip("no solution/answer.json to compare against the source")
+    return _per_paper_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "readme": (ctx.task.text("README.md") or "")[:12000] or None,
+            "answer_json": answer,
+            "golden_report": (ctx.task.text("solution/report.md") or "")[:40000] or None,
+        },
+        dimensions=["fixture_exhibits_the_source_phenomenon"],
+        critical=set(),
+        pass_at=6,
+    )
+
 
 _METHOD_DIMS = ["prescribed_method_implemented", "no_contradicted_prohibitions",
                 "offline_only"]

@@ -132,7 +132,26 @@ Never award credit for a claim the trajectory contradicts.
 - [ ] Every item has category / weight / criterion / description
 - [ ] Categories from the five, spanning at least three
 - [ ] Weights are integers 1–5 and vary
-- [ ] Source Grounding items carry a `source` naming the location (or the corpus)
+- [ ] Source Grounding items carry a `source`
+- [ ] `source` names WHERE the content came from — paper + section/table/equation, or
+      `corpus` for a criterion spanning the set. Never a URL or DOI: the agent reads the
+      mounted paper, so a link is not a place anyone can check the criterion against.
+      `validate_task.py` fails this.
+- [ ] Every Source Grounding item pins content **only the source supplies** — not the
+      paper's title, not something `instruction.md` already states, not general domain
+      knowledge, and not a contentless "grounds X in paper Y". A criterion a model can
+      satisfy without opening the source tests nothing while still carrying weight
+      (QC: `source_grounding_requires_the_source`).
+- [ ] Every Source Grounding claim is **what the paper actually says**. The grading judge
+      never opens the paper — it checks the report against your criterion, so your
+      criterion IS the ground truth. Assert a value the paper does not have and you
+      invert the grade: the submission that read the paper fails, the one that guessed
+      passes (QC: `rubric_source_fidelity`, which reads the corpus and checks you).
+- [ ] Every Source Grounding item pins content **only the source supplies** — not the
+      paper's title, not something the instruction already states, not general domain
+      knowledge, and not a contentless "grounds X in paper Y". QC blocks on this
+      (`source_grounding_requires_the_source`): a grounding criterion a model can
+      satisfy without opening the source tests nothing while still carrying weight. naming the location (or the corpus)
 - [ ] Every Source Grounding criterion would FAIL for an agent that never opened the source — citation formatting, author-year etiquette, and "cites an additional reference" test nothing retrieved and are not Source Grounding
 - [ ] Execution & Validation items name the artifact or trajectory evidence
 - [ ] At least one negative (anti-gaming) criterion

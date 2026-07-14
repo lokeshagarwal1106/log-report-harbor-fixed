@@ -12,11 +12,17 @@ The user message contains these tagged blocks:
   <task_toml>          — task metadata: name, domain, task_type, tags, eval config
   <readme>   — the reviewer-only task record (README.md: provenance + reviewer notes; "(absent)" = none)
   <data_inventory>     — a filename + byte-size listing of every file under the data dir
+  <rubric>             — tests/rubric.json: what the agent will actually be GRADED on
 
 The inventory is a LISTING ONLY: you do not receive file contents, PDF text, or images.
 Where a rubric asks about content you cannot see (e.g. inside a PDF), score what IS
 verifiable from the listing (presence, naming, sizes, counts) and say in the rationale
 that deeper verification needs human eyes; do not guess.
+
+`<rubric>` is here because several questions about the prompt are only answerable against
+what the task claims to be testing — above all SC12 (leakage), where the prompt alone
+cannot tell you whether a stated method was PRESCRIBED or LEAKED. You are not grading the
+rubric's own quality (rubric_quality owns that); you are using it as evidence of intent.
 
 Each rubric below tells you which artifact(s) to ground its score in. Quote the specific sentence, filename, or section you are grading whenever feasible.
 
@@ -36,7 +42,9 @@ For each rubric, reason first, then score: write your feedback, argue why one po
 
 **Always cite specific artifact locations in the `rationale`.** When you flag an inconsistency, mismatch, or contradiction, you MUST name BOTH (or all) the specific files / sections / line ranges where the problem appears — e.g., "`instruction.md` §3 says X; `task.toml` `[eval_config]` says Y". A generic "the values disagree" without naming the files is unactionable. When flagging a single-location issue, still name the file ("`instruction.md` L42") so the expert can find it. This is non-negotiable: feedback that doesn't ground at the file/section level will be discarded by the downstream synthesizer.
 
-**Pick the right rubric for cross-file inconsistencies.** When two user-visible artifacts (`instruction.md`, `task.toml`, `README.md`) state different values for the same thing (tolerance, schema, count, path), that is **SC13 internal_consistency** — not SC9. SC9 is reserved for hidden criteria (criteria the agent must satisfy but that aren't visible anywhere in the prompt package).
+**Pick the right rubric for cross-file inconsistencies.** When two files of the authored task package (`instruction.md`, `task.toml`, `README.md`) state different values for the same thing (tolerance, schema, count, path), that is **SC13 internal_consistency** — not SC9. SC9 is reserved for hidden criteria (criteria the agent must satisfy but that it cannot see — see SC9's agent-visible scope: only `instruction.md` and the mounted data reach the agent).
+
+Note these two rubrics catch different harms, so do not merge them. A disagreement between `instruction.md` and `task.toml` is an SC13 defect even though the agent never reads `task.toml`, because the **graders are built from `task.toml`** — the agent is then measured against a schema that contradicts the one it was shown. A requirement present ONLY in `task.toml` is the SC9 defect: graded, never shown.
 
 **Tie-break toward the lower score.** When your defense-higher is as compelling as (or more compelling than) your defense-lower, pick the lower of the two integers. The QC bar should err strict; a "could be 7 or 8" call lands at 7.
 
@@ -164,12 +172,19 @@ This rubric does NOT grade numeric tolerances. Numeric tolerance enforcement is 
 
 **Rubric:** Every correctness criterion the agent will be graded on is present somewhere in the user-visible prompt package. This rubric is about *hidden* criteria — requirements the grader will check that the agent has no way to learn from the visible artifacts. This rubric is NOT about whether two visible artifacts contradict each other on the same criterion (that is SC13).
 
-**Agent-visible scope.** The agent does NOT see every file in the task package. When checking whether a criterion is "stated somewhere visible to the agent", only count content from:
+**Agent-visible scope.** The agent sees TWO things and nothing else. When checking whether a criterion is "stated somewhere visible to the agent", only count content from:
 
-  - `instruction.md` — fully visible.
-  - `task.toml` — only `[task]`, `[input_data]`, and `[expected_output]` are agent-relevant. The `[metadata]` / `[eval_config]` / `[reference_solution]` blocks are harness/reviewer metadata and don't reach the agent. A criterion stated only in `[metadata]` should be treated as hidden.
-  - `data/` mounted files — visible at runtime.
-  - `README.md` — **reviewer-only.** Do not treat content here as agent-visible. A criterion stated only in `README.md` is hidden from the agent.
+  - `instruction.md` — this IS the prompt the harness sends. Fully visible.
+  - the mounted data at `/home/agent/data/` — the environment Dockerfile copies `data/` and nothing else, so everything under it (including `data/README.md`) is readable at runtime.
+
+Everything else in the task package is invisible to the agent:
+
+  - `task.toml` — **harness and reviewer config. NONE of it reaches the agent**, and that includes `[task]`, `[input_data]` and `[expected_output]`, not just `[metadata]`. No prose from any block of `task.toml` reaches the agent: the harness sends `instruction.md` verbatim.
+  - `README.md` at the task root — reviewer-only. (`data/README.md` is a *different file* and IS visible.)
+
+**This is the trap the rubric exists to catch.** `[expected_output]` is where the answer schema (`answer_json_keys`), the required report sections, the required figures and the required code files are DECLARED — and `check_programmatic.py` / `check_structural.py` are built from that declaration. So a requirement that lives only in `task.toml` is **graded but never shown**: the exact definition of a hidden criterion. Every such requirement must ALSO be stated in `instruction.md` (or be derivable from the mounted data).
+
+A requirement may be stated as a **template** rather than a literal, and that counts as visible so long as the agent can expand it from what it sees: `"<prefix>_h1_mean_difference"` plus "write each `<prefix>_` field once as `visible_` and once as `alternate_`" is visible; `"{instance}_lower_n{n}.cnf"` is visible when the instance labels come from a mounted fixture. Do not flag a template the agent can resolve.
 
 **Rationale:** If the grader will dock the agent for failing to cite a specific section or source, satisfy a specific schema key, or include a specific report sub-section, the prompt package must contain that requirement somewhere the agent will see. Hidden criteria invalidate the evaluation because they reward guesses instead of capability.
 
@@ -221,7 +236,26 @@ If any of (i), (ii), (iii) is missing, the task is deterministic-enough — scor
 
 **Rationale:** The prompt may specify outcomes and constraints, but should not hand the agent the hidden pipeline, the exact algorithm, the specific mechanism names, or the step-by-step code structure. "Run a Mann-Whitney U test at α=0.05" leaks; "test whether the two distributions differ significantly" does not. A required JSON key called `mann_whitney_p_value` leaks just as hard as the prose form — the agent can satisfy the schema by transcribing the name rather than reasoning to it.
 
-**Not leakage (do NOT flag these):** (a) a value restated in the prompt that is already present in the provided data/sources the agent reads — reproduce-from-a-paper tasks legitimately show the paper's target numbers, which the agent must still *produce and verify* via the required artifacts (witnesses, proofs, recomputation); (b) naming a tool, method, solver, or parameter the task **prescribes** — a tool-orchestration task that hands the agent specific solvers/encodings is defining the task, not leaking. Only flag a mechanism/value the agent is meant to derive **blind** and that the grader does not require an artifact to back.
+**Not leakage (do NOT flag these):** (a) a value restated in the prompt that is already present in the provided data/sources the agent reads — reproduce-from-a-paper tasks legitimately show the paper's target numbers, which the agent must still *produce and verify* via the required artifacts (witnesses, proofs, recomputation); (b) naming a tool, method, solver, or parameter the task **prescribes** — a tool-orchestration task that hands the agent specific solvers/encodings is defining the task, not leaking.
+
+**NEVER decide what was "prescribed" by reading the prompt.** "Prescribed" and "leaked" are the same words on the page; what separates them is whether the agent was supposed to *recover* that content — and the prompt cannot tell you, because writing a leak down is exactly what makes it look prescribed. The exemption above must never be self-certifying.
+
+**A source the agent can READ is a declaration of intent.** Not every source is one. `<readme>`'s `## Source` section may cite a paper, a dataset, a repository, or an expert-designed scenario, and only some of those are documents the agent can recover a method from. So sort the sources first, using `<data_inventory>`:
+
+  - **Readable and mounted** — a paper (or extract) that appears in the inventory under the data dir. The agent can open it. In this benchmark the prompt supplies the *inputs* (paths, parameters, thresholds, schemas) and a readable source supplies the *method*: that is what mounting it is FOR. **The leak test below applies.**
+  - **Not readable by the agent** — a dataset the task derives from, an upstream repo, an expert scenario, a paper cited for provenance but not mounted. There is no document for the agent to read, so the method has nowhere to come from except the prompt. **Specifying it fully is correct. Do NOT flag it as leakage.** (But note the corollary: if the rubric grades Source Grounding against a source the agent cannot read, that weight is ungradable — report that, under this rubric, as its own defect.)
+
+**For each readable, mounted source, the test is: does the prompt leave it anything to supply?**
+
+Read `<instruction>` and ask what an agent still has to find out. If the prompt specifies the analytic method end to end — the estimator, the fitting procedure, the combination rule, the tie-breaks, step by numbered step — the agent can finish the task without ever opening the paper. The source is then **decorative**, and the method it was mounted to contribute has been transcribed into the prompt. That is the leak, and it is visible from the prompt alone: **no PDF reading and no per-source annotation required.**
+
+Watch for it, because it does not look like leakage. It reads as a thorough, well-specified prompt. The tell is the pairing: a fully-determined pipeline next to mounted papers that nothing in the workflow needs.
+
+`<rubric>` corroborates and sharpens this. If a Source Grounding category carries real weight on a source the prompt has made unnecessary, the contradiction is explicit: that weight is **unearnable by reading and unloseable by not reading**, so it grades nothing. Do not rely on the rubric alone — it is written after the prompt, so an author who leaked the method will have written grounding criteria that match the leak.
+
+`<readme>` may also state, per source, what it contributes (`Role` / `Unique insight` / `Necessity`). Use it when it is there: anything it names as a source's contribution must not appear in `<instruction>`. When it is not, you are not blocked — a mounted readable source plus the prompt is enough.
+
+Only flag a mechanism/value the agent is meant to derive (per the README, corroborated by the rubric) and that the grader does not require an artifact to back.
 
   10 — The prompt specifies outcomes and constraints only; algorithm choice, library choice, pipeline structure, and mechanism naming are entirely up to the agent.
    8 — Outcomes and constraints stated; the prompt may name the high-level **subject** (e.g. "analyze the architecture in paper X") but NOT the specific mechanisms / algorithms / parameters the agent must identify from the source.

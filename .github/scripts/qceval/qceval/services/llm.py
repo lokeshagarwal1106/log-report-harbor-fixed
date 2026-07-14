@@ -48,7 +48,14 @@ def _as_document_rejection(exc: Exception, documents: list[dict] | None) -> Docu
     if not isinstance(status, int) or not (400 <= status < 500) or status == 429:
         return None
     s = str(exc).lower()
-    if not any(w in s for w in ("document", "file", "pdf", "attachment")):
+    # An OVERSIZED request that carried attachments is about the attachments, whatever the
+    # wording: a `request_too_large` / 413 names no document, so it used to escape this map,
+    # raise as a generic error, and ERROR the whole layer -- a hard block on a task whose
+    # only sin is a big PDF. It is an environment limit, not a task defect: route it here so
+    # it lands as NEEDS_REVIEW.
+    oversize = status == 413 or any(w in s for w in (
+        "request_too_large", "too large", "exceeds the maximum", "size limit"))
+    if not oversize and not any(w in s for w in ("document", "file", "pdf", "attachment")):
         return None
     named = [d["name"] for d in documents if str(d.get("name", "")).lower() in s]
     name = named[0] if named else "; ".join(str(d.get("name", "")) for d in documents)

@@ -6,10 +6,10 @@ Every automated grade in this task descends from solve.py — the committed answ
 checker's baked constants, the rubric's quoted numbers — so a prompt that misdescribes the
 algorithm is invisible to every other check: the golden passes its own verifier perfectly
 while an agent that follows the prompt LITERALLY computes different numbers and fails.
-You are the only check that can see this. Real example of what you are here to catch: an
-instruction said to average raw count matrices "(no row normalization)" while solve.py
-row-normalized each matrix; the golden bound was the normalized value, and the literal
-reading gave a number four orders of magnitude away.
+You are the only check that can see this. The shape to catch: the instruction fixes a step
+explicitly — a normalization, an ordering, an aggregation, often as a parenthetical "(no X)"
+— and the code does the opposite. Every graded artifact is generated from the code, so all
+of them agree with each other and none of them agrees with the prompt.
 
 Compare the computation the instruction PRESCRIBES with the computation solve.py PERFORMS:
 

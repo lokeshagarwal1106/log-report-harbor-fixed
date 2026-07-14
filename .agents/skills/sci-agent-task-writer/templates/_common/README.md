@@ -19,10 +19,31 @@ Delete all HTML comments when done. -->
 | Identifier / URL | {{SOURCE_URL}} |
 | Publication date | {{SOURCE_DATE}} |
 | License | {{SOURCE_LICENSE}} |
+| Role | {{SOURCE_ROLE}} |
+| Unique insight | {{SOURCE_UNIQUE_INSIGHT}} |
+| Necessity | {{SOURCE_NECESSITY}} |
 
 <!-- Multi-source tasks: add one table per source. Primary paper must be
 published after 2025-08-31, supporting papers after 2025-03-31, datasets 2020
 or later, closed competitions >= 12 months. License must be CC0 or CC-BY. -->
+
+<!-- Role / Unique insight / Necessity are the task's DECLARATION OF INTENT, and
+they are required. This file is reviewer-only -- the agent never sees it -- so it
+is the one place you can state plainly what the source is FOR.
+
+  Role            what this source does for the task (primary method? grounds one
+                  component? supplies a convention?)
+  Unique insight  the contribution the agent is meant to RECOVER from it
+  Necessity       what the task cannot do without it
+
+The rule these exist to enforce: WHATEVER YOU NAME AS A SOURCE'S CONTRIBUTION MUST
+NOT APPEAR IN instruction.md. Write "unique insight: probability-weighted top-k
+combination" here and then spell that combination out as a numbered step in the
+prompt, and you have transcribed the paper into the task: the source is decorative,
+browsing is fictional, and every Source Grounding rubric point is unearnable by
+reading and unloseable by not reading. QC checks the prompt against these fields
+(instruction SC12), so a leak shows up as the contradiction it is. -->
+
 
 ## Eligibility
 
