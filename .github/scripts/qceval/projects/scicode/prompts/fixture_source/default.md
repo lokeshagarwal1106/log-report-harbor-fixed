@@ -73,11 +73,27 @@ Do NOT invent a defect.
 
 Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline:** state the paper's claim, then the values from `<answer_json>`,
-then whether the shape holds. Address ONLY this dimension. Write for a reviewer who will
-make the call — give them the arithmetic, not a verdict dressed as one. No hedging words,
-but no overreach either.
+**Rationale discipline:** use `rationale` for a concise synthesis of whether the complete
+evidence set shows that the fixture has the claimed shape. If the dimension is clean,
+state the paper's claim and the strongest confirming values there. Address ONLY this
+dimension. Write for a reviewer who will make the call — give them the arithmetic, not a
+verdict dressed as one. No hedging words, but no overreach either.
+
+**Finding discipline:** inspect every source phenomenon the fixture is intended to
+reproduce and enumerate EVERY independently actionable, substantiated mismatch in
+`findings`; never stop after the first or most important one. Use one entry per
+independently fixable defect. Similar mismatches at distinct claims, answer keys, splits,
+or other locations MUST remain distinct entries. Use multiple `locations` in one entry
+only when they jointly establish one comparison. Give each entry a concise, deterministic
+`finding_id` derived from its dimension, artifact, precise locator, and defect class so
+the same defect receives the same id across repeated reviews. State the paper's claim and
+the decisive `<answer_json>` values in `evidence`. `impact` explains how the fixture
+misses or reverses the phenomenon; `fix` gives the specific correction or reviewer
+action. When no defect exists, return `findings: []`. Do not put positive evidence in
+`findings`.
 
 {"dimensions": [
-  {"id": "fixture_exhibits_the_source_phenomenon", "score": <int 1-10>, "rationale": "<paper's claim + the task's numbers + does the shape hold>"}
+  {"id": "fixture_exhibits_the_source_phenomenon", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::paper-claim::answer-keys::defect-class>", "summary": "<concise mismatch>", "locations": ["<paper: precise claim/section>", "solution/answer.json: <precise keys>"], "evidence": ["<paper claim plus decisive task values and arithmetic>"], "impact": "<how the fixture misses or reverses the phenomenon>", "fix": "<specific correction or reviewer action>"}
+  ]}
 ]}

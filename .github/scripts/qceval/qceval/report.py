@@ -72,8 +72,28 @@ def to_markdown(decision: GateDecision) -> str:
         note = r.notes or (r.error or "")
         lines.append(f"- {g} `{r.layer_name}` [{r.phase}] **{r.verdict}**" + (f"  {note}" if note else ""))
         for c in r.checks:
-            if not c.passed:
-                lines.append(f"    - ✗ {c.name}: {c.detail}" + (f"  _fix:_ {c.fix}" if c.fix else ""))
+            if not c.passed or c.findings:
+                glyph = "✓" if c.passed else "✗"
+                advisory = "  _(passing dimension; advisory findings)_" if c.passed else ""
+                lines.append(
+                    f"    - {glyph} {c.name}: {c.detail}"
+                    + (f"  _fix:_ {c.fix}" if c.fix else "")
+                    + advisory
+                )
+                for index, finding in enumerate(c.findings, 1):
+                    label = f"`{finding.finding_id}`" if finding.finding_id else f"Finding {index}"
+                    support = (f" ({finding.support}/{finding.sample_count} samples)"
+                               if finding.sample_count >= 1 else "")
+                    body = finding.summary
+                    if finding.locations:
+                        body += f" [location: {', '.join(finding.locations)}]"
+                    if finding.evidence:
+                        body += f" [evidence: {'; '.join(finding.evidence)}]"
+                    if finding.impact:
+                        body += f" [impact: {finding.impact}]"
+                    if finding.fix:
+                        body += f" [fix: {finding.fix}]"
+                    lines.append(f"        {index}. {label}{support}: {body}")
     return "\n".join(lines)
 
 

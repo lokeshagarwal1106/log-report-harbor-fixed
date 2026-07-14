@@ -87,14 +87,28 @@ PDF is what the agent actually reads), names a paper not in the corpus, or is so
 
 Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline:** lead with the single most important concrete defect — cite
-the criterion id, what it asserts, and what the paper actually says — then the fix.
-Address ONLY the dimension. State definite findings; no hedging ("arguably",
-"possibly", "borderline"). If it is not a real defect, do not raise it. If a
-dimension is clean, say so plainly and score it high — do not manufacture a finding.
+**Rationale discipline:** use `rationale` for a concise synthesis of why the complete
+evidence set earns this score. Address ONLY the dimension. State definite findings; no
+hedging ("arguably", "possibly", "borderline"). If it is not a real defect, do not
+raise it. If a dimension is clean, cite the strongest positive evidence there and score
+it high — do not manufacture a finding.
+
+**Finding discipline:** inspect every relevant grounding criterion and enumerate EVERY
+independently actionable, substantiated defect in `findings`; never stop after the first
+or most important one. Use one entry per independently fixable defect. Similar defects at
+distinct criteria, papers, sections, claims, or other locations MUST remain distinct
+entries. Use multiple `locations` in one entry only when they jointly establish one
+cross-artifact defect. Give each entry a concise, deterministic `finding_id` derived from
+its dimension, artifact, precise locator, and defect class so the same defect receives
+the same id across repeated reviews. Quote the criterion and decisive paper text in
+`evidence`. `impact` explains the concrete violation of this dimension; `fix` gives the
+specific correction. When no defect exists, return `findings: []`. Do not put positive
+evidence in `findings`.
 
 {"dimensions": [
-  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<criterion id + its claim + what the paper says + fix>"}
+  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::criterion::source-location::defect-class>", "summary": "<concise defect>", "locations": ["<criterion id>", "<paper: precise section/table/equation>"], "evidence": ["<criterion claim and decisive source text>"], "impact": "<why this violates the dimension>", "fix": "<specific correction>"}
+  ]}
 ]}
 
 Use EXACTLY these `id` values, one entry each (2 total):

@@ -27,4 +27,22 @@ Score 1-10 (7 = the acceptable bar; 6 = borderline, flags for human review).
   If you genuinely cannot establish a date from the document, score exactly 5 and say so: an
   undatable paper is a review, not a rejection.
 
-Return JSON: {"dimensions": [{"id": ..., "score": ..., "rationale": ...}, ...]}
+Use `rationale` for a concise synthesis of why the complete date evidence earns the score;
+if the paper is clearly in policy, quote the strongest positive date evidence there. Inspect
+the complete document and enumerate EVERY independently actionable, substantiated date-policy
+defect or genuinely unverifiable date gap in `findings`; never stop after the first or most
+important one. Use one entry per independently fixable issue. Similar issues at distinct date
+lines or document locations MUST remain distinct entries. Use multiple `locations` in one entry
+only when they jointly establish one date conclusion. Give each entry a concise, deterministic
+`finding_id` derived from its dimension, paper, precise locator, and defect class so the same
+issue receives the same id across repeated reviews. Quote the decisive document date text in
+`evidence`. `impact` explains the policy violation or what cannot be verified; `fix` gives the
+specific correction or reviewer action. When no issue exists, return `findings: []`. Do not put
+positive evidence in `findings`.
+
+Return ONLY JSON:
+{"dimensions": [
+  {"id": "in_policy", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive date evidence>", "findings": [
+    {"finding_id": "<in_policy::paper::date-location::defect-class>", "summary": "<concise date-policy issue>", "locations": ["<paper: precise date line/page>"], "evidence": ["<verbatim date text>"], "impact": "<why this violates policy or is unverifiable>", "fix": "<specific correction or reviewer action>"}
+  ]}
+]}

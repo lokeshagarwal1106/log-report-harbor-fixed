@@ -13,8 +13,10 @@ import os
 import re
 import statistics
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+from ..result import Finding
 
 
 class DocumentRejectedError(Exception):
@@ -111,6 +113,211 @@ class DimensionScore:
     score: int | None    # 1..10, or None when the judge did not score it usably
     rationale: str = ""
     samples: tuple[int, ...] = ()   # per-sample scores behind a consensus value
+    findings: tuple[Finding, ...] = ()
+    sample_rationales: tuple["SampleRationale", ...] = ()
+    sample_count: int = 0           # total parseable judge samples, including gaps
+
+
+@dataclass(frozen=True)
+class SampleRationale:
+    """A raw per-sample rationale retained for legacy-model fallback rendering."""
+
+    score: int
+    text: str
+    had_structured_findings: bool
+
+
+def _strings(value) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(str(v).strip() for v in value
+                 if v is not None and str(v).strip())
+
+
+def _text(value) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _parse_finding(raw) -> Finding | None:
+    """Tolerantly parse one structured finding without invalidating its dimension."""
+    if isinstance(raw, str):
+        summary = raw.strip()
+        return Finding(summary=summary) if summary else None
+    if not isinstance(raw, dict):
+        return None
+    finding_id = _text(raw.get("finding_id", raw.get("id", raw.get("key", ""))))
+    summary = _text(raw.get(
+        "summary", raw.get("issue", raw.get("detail", raw.get("finding", "")))
+    ))
+    locations = _strings(raw.get("locations", raw.get("location", ())))
+    evidence = _strings(raw.get("evidence", raw.get("quote", ())))
+    impact = _text(raw.get("impact", ""))
+    fix = _text(raw.get("fix", ""))
+    if not any((finding_id, summary, locations, evidence, impact, fix)):
+        return None
+    return Finding(
+        finding_id=finding_id,
+        summary=summary,
+        locations=locations,
+        evidence=evidence,
+        impact=impact,
+        fix=fix,
+    )
+
+
+def _parse_findings(raw) -> tuple[Finding, ...]:
+    if isinstance(raw, (str, dict)):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return ()
+    parsed = (_parse_finding(item) for item in raw)
+    return tuple(f for f in parsed if f is not None)
+
+
+def _norm_anchor(text: str) -> str:
+    # Preserve case, operators, and punctuation in source anchors: Python symbols
+    # ``Foo``/``foo`` and checks ``x < y``/``x > y`` can be different defects.
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _norm_prose(text: str) -> str:
+    """Normalize fallback prose without imposing that looseness on source anchors."""
+    return _norm_anchor(text).casefold()
+
+
+def _defect_proxy(finding: Finding) -> tuple[str, ...]:
+    """Best-effort defect identity when the model omitted its stable finding ID."""
+    return tuple(value for value in (
+        _norm_prose(finding.summary),
+        _norm_prose(finding.impact),
+        _norm_prose(finding.fix),
+    ) if value)
+
+
+def _anchor_set(values: tuple[str, ...]) -> tuple[str, ...]:
+    """Canonicalize unordered source-anchor arrays without weakening their text."""
+    return tuple(sorted({_norm_anchor(value) for value in values if _norm_anchor(value)}))
+
+
+def _finding_key(finding: Finding) -> tuple | None:
+    """A conservative identity: never merge merely because issue prose is similar."""
+    if finding.finding_id:
+        # Locations participate even with an explicit ID, so a model that reuses a
+        # broad category ID for analogous defects in three files cannot collapse them.
+        return (
+            "id",
+            _anchor_set(finding.locations),
+            _norm_anchor(finding.finding_id),
+        )
+    defect = _defect_proxy(finding)
+    if finding.locations and finding.evidence and defect:
+        return (
+            "anchor",
+            _anchor_set(finding.locations),
+            _anchor_set(finding.evidence),
+            defect,
+        )
+    if finding.locations and defect:
+        return (
+            "location-defect",
+            _anchor_set(finding.locations),
+            defect,
+        )
+    # Evidence or prose alone cannot establish source identity. Keep partial,
+    # unanchored findings separate rather than merging analogous defects merely
+    # because the model described them the same way.
+    return None
+
+
+def _merge_texts(left: tuple[str, ...], right: tuple[str, ...]) -> tuple[str, ...]:
+    out = list(left)
+    seen = {_norm_anchor(v) for v in left}
+    for value in right:
+        key = _norm_anchor(value)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(value)
+    return tuple(out)
+
+
+def _merge_findings(ds: list[DimensionScore], med: int | None,
+                    sample_count: int) -> tuple[Finding, ...]:
+    """Union findings across samples, preserving near-median samples first.
+
+    Support is counted once per sample.  Stable IDs (or source/evidence fallbacks)
+    deduplicate paraphrases, while distinct source anchors remain distinct even when
+    their defect class is identical.
+    """
+    indexed = list(enumerate(ds))
+    if med is not None:
+        indexed.sort(key=lambda item: (
+            item[1].score is None,
+            abs(item[1].score - med) if item[1].score is not None else 0,
+            item[0],
+        ))
+    groups: dict[tuple, tuple[Finding, int]] = {}
+    order: list[tuple] = []
+    for sample_index, dimension in indexed:
+        seen_in_sample: set[tuple] = set()
+        for finding_index, finding in enumerate(dimension.findings):
+            key = _finding_key(finding)
+            if key is None:
+                key = ("unanchored", sample_index, finding_index)
+            if key in seen_in_sample:
+                continue
+            seen_in_sample.add(key)
+            if key not in groups:
+                groups[key] = (finding, 1)
+                order.append(key)
+                continue
+            current, support = groups[key]
+            groups[key] = (
+                replace(
+                    current,
+                    finding_id=current.finding_id or finding.finding_id,
+                    summary=current.summary or finding.summary,
+                    locations=_merge_texts(current.locations, finding.locations),
+                    evidence=_merge_texts(current.evidence, finding.evidence),
+                    impact=current.impact or finding.impact,
+                    fix=current.fix or finding.fix,
+                ),
+                support + 1,
+            )
+    return tuple(
+        replace(groups[key][0], support=groups[key][1], sample_count=sample_count)
+        for key in order
+    )
+
+
+def _coalesce_sample_dimensions(sample: list[DimensionScore]) -> list[DimensionScore]:
+    """Give each physical judge sample one finding record per dimension.
+
+    A malformed response can repeat a dimension object. Merge all of that response's
+    findings into one sample-level record so support cannot exceed N/N. The scoring
+    path deliberately retains the raw records to preserve legacy median and contested
+    behavior; this coalesced view is only for findings and fallback rationales.
+    """
+    by_id: dict[str, DimensionScore] = {}
+    order: list[str] = []
+    for dimension in sample:
+        current = by_id.get(dimension.id)
+        if current is None:
+            by_id[dimension.id] = dimension
+            order.append(dimension.id)
+            continue
+        by_id[dimension.id] = replace(
+            current,
+            score=(dimension.score if current.score is None else current.score),
+            rationale=(dimension.rationale
+                       if current.score is None and dimension.score is not None
+                       and dimension.rationale else current.rationale or dimension.rationale),
+            findings=current.findings + dimension.findings,
+        )
+    return [by_id[did] for did in order]
 
 
 def parse_dimensions(raw: str) -> list[DimensionScore]:
@@ -123,13 +330,23 @@ def parse_dimensions(raw: str) -> list[DimensionScore]:
     out: list[DimensionScore] = []
     if isinstance(obj, dict) and isinstance(obj.get("dimensions"), list):
         for d in obj["dimensions"]:
+            findings = _parse_findings(d.get("findings", ()))
             sc = _clamp(d.get("score"))
             if sc is None:
-                continue  # unscorable value: let the quorum logic see a gap, not a 1
+                # A malformed score is a quorum gap, not grounds to discard valid
+                # structured evidence that happened to accompany it.
+                if findings:
+                    out.append(DimensionScore(
+                        id=str(d.get("id", "")), score=None,
+                        rationale=str(d.get("rationale", d.get("reason", ""))),
+                        findings=findings,
+                    ))
+                continue
             out.append(DimensionScore(
                 id=str(d.get("id", "")),
                 score=sc,
                 rationale=str(d.get("rationale", d.get("reason", ""))),
+                findings=findings,
             ))
     elif isinstance(obj, dict):
         for k, v in obj.items():
@@ -158,27 +375,72 @@ def consensus(samples: list[list[DimensionScore]]) -> list[DimensionScore]:
     is not evidence that the task is bad. It is surfaced as an unscored dimension
     (score None) and the caller decides — see helpers.llm_judge.
     """
-    n = len(samples)
-    quorum = (n // 2) + 1
-    by_id: dict[str, list[DimensionScore]] = {}
+    finding_sample_count = len(samples)
+    coalesced_samples = [_coalesce_sample_dimensions(sample) for sample in samples]
+    # Before finding-only records existed, a response with no usable score was
+    # dropped by parse_dimensions. Preserve that exact scoring denominator: an
+    # evidence-only response may contribute findings, but cannot raise quorum for
+    # this or an unrelated dimension.
+    score_sample_count = sum(
+        any(d.score is not None for d in sample) for sample in samples
+    )
+    quorum = (score_sample_count // 2) + 1
+    score_by_id: dict[str, list[DimensionScore]] = {}
+    finding_by_id: dict[str, list[DimensionScore]] = {}
+    dimension_order: list[str] = []
+    seen_dimensions: set[str] = set()
+    # Preserve HEAD's raw scoring behavior exactly, including malformed responses
+    # that repeat a dimension object. Coalescing is only for finding identity and
+    # once-per-physical-sample support.
     for sample in samples:
         for d in sample:
-            by_id.setdefault(d.id, []).append(d)
+            score_by_id.setdefault(d.id, []).append(d)
+            if d.id not in seen_dimensions:
+                seen_dimensions.add(d.id)
+                dimension_order.append(d.id)
+    for sample in coalesced_samples:
+        for d in sample:
+            finding_by_id.setdefault(d.id, []).append(d)
+            if d.id not in seen_dimensions:
+                seen_dimensions.add(d.id)
+                dimension_order.append(d.id)
     out: list[DimensionScore] = []
-    for did, ds in by_id.items():
-        spread = sorted(d.score for d in ds)
-        if len(ds) < quorum:
+    for did in dimension_order:
+        score_records = score_by_id.get(did, [])
+        finding_records = finding_by_id.get(did, [])
+        scored = [d for d in score_records if d.score is not None]
+        spread = sorted(d.score for d in scored)
+        sample_rationales = tuple(
+            SampleRationale(
+                score=d.score,
+                text=(d.rationale or "").strip(),
+                had_structured_findings=bool(d.findings),
+            )
+            for d in finding_records if d.score is not None and d.rationale
+        )
+        if len(scored) < quorum:
             out.append(DimensionScore(
                 id=did, score=None,
                 rationale=f"judge did not reliably score this dimension "
-                          f"({len(ds)}/{n} samples); scores seen: {spread}"))
+                          f"({len(scored)}/{score_sample_count} samples); "
+                          f"scores seen: {spread}",
+                samples=tuple(spread),
+                findings=_merge_findings(
+                    finding_records, None, finding_sample_count),
+                sample_rationales=sample_rationales,
+                sample_count=finding_sample_count,
+            ))
             continue
-        med = int(round(statistics.median(d.score for d in ds)))
+        med = int(round(statistics.median(d.score for d in scored)))
         # rationale from the sample nearest the median, never an outlier's
-        closest = min(ds, key=lambda d: (abs(d.score - med), not d.rationale))
+        closest = min(scored, key=lambda d: (abs(d.score - med), not d.rationale))
         out.append(DimensionScore(id=did, score=med,
                                   rationale=(closest.rationale or "").strip(),
-                                  samples=tuple(spread)))
+                                  samples=tuple(spread),
+                                  findings=_merge_findings(
+                                      finding_records, med, finding_sample_count),
+                                  sample_rationales=sample_rationales,
+                                  sample_count=finding_sample_count))
     return out
 
 

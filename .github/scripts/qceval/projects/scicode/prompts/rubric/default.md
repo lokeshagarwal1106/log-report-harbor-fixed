@@ -253,10 +253,14 @@ paper over it with a vaguer criterion.
 
 Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline (every dimension):** lead with the single most important concrete defect — cite the criterion id and what is wrong — then the fix. Address ONLY this dimension. State definite findings — no hedging words ("somewhat", "arguably", "plausibly", "borderline", "not entirely"). If it is not a real defect, do not raise it.
+**Rationale discipline (every dimension):** use `rationale` for a concise synthesis of why the complete evidence set earns this score. If the dimension is clean, cite the strongest positive evidence there. Address ONLY this dimension. State definite findings — no hedging words ("somewhat", "arguably", "plausibly", "borderline", "not entirely"). If it is not a real defect, do not raise it.
+
+**Finding discipline (every dimension):** inspect every relevant criterion and artifact and enumerate EVERY independently actionable, substantiated defect in `findings`; never stop after the first or most important one. Use one entry per independently fixable defect. Similar defects at distinct criteria, files, checks, keys, claims, or other locations MUST remain distinct entries. Use multiple `locations` in one entry only when they jointly establish one cross-artifact defect. Give each entry a concise, deterministic `finding_id` derived from its dimension, artifact, precise locator, and defect class so the same defect receives the same id across repeated reviews. Quote the decisive criterion text, checker expression, or golden value in `evidence`. `impact` explains the concrete violation of this dimension; `fix` gives the specific permitted correction. When no defect exists, return `findings: []`. Do not put positive evidence in `findings`.
 
 {"dimensions": [
-  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<lead with the concrete defect + fix>"}
+  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::artifact::locator::defect-class>", "summary": "<concise defect>", "locations": ["<artifact: precise criterion/function/key>"], "evidence": ["<verbatim text, expression, or concrete values>"], "impact": "<why this violates the dimension>", "fix": "<specific permitted correction>"}
+  ]}
 ]}
 
 Use EXACTLY these `id` values, one entry each (10 total):

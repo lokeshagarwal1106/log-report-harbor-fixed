@@ -142,14 +142,27 @@ then told the false thing, and the rubric is written from the same belief.
 
 Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline:** lead with the single most important concrete defect — quote the
-claim, then the artifact values or the code that contradict it, then the fix.
-Address ONLY the dimension. State definite findings; no hedging ("arguably", "possibly",
-"borderline"). If a dimension is clean, say so plainly and score it high — do not
-manufacture a defect.
+**Rationale discipline:** use `rationale` for a concise synthesis of why the complete
+evidence set earns this score. Address ONLY the dimension. State definite findings; no
+hedging ("arguably", "possibly", "borderline"). If a dimension is clean, cite the
+strongest positive evidence there and score it high — do not manufacture a defect.
+
+**Finding discipline:** inspect every relevant claim and artifact and enumerate EVERY
+independently actionable, substantiated defect in `findings`; never stop after the first
+or most important one. Use one entry per independently fixable defect. Similar defects at
+distinct claims, files, keys, functions, or other locations MUST remain distinct entries.
+Use multiple `locations` in one entry only when they jointly establish one cross-artifact
+contradiction. Give each entry a concise, deterministic `finding_id` derived from its
+dimension, artifact, precise locator, and defect class so the same defect receives the
+same id across repeated reviews. Quote the claim and the decisive artifact values or code
+in `evidence`. `impact` explains the concrete violation of this dimension; `fix` gives
+the specific correction. When no defect exists, return `findings: []`. Do not put
+positive evidence in `findings`.
 
 {"dimensions": [
-  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<the claim + what refutes it + the fix>"}
+  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::artifact::claim-or-key::defect-class>", "summary": "<concise defect>", "locations": ["<artifact: precise claim/key/function>"], "evidence": ["<quoted claim plus refuting values or code>"], "impact": "<why this violates the dimension>", "fix": "<specific correction>"}
+  ]}
 ]}
 
 Use EXACTLY these `id` values, one entry each (4 total):

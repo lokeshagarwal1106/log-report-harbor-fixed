@@ -168,10 +168,25 @@ return llm_judge(
 )
 ```
 
-The judge prompt must return JSON scoring exactly the declared `dimensions` (1 to 10). The
-service runs N samples (default 3, `QCEVAL_LLM_SAMPLES`) and takes a **consensus with quorum**
-(median per dimension, with the rationale taken from a sample that actually scored near the
-median, never an outlier's).
+The judge prompt must return JSON scoring exactly the declared `dimensions` (1 to 10). Every
+dimension also returns an exhaustive `findings` array: one independently actionable defect per
+entry, with a stable source anchor, evidence, impact, and fix. The service runs N samples
+(default 3, `QCEVAL_LLM_SAMPLES`) and takes a **consensus with quorum**: the score is the median
+per dimension and its summary rationale comes from a sample that actually scored near that
+median, never an outlier's. Findings are aggregated separately: they are unioned across every
+sample that scored the dimension and conservatively deduplicated by their stable source anchor.
+Similar defects at distinct locations remain distinct findings. Support counts show how many
+samples independently reported each item. Partial findings without a stable ID or enough
+location-plus-defect identity remain separate rather than risking a false merge.
+
+Findings are evidence attached to the consensus score. They never alter pass/fail, criticality,
+the contested calculation, or the gate verdict. Findings attached to passing dimensions are
+rendered as non-blocking advisory items as well as retained in the JSON artifact, so aggregation
+does not hide a definite minor defect merely because the median still cleared the bar. Legacy
+judge responses that omit the structured array retain distinct failing-sample rationales as
+fallback findings, so upgrading the output contract cannot silently lose the behavior it replaces.
+Likewise, a valid finding attached to an unusable score is retained as evidence, but an
+evidence-only response does not vote or raise the quorum threshold for any score.
 
 Scoring rules, all of which exist to stop judge noise from destroying a good task:
 

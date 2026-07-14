@@ -18,16 +18,32 @@ Score each dimension 1-10 (6 = acceptable bar). When a fact is genuinely unverif
 what you were given, score exactly 5 and name what is missing — an unverifiable claim is a
 review, not a rejection. Do not default low.
 
-Return ONLY a JSON object. Lead each rationale with the one concrete issue; no hedging
-("somewhat", "arguably", "plausibly"); if there is no issue, name what makes it clearly acceptable:
+Return ONLY a JSON object. Use each `rationale` for a concise synthesis of why the complete
+evidence set earns the score; if a dimension is clean, name the strongest positive evidence
+there. No hedging ("somewhat", "arguably", "plausibly"). Inspect the complete paper and task
+surface and enumerate EVERY independently actionable, substantiated defect or genuinely
+unverifiable policy gap in `findings`; never stop after the first or most important one. Use one
+entry per independently fixable issue. Similar issues at distinct papers, sections, claims,
+requirements, or other locations MUST remain distinct entries. Use multiple `locations` in one
+entry only when they jointly establish one cross-artifact issue. Give each entry a concise,
+deterministic `finding_id` derived from its dimension, artifact, precise locator, and defect class
+so the same issue receives the same id across repeated reviews. Quote the decisive paper or task
+text in `evidence`. `impact` explains the concrete violation or what cannot be verified; `fix`
+gives the specific correction or reviewer action. When no issue exists, return `findings: []`.
+Do not put positive evidence in `findings`:
 {"dimensions": [
-  {"id": "suitability", "score": <int>, "rationale": "<the specific method and its I/O, or why it is not implementable>"},
-  {"id": "novelty", "score": <int>, "rationale": "<the specific novel contribution, or why it is standard/background>"},
-  {"id": "in_policy", "score": <int>, "rationale": "<the specific policy issue (anchor before the cutoff, survey/review, pure theory, unverifiable) or 'in policy'>"}
+  {"id": "suitability", "score": <int>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::artifact::locator::defect-class>", "summary": "<concise issue>", "locations": ["<artifact: precise paper section/requirement>"], "evidence": ["<decisive paper or task text>"], "impact": "<why this violates the dimension or is unverifiable>", "fix": "<specific correction or reviewer action>"}
+  ]},
+  {"id": "novelty", "score": <int>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::artifact::locator::defect-class>", "summary": "<concise issue>", "locations": ["<artifact: precise paper section/claim>"], "evidence": ["<decisive paper or task text>"], "impact": "<why this violates the dimension or is unverifiable>", "fix": "<specific correction or reviewer action>"}
+  ]},
+  {"id": "in_policy", "score": <int>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::artifact::locator::defect-class>", "summary": "<concise issue>", "locations": ["<artifact: precise paper date/type/policy fact>"], "evidence": ["<decisive paper or task text>"], "impact": "<why this violates policy or is unverifiable>", "fix": "<specific correction or reviewer action>"}
+  ]}
 ]}
 
 - suitability: a real, implementable computational method with defined I/O underlies the task.
 - novelty: the paper introduces a specific new method the task must reproduce (not textbook/general knowledge).
 - in_policy: recent enough, not a survey/review/pure-theory, and the source is real and verifiable.
 **Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
-

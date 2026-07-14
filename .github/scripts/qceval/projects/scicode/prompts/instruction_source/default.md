@@ -79,11 +79,26 @@ actually says, then the fix.
 
 Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline:** lead with the prompt's sentence, then the paper's actual text,
-then the fix. Address ONLY this dimension. State definite findings; no hedging
-("arguably", "possibly", "borderline"). If the prompt is faithful to this paper, say so
-plainly and score high — do not manufacture a defect.
+**Rationale discipline:** use `rationale` for a concise synthesis of why the complete
+evidence set earns this score. Address ONLY this dimension. State definite findings; no
+hedging ("arguably", "possibly", "borderline"). If the prompt is faithful to this
+paper, cite the strongest positive evidence there and score high — do not manufacture a
+defect.
+
+**Finding discipline:** inspect every prompt statement about this paper and enumerate
+EVERY independently actionable, substantiated contradiction in `findings`; never stop
+after the first or most important one. Use one entry per independently fixable defect.
+Similar contradictions at distinct prompt sentences or paper locations MUST remain
+distinct entries. Use multiple `locations` in one entry only when they jointly establish
+one cross-artifact contradiction. Give each entry a concise, deterministic `finding_id`
+derived from its dimension, artifact, precise locator, and defect class so the same
+defect receives the same id across repeated reviews. Quote the prompt sentence and the
+paper's decisive text in `evidence`. `impact` explains the concrete violation of this
+dimension; `fix` gives the specific correction. When no defect exists, return
+`findings: []`. Do not put positive evidence in `findings`.
 
 {"dimensions": [
-  {"id": "prompt_does_not_contradict_the_source", "score": <int 1-10>, "rationale": "<prompt's claim + what the paper says + fix>"}
+  {"id": "prompt_does_not_contradict_the_source", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::instruction-location::paper-location::defect-class>", "summary": "<concise contradiction>", "locations": ["instruction.md: <precise sentence/section>", "<paper: precise section/page>"], "evidence": ["<prompt claim and decisive paper text>"], "impact": "<why this contradicts the source>", "fix": "<specific correction>"}
+  ]}
 ]}

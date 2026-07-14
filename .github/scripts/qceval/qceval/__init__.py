@@ -11,6 +11,7 @@ from .helpers import llm_judge
 from .registry import layer, registered
 from .result import (
     CheckResult,
+    Finding,
     LayerResult,
     Severity,
     Stage,
@@ -29,7 +30,7 @@ __all__ = [
     # context
     "Context", "TaskBundle", "RunGrid", "RunCell",
     # results + helpers
-    "CheckResult", "LayerResult", "Verdict", "Severity", "Stage",
+    "CheckResult", "Finding", "LayerResult", "Verdict", "Severity", "Stage",
     "check", "checks", "skip", "ok", "fail", "error", "llm_judge",
     # config
     "Manifest", "load_manifest",

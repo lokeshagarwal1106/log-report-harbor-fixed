@@ -167,7 +167,8 @@ def _per_paper_judge(ctx: Context, *, prompt: str, targets: dict, dimensions: li
             continue
         for c in res.checks:
             items.append(CheckResult(name=f"{c.name}[{p.name}]", passed=c.passed,
-                                     severity=c.severity, detail=c.detail, fix=c.fix))
+                                     severity=c.severity, detail=c.detail, fix=c.fix,
+                                     findings=c.findings))
     return checks(items, notes=f"{len(pdfs)} paper(s), one judge call each")
 
 

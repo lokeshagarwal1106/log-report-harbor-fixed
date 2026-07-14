@@ -36,11 +36,11 @@ Each rubric below tells you which artifact(s) to ground its score in. Quote the 
    5 — borderline (noticeable flaw; below ship bar)
    1 — severely broken
 
-For each rubric, reason first, then score: write your feedback, argue why one point lower would be too low and one point higher too high (the ±1 defense below), and only then commit to the integer. In the final JSON, fold the feedback and both defenses into that rubric's `rationale`.
+For each rubric, reason first, then score: consider every independently actionable defect, argue why one point lower would be too low and one point higher too high (the ±1 defense below), and only then commit to the integer. In the final JSON, use that rubric's `rationale` for the score synthesis and both defenses; put every substantiated defect in its `findings` array.
 
 **One concept per rubric.** Each rubric measures ONE single property of the prompt. There are no multi-axis rubrics — if you find yourself wanting to average over several sub-checks to produce a score, you are scoring the wrong rubric. Find the rubric that names the specific sub-check you're considering and score it there. Each rubric's score reflects only its own narrow concept.
 
-**Always cite specific artifact locations in the `rationale`.** When you flag an inconsistency, mismatch, or contradiction, you MUST name BOTH (or all) the specific files / sections / line ranges where the problem appears — e.g., "`instruction.md` §3 says X; `task.toml` `[eval_config]` says Y". A generic "the values disagree" without naming the files is unactionable. When flagging a single-location issue, still name the file ("`instruction.md` L42") so the expert can find it. This is non-negotiable: feedback that doesn't ground at the file/section level will be discarded by the downstream synthesizer.
+**Always cite specific artifact locations in each finding.** When you flag an inconsistency, mismatch, or contradiction, you MUST name BOTH (or all) the specific files / sections / line ranges where the problem appears — e.g., "`instruction.md` §3 says X; `task.toml` `[eval_config]` says Y". A generic "the values disagree" without naming the files is unactionable. When flagging a single-location issue, still name the file ("`instruction.md` L42") so the expert can find it. This is non-negotiable: a finding that is not grounded at the file/section level will be discarded by the downstream synthesizer.
 
 **Pick the right rubric for cross-file inconsistencies.** When two files of the authored task package (`instruction.md`, `task.toml`, `README.md`) state different values for the same thing (tolerance, schema, count, path), that is **SC13 internal_consistency** — not SC9. SC9 is reserved for hidden criteria (criteria the agent must satisfy but that it cannot see — see SC9's agent-visible scope: only `instruction.md` and the mounted data reach the agent).
 
@@ -55,7 +55,7 @@ Before committing to a score, make two short arguments:
   - defense-lower — argue why your score MINUS ONE is too low. What would have to be true for the artifact to deserve `score - 1` instead?
   - defense-higher — argue why your score PLUS ONE is too high. What would have to be true for the artifact to deserve `score + 1` instead?
 
-Do this for every rubric regardless of which integer you land on; it forces calibration: an "8 across the board" must defend why a 9 wouldn't be more honest, and a "5" must defend why it's not actually a 4 or a 6. Summarize both in the rubric's `rationale`.
+Do this for every rubric regardless of which integer you land on; it forces calibration: an "8 across the board" must defend why a 9 wouldn't be more honest, and a "5" must defend why it's not actually a 4 or a 6. Summarize both in the rubric's `rationale`; do not use that synthesis as a substitute for enumerating the findings.
 
 How to write a defense:
 
@@ -384,10 +384,14 @@ For tasks matching one of those types, "compliance-dominated" should score 7 ins
 
 Score the 19 rubrics listed below. Return ONLY a single JSON object, no markdown, no prose.
 
-**Rationale discipline (every dimension):** lead with the single most important concrete defect — cite the file and location, and state what it does vs what the instruction/task.toml declares — then the fix. Address ONLY this dimension: an issue that belongs to another listed dimension goes there, not here. State definite findings — no hedging words ("somewhat", "arguably", "roughly", "not entirely", "materially", "plausibly"). If it is not a real defect, do not raise it.
+**Rationale discipline (every dimension):** use `rationale` only for a concise synthesis of why the complete evidence set earns this score, including the required ±1 defenses. If the dimension is clean, cite the strongest positive evidence there. Address ONLY this dimension: an issue that belongs to another listed dimension goes there, not here. State definite findings — no hedging words ("somewhat", "arguably", "roughly", "not entirely", "materially", "plausibly"). If it is not a real defect, do not raise it.
+
+**Finding discipline (every dimension):** inspect the entire relevant artifact surface and enumerate EVERY independently actionable, substantiated defect in `findings`; never stop after the first or most important one. Use one entry per independently fixable defect. Similar defects at distinct files, functions, criteria, keys, claims, or other locations MUST remain distinct entries. Use multiple `locations` in one entry only when they jointly establish one cross-artifact defect, such as a contradiction. Give each entry a concise, deterministic `finding_id` derived from its dimension, artifact, precise locator, and defect class so the same defect receives the same id across repeated reviews. Quote the decisive expression, text, or values in `evidence`. `impact` explains the concrete violation of this dimension; `fix` gives the specific permitted correction. When no defect exists, return `findings: []`. Do not put positive evidence in `findings`.
 
 {"dimensions": [
-  {"id": "<rubric_id>", "score": <int 1-10>, "rationale": "<feedback; cite the file/section; fold your ±1 defenses into one or two sentences>"}
+  {"id": "<rubric_id>", "score": <int 1-10>, "rationale": "<score synthesis; fold your ±1 defenses into one or two sentences>", "findings": [
+    {"finding_id": "<dimension::artifact::locator::defect-class>", "summary": "<concise defect>", "locations": ["<artifact: precise section/line/key>"], "evidence": ["<verbatim text or concrete values>"], "impact": "<why this violates the dimension>", "fix": "<specific correction>"}
+  ]}
 ]}
 
 Use EXACTLY these `id` values, one entry each (19 total):

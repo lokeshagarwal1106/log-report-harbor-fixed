@@ -80,4 +80,26 @@ exactly 6 and name the step — an untraceable step is a review, not a rejection
   - 5: a live fetch exists on some executable path.
   - 1: solve.py fetches a graded input from a live endpoint, or fetches with a silent fallback.
 
-Return JSON: {"dimensions": [{"id": ..., "score": ..., "rationale": ...}, ...]}
+Use each `rationale` for a concise synthesis of why the complete evidence set earns the
+score; when a dimension is clean, cite its strongest positive evidence there. Inspect the
+entire instruction and implementation surface and enumerate EVERY independently
+actionable, substantiated defect in `findings`; never stop after the first or most
+important one. Use one entry per independently fixable defect. Similar defects at
+distinct files, functions, prescribed steps, prohibitions, network calls, or other
+locations MUST remain distinct entries. Use multiple `locations` in one entry only when
+they jointly establish one cross-artifact contradiction. Give each entry a concise,
+deterministic `finding_id` derived from its dimension, artifact, precise locator, and
+defect class so the same defect receives the same id across repeated reviews. Quote the
+decisive instruction and code in `evidence`. `impact` explains the concrete violation of
+the dimension; `fix` gives the specific correction. When no defect exists, return
+`findings: []`. Do not put positive evidence in `findings`.
+
+Return ONLY JSON:
+{"dimensions": [
+  {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<score synthesis or strongest positive evidence>", "findings": [
+    {"finding_id": "<dimension::artifact::locator::defect-class>", "summary": "<concise defect>", "locations": ["<artifact: precise function/step/line>"], "evidence": ["<decisive instruction and code text>"], "impact": "<why this violates the dimension>", "fix": "<specific correction>"}
+  ]}
+]}
+
+Use EXACTLY these `id` values, one entry each (3 total):
+prescribed_method_implemented, no_contradicted_prohibitions, offline_only

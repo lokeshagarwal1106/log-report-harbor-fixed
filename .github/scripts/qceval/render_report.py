@@ -9,8 +9,8 @@ Usage:
 Reads every qceval phase artifact JSON under <qc_json_dir> (recursively, so both a
 flat dir and `gh run download`'s per-artifact subdirs work) and renders the
 old-qc-aggregate-style markdown: header with overall verdict, a per-task details
-block with a Stage|Layer|Status|Detail table, a Findings section (failing checks /
-dimensions only, with fixes), and a Data-producing pipelines table.
+block with a Stage|Layer|Status|Detail table, a Findings section (all failed checks
+plus advisory findings on passing dimensions), and a Data-producing pipelines table.
 
 --runs is a JSON list of workflow runs [{name,status,conclusion,url}] used for the
 pipelines table. --pending marks pipelines whose re-run is expected to follow this
@@ -147,32 +147,83 @@ def _detail_cell(r: dict) -> str:
             + (f" +{len(failed)-3}" if len(failed) > 3 else ""))
 
 
+def _list_field(value) -> list[str]:
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value if str(v)]
+    return []
+
+
+def _nested_findings(c: dict) -> list[str]:
+    """Render every cross-sample finding without changing the parent check verdict."""
+    lines: list[str] = []
+    for index, finding in enumerate(c.get("findings") or [], 1):
+        if not isinstance(finding, dict):
+            finding = {"summary": str(finding)}
+        fid = _inline(str(finding.get("finding_id") or ""))
+        label = f"`{fid}`" if fid else f"Finding {index}"
+        support = finding.get("support")
+        sample_count = finding.get("sample_count")
+        support_text = ""
+        if (isinstance(support, int) and isinstance(sample_count, int)
+                and sample_count >= 1):
+            support_text = f" _(reported by {support}/{sample_count} samples)_"
+        summary = _inline(str(finding.get("summary") or ""))
+        line = f"  {index}. {label}{support_text}"
+        if summary:
+            line += f" — {summary}"
+        locations = _list_field(finding.get("locations"))
+        evidence = _list_field(finding.get("evidence"))
+        if locations:
+            line += " **Location:** " + ", ".join(f"`{_inline(v)}`" for v in locations)
+        if evidence:
+            line += " **Evidence:** " + " · ".join(_inline(v) for v in evidence)
+        if finding.get("impact"):
+            line += f" **Impact:** {_inline(str(finding['impact']))}"
+        if finding.get("fix"):
+            line += f" **Fix:** {_inline(str(finding['fix']))}"
+        lines.append(line)
+    return lines
+
+
+def _has_findings(r: dict) -> bool:
+    return any(c.get("findings") for c in (r.get("checks") or []))
+
+
 def _findings_block(r: dict) -> str:
-    """Failing checks/dimensions only, with fixes; passing collapsed to a count."""
+    """Render every finding; collapse only passing checks that have none."""
     parts: list[str] = []
     if r.get("error"):
         parts += ["```", str(r["error"])[:2000], "```"]
         return "\n".join(parts)
     checks = r.get("checks") or []
-    failing = [c for c in checks if not c.get("passed")]
-    passing = len(checks) - len(failing)
-    for c in failing:
+    reported = [c for c in checks if not c.get("passed") or c.get("findings")]
+    passing_hidden = sum(
+        1 for c in checks if c.get("passed") and not c.get("findings")
+    )
+    for c in reported:
         dim = _dim_of(c)
-        crit = " **[CRITICAL]**" if c.get("severity") == "critical" else ""
+        if c.get("passed"):
+            status = " **[PASS / ADVISORY]**"
+        else:
+            status = " **[CRITICAL]**" if c.get("severity") == "critical" else ""
         if dim:
             score, spread, rationale = dim
             shown = f"**{score}/10**" + (f" (samples {spread})" if spread else "")
-            parts.append(f"- `{c['name']}` {shown}{crit} — {_inline(rationale)}")
+            parts.append(f"- `{c['name']}` {shown}{status} — {_inline(rationale)}")
+            parts.extend(_nested_findings(c))
         else:
-            line = f"- `{c['name']}`{crit}"
+            line = f"- `{c['name']}`{status}"
             if c.get("detail"):
                 line += f" — {_inline(str(c['detail']))}"
             parts.append(line)
             if c.get("fix"):
                 parts.append(f"  **Fix:** {_inline(str(c['fix']))}")
-    if passing and failing:
-        parts += ["", f"<sub>_({passing} passing check{'s' if passing != 1 else ''} hidden)_</sub>"]
-    elif not failing:
+            parts.extend(_nested_findings(c))
+    if passing_hidden and reported:
+        parts += ["", f"<sub>_({passing_hidden} passing check{'s' if passing_hidden != 1 else ''} without findings hidden)_</sub>"]
+    elif not reported:
         parts.append("_(all items passing)_")
     return "\n".join(parts)
 
@@ -445,13 +496,30 @@ def _pipelines_table(task: str, runs: list[dict], pending: set[str]) -> list[str
 
 
 def _hard_truncate(body: str, budget: int) -> str:
-    marker = (f"\n\n> ⚠️ Body exceeded {budget:,} bytes — trailing detail truncated. "
+    notice = (f"\n\n> ⚠️ Body exceeded {budget:,} bytes — trailing detail truncated. "
               "See the Auto QC run artifacts for full content.\n")
-    keep = budget - len(marker.encode("utf-8")) - 500
-    cut = body.encode("utf-8")[:keep].decode("utf-8", errors="ignore").rsplit("\n", 1)[0]
-    unclosed = cut.count("<details") - cut.count("</details>")
-    cut += "\n" + "</details>\n" * max(unclosed, 0)
-    return cut + marker
+
+    # The workflow gate parses this marker from the rendered comment.  Findings
+    # can make the body large, so reserve space for the marker rather than
+    # accidentally truncating it with the trailing detail.
+    gate_match = re.search(r"(?m)^(<!-- worst:[A-Z_]+ -->)\s*\Z", body)
+    gate_marker = gate_match.group(1) if gate_match else ""
+    content = body[:gate_match.start()].rstrip() if gate_match else body
+    suffix = notice + (f"\n{gate_marker}\n" if gate_marker else "")
+
+    # Closing an interrupted <details> block consumes a little additional
+    # space. Recalculate if necessary so the final UTF-8 body stays in budget.
+    keep = max(budget - len(suffix.encode("utf-8")) - 500, 0)
+    while True:
+        cut = content.encode("utf-8")[:keep].decode(
+            "utf-8", errors="ignore"
+        ).rsplit("\n", 1)[0]
+        unclosed = max(cut.count("<details") - cut.count("</details>"), 0)
+        candidate = cut + "\n" + "</details>\n" * unclosed + suffix
+        overflow = len(candidate.encode("utf-8")) - budget
+        if overflow <= 0 or keep == 0:
+            return candidate
+        keep = max(keep - overflow - 16, 0)
 
 
 def main() -> int:
@@ -508,7 +576,8 @@ def main() -> int:
         out.append("_No qceval results for this commit yet — workflows still pending or no changed task._")
     else:
         shown = [r for r in results if (r.get("verdict") or "").upper() != "SKIPPED"]
-        needs_attention = worst in ("REJECT", "ERROR", "NEEDS_REVIEW")
+        has_findings = any(_has_findings(r) for r in shown)
+        needs_attention = worst in ("REJECT", "ERROR", "NEEDS_REVIEW") or has_findings
         bits = [f"{VERDICT_ICON[v]} {counts[v]} {v.lower().replace('_', ' ')}"
                 for v in ("REJECT", "ERROR", "NEEDS_REVIEW", "APPROVE")
                 if counts[v]]
@@ -524,7 +593,8 @@ def main() -> int:
             out.append(f"| {stage} | `{r.get('layer_name')}` | {_status_cell(r)} | {_detail_cell(r)} |")
 
         drills = [r for r in keyed
-                  if (r.get("verdict") or "").upper() in ("REJECT", "NEEDS_REVIEW", "ERROR")]
+                  if ((r.get("verdict") or "").upper()
+                      in ("REJECT", "NEEDS_REVIEW", "ERROR") or _has_findings(r))]
         if drills:
             out += ["", "### Findings", ""]
             for r in sorted(drills, key=lambda r: r.get("layer_name", "")):

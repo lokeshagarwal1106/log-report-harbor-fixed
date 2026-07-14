@@ -5,7 +5,71 @@ from __future__ import annotations
 
 from typing import Any
 
-from .result import CheckResult, LayerResult, compute_verdict
+from .result import CheckResult, Finding, LayerResult, compute_verdict
+
+
+_FINDINGS_CONTRACT = """
+## Exhaustive findings contract (authoritative)
+
+In addition to `id`, `score`, and the dimension-level `rationale`, EVERY dimension
+object must contain `findings`. `findings` is an exhaustive JSON array of every
+distinct, independently actionable, substantiated defect for that dimension. Do not
+stop after the first or most important defect, and do not combine separate defects
+merely because they have the same general failure class. Defects at different source
+locations are separate findings. Use multiple locations only when one defect is a
+single cross-artifact contradiction.
+
+Each finding must have exactly these fields:
+`finding_id` (stable and source-anchored), `summary`, `locations` (array), `evidence`
+(array), `impact`, and `fix`. Prefer a `finding_id` shaped like
+`dimension::artifact::precise-locator::defect-class` so independent samples identify
+the same defect consistently. Put score synthesis, positive evidence, and any requested score
+calibration in `rationale`; put defects in `findings`. Return `findings: []` when the
+dimension has no definite defect. This contract overrides any earlier request to emit
+only one issue in a rationale. Return only the prompt's requested JSON object.
+"""
+
+
+def _prompt_with_findings_contract(prompt: str) -> str:
+    return f"{prompt.rstrip()}\n\n{_FINDINGS_CONTRACT.strip()}\n"
+
+
+def _legacy_findings(entry, pass_at: int) -> tuple[Finding, ...]:
+    """Preserve distinct old-schema rationales from failing samples.
+
+    New prompts return structured findings. If one sample ignores that contract, its
+    otherwise-discarded rationale is still surfaced rather than silently lost. The
+    representative consensus rationale stays in ``detail`` and is not duplicated here.
+    """
+    groups: dict[str, tuple[str, int]] = {}
+    order: list[str] = []
+    selected = (entry.rationale or "").strip()
+    samples = list(getattr(entry, "sample_rationales", ()) or ())
+    if entry.score is not None:
+        samples = [sample for _, sample in sorted(
+            enumerate(samples), key=lambda item: (abs(item[1].score - entry.score), item[0]))]
+    for sample in samples:
+        text = (sample.text or "").strip()
+        if (not text or text == selected or sample.score >= pass_at
+                or sample.had_structured_findings):
+            continue
+        key = " ".join(text.lower().split())
+        if key not in groups:
+            groups[key] = (text, 1)
+            order.append(key)
+        else:
+            groups[key] = (groups[key][0], groups[key][1] + 1)
+    sample_count = (getattr(entry, "sample_count", 0)
+                    or len(getattr(entry, "samples", ()) or ()) or 1)
+    return tuple(
+        Finding(summary=groups[key][0], support=groups[key][1],
+                sample_count=sample_count)
+        for key in order
+    )
+
+
+def _entry_findings(entry, pass_at: int) -> tuple[Finding, ...]:
+    return tuple(getattr(entry, "findings", ()) or ()) + _legacy_findings(entry, pass_at)
 
 
 def llm_judge(
@@ -36,7 +100,8 @@ def llm_judge(
         return skip("no llm capability")
 
     user = _assemble(targets)
-    raw_scores = ctx.llm.judge(prompt, user, documents=documents)
+    raw_scores = ctx.llm.judge(
+        _prompt_with_findings_contract(prompt), user, documents=documents)
     by_id = {d.id: d for d in raw_scores}
 
     # If the judge returned scores but NONE match the declared dimensions, the prompt
@@ -69,6 +134,7 @@ def llm_judge(
                 detail=f"not scored by the judge: {detail}",
                 fix="re-run QC; if it persists, the judge prompt and the layer's "
                     "dimension list have drifted apart",
+                findings=_entry_findings(entry, pass_at) if entry is not None else (),
             ))
             continue
         passed = score >= pass_at
@@ -95,6 +161,7 @@ def llm_judge(
                        "not auto-reject." if contested else "")
                     + f" {rationale}").strip(),
             fix="" if passed else f"address: {dim}",
+            findings=_entry_findings(entry, pass_at),
         ))
     return LayerResult(verdict=compute_verdict(checks), checks=checks)
 

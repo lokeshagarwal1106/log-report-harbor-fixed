@@ -16,12 +16,34 @@ Stage = Literal["pre", "post", "corpus"]
 
 
 @dataclass(frozen=True)
+class Finding:
+    """One independently actionable LLM-judge finding.
+
+    ``finding_id`` is a stable, source-anchored identifier supplied by the judge
+    (normally path + symbol/criterion/section + failure mode).  ``support`` is
+    computed by the consensus layer; it is never trusted from model output.
+    Findings are evidence attached to a dimension and do not independently alter
+    that dimension's score, severity, or verdict.
+    """
+
+    finding_id: str = ""
+    summary: str = ""
+    locations: tuple[str, ...] = ()
+    evidence: tuple[str, ...] = ()
+    impact: str = ""
+    fix: str = ""
+    support: int = 1
+    sample_count: int = 1
+
+
+@dataclass(frozen=True)
 class CheckResult:
     name: str
     passed: bool
     severity: Severity = "major"
     detail: str = ""
     fix: str = ""
+    findings: tuple[Finding, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
