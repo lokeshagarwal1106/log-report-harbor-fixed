@@ -281,12 +281,14 @@ def source_suitability(ctx: Context) -> LayerResult:
         return _document_rejected(exc)
 
 
-# Full verifier-QC rubric (10 dimensions A-J) in prompts/verifier/default.md. Critical
-# dimensions (<= pass_at-2 rejects; pass_at-1 is borderline -> NEEDS_REVIEW) are A, J.
+# Full verifier-QC rubric (10 dimensions, A-K with G handled by execution) in
+# prompts/verifier/default.md. Critical dimensions (<= pass_at-2 rejects;
+# pass_at-1 is borderline -> NEEDS_REVIEW) are A, J, and K.
 _VERIFIER_DIMS = [
     "A_coverage_of_required_outputs", "B_no_duplicate_checks", "C_tolerance_reasonableness",
     "D_critical_checks_load_bearing", "E_calibrated_to_complexity", "F_within_task_scope",
     "H_determinism", "I_discriminating_power", "J_anchored_to_real_schema",
+    "K_no_false_negatives",
 ]
 # G_golden_solution_passes dropped — the oracle_bidirectional layer runs the golden
 # through the verifier and gates on reward, which is authoritative.
@@ -296,15 +298,24 @@ _VERIFIER_DIMS = [
 _VERIFIER_CRITICAL = {
     "A_coverage_of_required_outputs",
     "J_anchored_to_real_schema",
+    # K is critical because a check that fails a CORRECT submission does not merely mislabel
+    # a task -- it moves a model's reward, and the difficulty gate cannot tell "the model got
+    # it wrong" from "the grader is broken". Blind review of all 12 tasks found this in 9 of
+    # 9 task graders, and on variant_classification it produced 100% of the observed model
+    # failures: every single one was a serialization artifact, not a science error, and the
+    # overall ranking came out INVERTED against the programmatic score. A defect that common
+    # and that harmful cannot be advisory. (Same argument that made no_output_grading critical
+    # for rubrics: crisp, frequent, consequential.)
+    "K_no_false_negatives",
 }
 
 
 @layer(phase="llm", blocking=True)
 def tasktype_verifier(ctx: Context) -> LayerResult:
     """Full verifier QC: the 10-dimension rubric (coverage, tolerances, load-bearing
-    critical checks, scope, golden-passes, determinism, discriminating power, schema
-    anchoring), grounded in the tests + rubric + instruction + golden material (the
-    golden writeup and answer.json ground the golden-passes dimension)."""
+    critical checks, scope, determinism, discriminating power, schema anchoring, and
+    false-negative safety), grounded in the tests + rubric + instruction + golden
+    material. Golden execution is checked separately by oracle_bidirectional."""
     prompt = _prompt(ctx, "verifier/default.md")
     if prompt is None:
         return skip("no verifier prompt")
@@ -502,4 +513,3 @@ def method_alignment(ctx: Context) -> LayerResult:
         critical={"prescribed_method_implemented"},
         pass_at=7,
     )
-

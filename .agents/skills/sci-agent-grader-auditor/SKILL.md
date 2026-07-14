@@ -1,0 +1,112 @@
+---
+name: sci-agent-grader-auditor
+description: Audit and repair the grading system of an already-written Sci Agent task. Use after instruction.md, task.toml, the golden solution, and tests/ exist, especially for grader coverage reviews, rubric reviews, false-positive or false-negative investigations, hidden-expectation checks, calibration debugging, and pre-review verifier hardening. Do not use for initial task scaffolding or first-draft authoring; use sci-agent-task-writer for that.
+---
+
+# Sci Agent Grader Auditor
+
+Run a separate post-authoring audit across the task contract, golden, deterministic
+checkers, rubric, judge configuration, and active QC gates. Treat the graders as one
+system: a task is not sound merely because each file looks reasonable in isolation.
+
+## 1. Establish scope and baseline
+
+Locate the completed task directory. It must already contain `instruction.md`,
+`task.toml`, `solution/`, and `tests/`. If those are still being drafted, return to
+`$sci-agent-task-writer` first.
+
+Honor the requested mode:
+
+- For **audit**, **review**, or **diagnose**, inspect and report without editing.
+- For **fix**, **repair**, **harden**, or **update**, implement the findings and validate them.
+
+Inspect `git status` and the existing diff before changing anything. Preserve unrelated
+and concurrent work. Run the task validator once before edits so pre-existing failures
+remain distinguishable from regressions.
+
+## 2. Load the grading rules
+
+Read `references/audit-checklist.md` in full. Then read these sibling task-writer
+references in full before auditing graders:
+
+- `../sci-agent-task-writer/reference/graders.md`
+- `../sci-agent-task-writer/reference/rubric-writing.md`
+- `../sci-agent-task-writer/reference/local-testing.md`
+- the matching `../sci-agent-task-writer/reference/task-types/<type>.md`
+
+Derive `<type>` from `task.toml [metadata].task_type`, replacing underscores with
+hyphens for the reference filename. Project instructions remain the source of truth if
+they conflict with a skill reference.
+
+## 3. Reconstruct the contract
+
+Read `instruction.md`, `task.toml [expected_output.schema]`, the completed golden, and
+all of `tests/`. Build the checklist's atomic ask-to-grader coverage table in working
+notes. Do not commit intermediate phase JSON or audit artifacts to the task.
+
+Keep the first pass bounded: inspect the contract, schema, checker source, rubric,
+`solution/answer.json`, and golden report before opening large datasets, PDFs, generated
+artifacts, or implementation trees. Use targeted search and load deeper evidence only
+when a concrete coverage, convention, tolerance, or source-faithfulness question needs
+it. Do not exhaustively re-solve the science merely to begin the grader audit.
+
+Resolve every row to exactly one substantive owner: structural, programmatic, rubric,
+or a justified minor omission. Required deliverables need a structural gate, required
+`answer.json` values need programmatic verification, and significant scientific asks
+need a load-bearing check.
+
+## 4. Audit both error directions
+
+Review the three grading surfaces together, organized by requirement rather than by
+filename:
+
+- **False positives:** empty, malformed, copied-example, hard-coded, fabricated, or
+  scientifically wrong work must lose the relevant credit.
+- **False negatives:** correct work using a different valid method, type carrier,
+  ordering, notation, serialization, seed, or convention must receive the same credit.
+
+Trace every enforced unit, index base, normalization, ordering rule, RNG interpretation,
+schema key, enum, and tolerance back to the prompt. Reject path-, cwd-, host-, user-,
+environment-, or golden-marker-dependent scoring. Grade conclusions and execution
+evidence, not fluent descriptions or internal agreement among fabricated artifacts.
+
+## 5. Repair without changing engine machinery
+
+When authorized to fix, prefer the smallest prompt-aligned repair that restores both
+coverage and fairness. If an important expectation is scientifically necessary but
+unpinned, clarify the task contract rather than hiding it in a checker. Keep alternative
+scientifically valid approaches admissible.
+
+Never hand-edit the canonical `tests/llm_judge.py`, `tests/test.sh`, or
+`solution/solve.sh`; they are hash-pinned engine files. Author or repair only the bespoke
+checkers, `rubric.json`, `judge_config.json`, and—when the contract itself is defective—
+the authored prompt/schema/golden files.
+
+Set weights from scientific significance. Calibration may reveal a missing discriminator
+or prompt leakage, but model pass/fail rates must not reprice existing criteria. Do not
+run or edit the disabled rubric pipeline, synth, or refinement automation.
+
+## 6. Validate the completed audit
+
+From the repository root, run the sibling validator:
+
+```bash
+python3 .agents/skills/sci-agent-task-writer/scripts/validate_task.py <task-dir>
+```
+
+Then run the checklist's adversarial matrix in the task image and the active qceval
+layers relevant to the changes. The golden must pass, degenerate and malformed outputs
+must fail safely, wrong mutations must lose the owned credit, output paths must not
+change scoring, and at least one correct alternative must pass every freedom-bearing
+check. If Docker, credentials, or another capability is unavailable, complete all safe
+static checks and report the unexecuted gate explicitly.
+
+Finish with `git diff --check` and review the final diff across prompt, schema, golden,
+and all graders for new contradictions.
+
+## 7. Hand off
+
+Lead with the verdict. For review-only work, list concrete defects with file and line
+references, ordered by severity. For repair work, summarize the corrected coverage and
+fairness properties, validation performed, remaining warnings, and any gate that could
+not run. Do not present model difficulty as proof that a grader is correct.

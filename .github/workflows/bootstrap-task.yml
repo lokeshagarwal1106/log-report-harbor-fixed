@@ -3,7 +3,7 @@ name: Bootstrap Task
 # Triggered from the Agentic SciCode Task Dashboard block via workflow_dispatch
 # using the writer's gh auth token. Runs in the writer's fork, scaffolds a new
 # task directory from the _template (via `harbor task init --org sciagent`),
-# downloads the paper PDF from the Airtable attachment URL, commits, pushes,
+# downloads the paper PDF from the attachment URL, commits, pushes,
 # and opens a draft PR. Paper screening + task QC workflows fire automatically
 # on the PR.
 
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       task_record_id:
-        description: 'Airtable Task record id (e.g. recXXXXXXXXXXXXXX)'
+        description: 'Task record id (e.g. recXXXXXXXXXXXXXX)'
         required: true
         type: string
       task_title:
@@ -19,7 +19,7 @@ on:
         required: true
         type: string
       paper_url:
-        description: 'Airtable attachment URL for the paper PDF'
+        description: 'Attachment URL for the paper PDF'
         required: true
         type: string
       branch_name:
@@ -119,7 +119,7 @@ jobs:
           set -euo pipefail
           git add "tasks/${{ inputs.task_title }}"
           git commit -m "Add task: ${{ inputs.task_title }}" \
-                     -m "Airtable record: ${{ inputs.task_record_id }}"
+                     -m "Task record: ${{ inputs.task_record_id }}"
           git push --set-upstream origin "${{ inputs.branch_name }}"
 
       - name: Open draft PR

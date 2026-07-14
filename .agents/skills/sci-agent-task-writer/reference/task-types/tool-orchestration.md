@@ -116,7 +116,7 @@ Making an API workflow safe needs a record/replay proxy that intercepts the agen
 Final numbers alone are not enough when sequence matters. But the two halves of the grade own strictly different questions, and mixing them is the single most common way this task type goes wrong:
 
 * **Deterministic graders — the RESULT.** `check_programmatic.py` / `check_structural.py` verify the artifacts the workflow produced, by computing on them: the final outputs match the golden within tolerance, the intermediate files are internally consistent, the submitted code reruns offline against `data/` and reproduces its own outputs. Every such check must be something the maths or the code settles.
-* **Rubric judge — the PROCESS.** Whether the agent called tools in a sensible order, used each observation downstream, chose defensible parameters, and handled errors is judged by the LLM from `trajectory.json`. Wire it in `judge_config.json` (`"trajectory": true`) and write rubric criteria for it. That is the *only* place process is graded.
+* **Rubric judge — the PROCESS.** Whether the agent called tools in a sensible order, used each observation downstream, chose defensible parameters, and handled errors is judged by the LLM from `trajectory.json`. Wire `/logs/agent/trajectory.json` into `judge_config.json`; the canonical judge recognizes that exact basename, validates its event structure, and compacts it automatically. That is the *only* place process is graded.
 
 **The deterministic graders must never read the trajectory,** and never treat an agent-authored artifact as evidence of what the agent *did*. A `.log` that is merely non-empty, a pipeline script that merely exists or exceeds a byte count, a `{"status": "UNSAT"}` the agent typed — none of these show a tool ran, and no pattern-match over them will. Grading process deterministically also stops being outcome-based (a different but valid tool order fails) and is unfair across agent harnesses, which emit different tool-call shapes — and that lands straight in the calibration number. See `reference/graders.md`.
 
@@ -252,7 +252,7 @@ Install every tool and client library in the Dockerfile. Vendor every input the 
 - [ ] Every input the workflow needs is in `environment/data/`; every tool is installed in the Dockerfile; nothing depends on the network
 - [ ] Handoff specs (schemas, units) documented in the prompt
 - [ ] Intermediate artifacts required, not just final values
-- [ ] Trajectory-aware rubric items for operation completeness, wired via `judge_config.json` (`"trajectory": true`)
+- [ ] Trajectory-aware rubric items for operation completeness, with `/logs/agent/trajectory.json` wired through `judge_config.json`
 - [ ] `check_programmatic.py` / `check_structural.py` never open the trajectory, and score nothing by substring/keyword — every check is settled by computing on an artifact
 - [ ] Every artifact check would fail a `touch`ed file: content is verified, not existence, size, or non-emptiness
 - [ ] Approved tools only (or flagged in #scicode-faq)

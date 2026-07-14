@@ -1315,7 +1315,7 @@ def check_schema_consistency(
 # (templates/_common/tests/llm_judge.py), re-vendor it into every task, and refresh
 # this hash to the new value.
 EXPECTED_LLM_JUDGE_SHA256 = (
-    "18faa5731b0e6464ace368bfeaca23ca3efb4b1086783b71b9d6a76c9b2e1261"
+    "d0388272b58adf6678156f89bd9ec3f163a69788e6f7ba440c146188b7130a29"
 )
 
 # solution/solve.sh and tests/test.sh are canonical, hash-pinned artifacts (like

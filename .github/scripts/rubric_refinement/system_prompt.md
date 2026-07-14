@@ -96,7 +96,7 @@ Before emitting the final rubric, walk through every criterion (whether newly ad
 
 - `id`: never renumber existing ids; if adding, use max_id + 1; if deleting, leave the gap.
 - `weight`: 5 = central derivation or load-bearing validation; 3–4 = secondary reasoning, execution evidence, figure quality; 1–2 = minor communication detail or additional citation.
-- `source`: optional, but include for Source Grounding items when a URL, DOI, or arXiv id anchors the criterion.
+- `source`: optional elsewhere; expected on Source Grounding items — the location the criterion's embedded content comes from (section/table/equation, DOI/arXiv id, or `corpus` for corpus-level criteria).
 - Item count: keep within **10–15** items.
 
 **Valid categories:** Scientific Correctness · Source Grounding · Execution & Validation · Communication · Completeness

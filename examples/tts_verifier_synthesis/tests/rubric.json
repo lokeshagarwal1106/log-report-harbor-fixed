@@ -113,7 +113,8 @@
       "grader_inputs": [
         "report.md",
         "instruction"
-      ]
+      ],
+      "source": "corpus (P1-P9, as listed in the task instruction)"
     },
     {
       "id": 8,
@@ -127,7 +128,8 @@
       ],
       "grader_inputs": [
         "report.md"
-      ]
+      ],
+      "source": "corpus (P1-P9, as listed in the task instruction)"
     },
     {
       "id": 9,
@@ -143,7 +145,8 @@
       "grader_inputs": [
         "report.md",
         "instruction"
-      ]
+      ],
+      "source": "corpus (P1-P9, as listed in the task instruction)"
     },
     {
       "id": 10,

@@ -494,8 +494,9 @@ def calibration_band(ctx: Context) -> LayerResult:
         "calibration_any_model_at_or_below_ceiling", lowest <= ceiling,
         detail=detail,
         fix="too easy: no model legitimately scored at or below the ceiling. Move information "
-            "out of the prompt into the paper-retrieval burden, or tighten rubric weights on "
-            "criteria the models passed."
+            "out of the prompt into the paper-retrieval burden, or add/strengthen a "
+            "prompt-aligned load-bearing discriminator. Do not tune rubric weights from "
+            "which criteria these models happened to pass or fail."
             + (" (Re-running the excluded model(s) could still land at or below the ceiling.)"
                if excluded else ""),
     )])

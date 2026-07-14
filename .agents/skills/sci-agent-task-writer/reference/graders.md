@@ -39,11 +39,11 @@ task's input data from `/home/agent/data/` (e.g. to recompute an expected value
 or rerun the agent's code against it).
 
 To grade a trajectory-aware rubric item, wire the trajectory into `judge_config.json`
-as a `text_deliverables` entry with `"path": "/logs/agent/trajectory.json"`,
-`"trajectory": true`, and `"optional": true`. The `trajectory: true` flag makes the
-judge parse the ATIF log (object with a `steps` array), compact each event, and
-truncate head+tail so a long run's start and end both reach the judge. Without that
-entry the trajectory rubric items have no evidence and fail closed.
+as a `text_deliverables` entry with `"path": "/logs/agent/trajectory.json"` and
+`"optional": true`. The judge recognizes the exact `trajectory.json` basename,
+validates its event structure, compacts each event, and truncates head+tail so a long
+run's start and end both reach the judge. Without the path entry, trajectory rubric
+items have no evidence and fail closed.
 
 ## Files
 
@@ -54,7 +54,7 @@ entry the trajectory rubric items have no evidence and fail closed.
 | llm_judge.py | Canonical, byte-identical copy of the project judge. Never edit it. Never add a local fallback: the judge fails closed by design. |
 | judge_config.json | The only judge file you author: task_context, text deliverables, figures. |
 | rubric.json | Authored here (single copy; the judge reads it as a sibling). Write it per reference/rubric-writing.md. |
-| test.sh | Runs the three graders and combines: reward = 0.30 × programmatic + 0.70 × judge (0.15 structural + 0.85 judge for Literature Synthesis). Must ALWAYS write reward.txt, even when a grader crashes: a crash scores 0, it does not abort grading. |
+| test.sh | Canonical, hash-pinned orchestrator. Normally runs both deterministic graders plus the judge and combines 0.30 × programmatic + 0.70 × judge; Literature Synthesis runs structural + judge at 0.15/0.85. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
 
 ## check_structural.py
 
@@ -76,6 +76,39 @@ verification (import and run the agent's code, rerun the patched pipeline)
 over brittle proxies (exact line numbers, exact patch text, root-cause prose,
 keyword matching).
 
+### A correct submission must never fail a check
+
+This is the rule every other grader rule serves, and the one QC now blocks on (verifier
+dimension **K**). A check that fails correct work does not just mislabel a task — it moves a
+model's reward, and the difficulty gate cannot tell "the model got the science wrong" from
+"the grader is broken". Blind review of the shipped corpus found this in **9 of 9** task
+graders; in one task it produced **100% of all observed model failures** — every one a
+formatting artifact, not a science error — and inverted the overall ranking against the
+programmatic score.
+
+Before submitting, take every check and ask: **could a submission that did the science
+correctly, but wrote it differently, fail this?** The six ways it happens, all found in
+shipped tasks:
+
+1. **No substring may decide a score** (see below).
+2. **Never grade format as science.** Compare sets as sets — not list order. Compare intervals
+   as normalized tuples — not serialized strings. Never require a key the prompt did not
+   specify, and never penalize a submission for reporting *more* than the golden (a zero-valued
+   count key the golden's `Counter` omits is not an error).
+3. **If the instruction does not pin a convention, you may not grade it.** Either pin it in the
+   prompt or accept every defensible reading. Two frontier models were docked for using the
+   *source paper's own* convention where the golden silently chose another.
+4. **Coerce, never gate on type.** `np.asarray(a) == np.asarray(b)` — not `a == b` (which raises
+   `ValueError` on an array), not `isinstance(x, np.ndarray)` (which rejects a numerically
+   identical list). Never parse the agent's source layout: a `^def test_` regex missed a better
+   test suite written with pytest classes.
+5. **Never grade tighter than the quantity's own noise floor.** Not floating-point summation
+   order at rtol 1e-6. Not a bootstrap CI bound so tight a third of legitimate seeds fail. And
+   never a **relative** tolerance on a quantity whose true value is **zero** (a constraint
+   residual, a machine-precision error) — that is meaningless and fires on correct work; use an
+   absolute bound.
+6. **A checker may never contradict its own instruction.**
+
 ### Never grade by keyword search
 
 **No substring, keyword, or regex search may decide a score.** Not over the
@@ -92,7 +125,7 @@ follow: structural facts (AST, parsed schema) or nothing.
 **The deterministic graders must not open the trajectory.** Not `check_programmatic.py`,
 not `check_structural.py`. Process — which tools ran, in what order, with which flags —
 is the **rubric judge's** job, and the trajectory is already wired to it through
-`judge_config.json` (`"trajectory": true`, see above). A deterministic grader that
+`judge_config.json` (using the trajectory path above). A deterministic grader that
 reads it breaks three ways at once: it stops being outcome-based (a different but
 valid route to the same correct result fails), it becomes model-unfair (codex,
 claude-code and gemini-cli emit different tool-call shapes, so a grader tuned to one
@@ -132,6 +165,17 @@ the task. Before submitting, verify every rule:
 - Grade only what the prompt asked for. A requirement that appears in a
   checker but not in instruction.md is a hidden expectation and a rejection
   reason.
+- After all task files and graders exist, use `$sci-agent-grader-auditor` for the
+  separate cross-grader coverage and false-negative audit.
+- Audit conventions end to end. Units, indexing, normalization, ordering, RNG
+  interpretation, schema names, and enum meanings must agree across
+  `instruction.md`, `task.toml`, solve.py, baked references, and the checker.
+- No side channels or golden fingerprinting. A score must not depend on the output
+  directory string, cwd, hostname, username, environment variables, or magic tokens
+  that occur only in the golden. Never read `solution/`, README.md, task.toml, or any
+  reviewer-only file at grade time. Reading declared agent output and
+  `/home/agent/data/` is legitimate; importing or executing submitted code is
+  legitimate when the task requires behavioral verification.
 - Not passable by hardcoding: any input the checker exercises must differ
   from the examples shown in the prompt (this is what HIDDEN_CASES are for).
 - Missing or malformed agent output scores 0 gracefully. Checkers must not
@@ -167,5 +211,9 @@ the task. Before submitting, verify every rule:
 - Sanity-check both directions before submitting: the golden solution scores
   full marks, and a degenerate submission (empty results, copied prompt
   examples) scores near zero.
+- Exercise correct alternatives, not only the golden. For every check with
+  implementation freedom, construct at least one scientifically correct variant
+  using a different valid carrier, ordering, convention, or method and prove it
+  receives the same credit.
 
 To run the verifier end-to-end on your machine before pushing, see `reference/local-testing.md`.

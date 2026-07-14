@@ -401,8 +401,9 @@ def _calibration_block(task: str) -> list[str]:
     else:
         verdict = (f"❌ **Fail (too easy)** — no model legitimately scored at or below the "
                    f"**{ceiling}** ceiling (lowest **{lowest}**, `{lowest_model}`). Move "
-                   f"information out of the prompt into the paper-retrieval burden, or tighten "
-                   f"rubric weights on criteria the models passed.")
+                   f"information out of the prompt into the paper-retrieval burden, or add/strengthen "
+                   f"a prompt-aligned load-bearing discriminator. Do not tune rubric weights from "
+                   f"which criteria these models happened to pass or fail.")
         if caveat:
             verdict += (f" _Note: {'; '.join(caveat)} — a re-run of those could still land at or "
                         f"below the ceiling and flip this to a pass._")

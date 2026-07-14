@@ -26,9 +26,9 @@ Imagine **three concrete attempts** at this task:
 
 Hold these in mind. A good verifier should **PASS strong, partially fail partial, fail wrong**. A broken verifier passes everyone or rejects everyone.
 
-## Nine quality dimensions
+## Ten quality dimensions
 
-Each scored 1–10 in bands at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. The harness passes a dimension at score >= 7; the critical dimensions are **A, J** — a critical score of 5 or lower rejects the task outright, while a 6 flags it for human review. A low **C** (tolerance reasonableness) flags the task for human review rather than rejecting it. (Whether the golden solution passes the verifier is checked by actually running it in the oracle layer, not judged here.)
+Each is scored 1–10 in bands at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. The harness passes a dimension at score >= 7; the critical dimensions are **A, J, K** — a critical score of 5 or lower rejects the task outright, while a 6 flags it for human review. A low **C** (tolerance reasonableness) flags the task for human review rather than rejecting it. (Whether the golden solution passes the verifier is checked by actually running it in the oracle layer, not judged here.)
 
 ### A. Coverage of Required Outputs  *(critical)*
 Every required deliverable in `instruction.md` (and `task.toml [expected_output]`) has at least one verifier check.
@@ -113,6 +113,26 @@ All three cap I at 5 or below: a submission that fabricates the artifacts and ne
 - 5: Weak discrimination — wrong submissions often pass, or correct ones often fail.
 - 1: No discrimination; verifier is mostly noise.
 
+### K. No False Negatives  *(critical)*
+**A scientifically correct submission must not be able to fail any check.** This is the single most damaging defect a grader can have, and it is the most common: a check that fails correct work does not merely mislabel a task — it moves a model's reward, and the difficulty gate cannot distinguish "the model got the science wrong" from "the grader is broken".
+
+For every check, ask the only question that matters: **could a submission that did the science correctly, but wrote it differently, fail this?** If yes, quote the check and score K **5 or lower**. Because K is critical, a demonstrated false negative must reject the task; it may never receive the passing score 7.
+
+Six ways it happens. All six were found in shipped tasks:
+
+1. **Keyword/substring matching over free text.** `"functional_direction_conflict" in notes` failed a submission whose note read *"Functional assay direction GOF conflicts with the LOF disease mechanism; PS3 withheld"* — flawless science, missing substring. Also `"max" in report.lower()`, `"pypdf" in code_text` (fails a correct `pdfplumber` implementation). **No substring may decide a score.**
+2. **Format graded as science.** List **order** on an unordered set (`['PM1','PM2'] != ['PM2','PM1']`); serialization **shape** the prompt never specified; a submission penalized for emitting zero-valued count keys the golden's `Counter` happens to omit — *more* complete, and marked wrong.
+3. **Unpinned conventions graded strictly.** If the instruction does not pin it, the checker may not grade it. Two frontier models used the **source paper's own** mode-count convention and were docked because the golden silently chose another. A checker enforced a residual tolerance that assumed an SED normalization the prompt never stated — submissions satisfying the constraint to 1e-13 failed.
+4. **Type and idiom rigidity.** `_values_equal` ending in `return a == b` raises `ValueError` on a numpy array — which the instruction permitted — and the harness scores the whole component 0.0. `isinstance(x, np.ndarray)` rejecting a numerically identical list. A `^def test_` regex that counts only column-0 functions, docking the best test suite for using pytest classes. **Coerce and compare numerically; never gate on type or source layout.**
+5. **Tolerance below the quantity's own noise floor.** Grading floating-point *summation order* at rtol 1e-6. Grading a bootstrap CI bound so tightly that a third of legitimate seeds fail. And the classic: a **relative** tolerance on a quantity whose true value is **zero** (a constraint residual, a machine-precision recovery error) — meaningless, and it fires on correct work.
+6. **A convention that contradicts the instruction.** A field required non-empty by the checker while the instruction's own rule explicitly contemplates it being empty.
+
+- 10: every check is content-based, type-tolerant, order-insensitive where the science is unordered, and every convention it enforces is pinned in the instruction.
+- 8: no demonstrated false negative; one check leans on a convention the prompt states only implicitly.
+- 7: no concrete correct submission is known to fail, but one check's accepted representation space is not fully explicit or type-normalized.
+- 5: at least one check can fail a correct submission, or any substring match decides a score.
+- 1: correct submissions routinely fail; the grader measures form, not science.
+
 ### J. Anchored to Real Schema  *(critical)*
 Every field name, key, file path, regex pattern in the checks corresponds to an output the **instruction.md** (or `task.toml [expected_output]`) actually defines. No checks against fabricated schema keys.
 - 10: Every reference is anchored in the instruction or task.toml schema declaration.
@@ -137,7 +157,7 @@ This binds hardest on **negative claims** — "it never executes the pipeline", 
   {"id": "<dimension_id>", "score": <int 1-10>, "rationale": "<lead with the concrete defect + fix>"}
 ]}
 
-Use EXACTLY these `id` values, one entry each (9 total):
+Use EXACTLY these `id` values, one entry each (10 total):
 A_coverage_of_required_outputs, B_no_duplicate_checks, C_tolerance_reasonableness,
 D_critical_checks_load_bearing, E_calibrated_to_complexity, F_within_task_scope,
-H_determinism, I_discriminating_power, J_anchored_to_real_schema
+H_determinism, I_discriminating_power, J_anchored_to_real_schema, K_no_false_negatives

@@ -56,7 +56,7 @@ Each rubric item must contain:
 - `weight`: Integer from 1 to 5.
 - `criterion`: A self-contained true/false statement.
 - `description`: Rationale plus concrete verification guidance for the judge.
-- `source`: Optional for most categories, but expected for Source Grounding criteria when a paper, URL, DOI, arXiv entry, dataset, or other source anchors the item.
+- `source`: Optional for most categories; expected for Source Grounding criteria — the location the embedded content comes from (paper section/table/equation, DOI/arXiv id, or `corpus` for corpus-level criteria). It is how a reviewer verifies the criterion is faithful to the source.
 
 In SciCode, `category` and `weight` carry the scoring role, and `description` carries the rationale and judging instructions.
 
@@ -65,7 +65,7 @@ In SciCode, `category` and `weight` carry the scoring role, and `description` ca
 Use only these five categories:
 
 - `Scientific Correctness`: Correct scientific concepts, derivations, assumptions, equations, algorithms, experimental design, causal reasoning, and interpretation.
-- `Source Grounding`: Real, relevant, verifiable citations and source use; correct attribution; paper-faithful theorem, method, dataset, documentation, or source-file usage; no fabricated citations.
+- `Source Grounding`: specific content the agent must recover FROM the source — a value, convention, table entry, or equation form the instruction deliberately withholds. Embed the expected content in the criterion (the judge verifies the report against the criterion, never against the paper) and set `source` to the location it came from. For multi-source tasks: correct claim-to-paper attribution and no evidence from outside the corpus. A criterion an agent could pass without opening the source (citation formatting, author-year etiquette, "cites an additional reference") is not Source Grounding.
 - `Execution & Validation`: Appropriate workflow execution, tool choice, parameter use, error recovery, reproducibility, validation evidence, and distinction between exploratory checks and final proof.
 - `Communication`: Clear report structure, figures, tables, notation, units, section-specific content, cross-consistency between text and outputs, and absence of placeholders.
 - `Completeness`: Coverage of all scientifically important deliverables, limitations, validation discussion, edge cases, assumptions, and follow-up directions.

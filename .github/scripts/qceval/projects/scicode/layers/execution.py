@@ -8,8 +8,8 @@ reproducible with docker alone.
 from __future__ import annotations
 
 import json
-import os
 import math
+import os
 import re
 import shutil
 import tempfile
@@ -548,13 +548,87 @@ def determinism(ctx: Context) -> LayerResult:
 _GRADER_SENTINEL = "===QCEVAL_GRADER_JSON==="
 
 
+def _grader_score(data: object) -> float | None:
+    if not isinstance(data, dict):
+        return None
+    value = data.get("score", data.get("score_fraction"))
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def _grader_breakdown(data: object) -> object:
+    """Return the score-bearing detail when a grader exposes one.
+
+    Output-path probes compare this as well as the headline score. Diagnostic fields
+    outside these conventional keys may legitimately include paths or timestamps and
+    are not part of the scoring contract.
+    """
+    if not isinstance(data, dict):
+        return None
+    for key in ("checks", "subscores", "components", "per_key", "breakdown"):
+        if key in data:
+            return data[key]
+    return None
+
+
+def _run_grader_probe(ctx: Context, tag: str, task: TaskBundle, grader: str, *,
+                      output_dir: str, setup: str = ":",
+                      extra_mounts: list[str] | None = None) -> tuple[int, object | None]:
+    """Run one bespoke grader directly with the current two-flag contract."""
+    tests_c = ctx.manifest.mount_paths.get("tests", "/tests")
+    mounts = [f"{(task.dir / 'tests').resolve()}:{tests_c}:ro"]
+    data = task.dir / "environment" / "data"
+    if data.is_dir():
+        data_c = ctx.manifest.mount_paths.get("data", "/home/agent/data")
+        mounts.append(f"{data.resolve()}:{data_c}:ro")
+    mounts.extend(extra_mounts or [])
+    result_file = "/tmp/qceval-grader.json"
+    cmd = (f"set -e; rm -rf {output_dir}; mkdir -p {output_dir}; {setup}; "
+           f"set +e; python3 {tests_c}/{grader} --output {output_dir} "
+           f"--result-file {result_file} >/tmp/grader.log 2>&1; ec=$?; "
+           f"printf '%s' '{_GRADER_SENTINEL}'; cat {result_file} 2>/dev/null; exit $ec")
+    res = ctx.docker.run(tag, cmd, mounts=mounts)
+    out = res.stdout or ""
+    payload = out.split(_GRADER_SENTINEL, 1)[1] if _GRADER_SENTINEL in out else ""
+    try:
+        parsed: object | None = json.loads(payload)
+    except (json.JSONDecodeError, ValueError):
+        parsed = None
+    return res.exit_code, parsed
+
+
+def _mutate_numeric_json(value: object) -> tuple[object, int]:
+    """Materially change every numeric/bool leaf while preserving its JSON type."""
+    if isinstance(value, bool):
+        return not value, 1
+    if isinstance(value, int):
+        return value * 10 + (1 if value >= 0 else -1), 1
+    if isinstance(value, float):
+        return value * 10.0 + (1.0 if value >= 0 else -1.0), 1
+    if isinstance(value, list):
+        out, count = [], 0
+        for item in value:
+            changed, n = _mutate_numeric_json(item)
+            out.append(changed)
+            count += n
+        return out, count
+    if isinstance(value, dict):
+        out, count = {}, 0
+        for key, item in value.items():
+            changed, n = _mutate_numeric_json(item)
+            out[key] = changed
+            count += n
+        return out, count
+    return value, 0
+
+
 @layer(phase="docker", blocking=True)
 def grader_robustness(ctx: Context) -> LayerResult:
     """Each shipped grader (check_programmatic.py / check_structural.py) must handle
-    a degenerate results dir: run against an EMPTY output dir it must exit 0 and
-    write parseable JSON scoring 0.0. A grader that crashes on missing output is
-    indistinguishable from a legitimate 0.0 under test.sh's fallback, so a crash is
-    a critical defect. Runs in the built image with tests/ mounted ro; never runs
+    degenerate input without crashing, behave identically at different output paths,
+    and react to materially wrong golden values. Runs in the built image; never runs
     llm_judge.py, so no API keys are needed."""
     t = ctx.task
     graders = [g for g in ("check_programmatic.py", "check_structural.py")
@@ -564,41 +638,111 @@ def grader_robustness(ctx: Context) -> LayerResult:
     tag = _image(ctx, t)
     if tag is None:
         return skip("image did not build")
-    tests_c = ctx.manifest.mount_paths.get("tests", "/tests")
-    mounts = [f"{(t.dir / 'tests').resolve()}:{tests_c}:ro"]
     items: list[CheckResult] = []
+    golden_results: dict[str, object] = {}
     for g in graders:
         name = f"{g.removesuffix('.py')}_handles_empty_output"
-        cmd = (f"mkdir -p /tmp/qceval-empty && "
-               f"python3 {tests_c}/{g} --output /tmp/qceval-empty "
-               f"--result-file /tmp/g.json >/tmp/grader.log 2>&1; ec=$?; "
-               f"printf '%s' '{_GRADER_SENTINEL}'; cat /tmp/g.json 2>/dev/null; exit $ec")
-        res = ctx.docker.run(tag, cmd, mounts=mounts)
-        out = res.stdout or ""
-        payload = out.split(_GRADER_SENTINEL, 1)[1] if _GRADER_SENTINEL in out else ""
+        exit_code, data = _run_grader_probe(
+            ctx, tag, t, g, output_dir="/tmp/qceval-empty")
         fix = ("grader must score 0 without crashing on empty output; a crash is "
                "indistinguishable from a legitimate 0.0 under test.sh's fallback")
-        if res.exit_code != 0:
+        if exit_code != 0:
             items.append(CheckResult(
                 name, False, severity="critical",
-                detail=f"tests/{g} exited {res.exit_code} on an empty results dir",
+                detail=f"tests/{g} exited {exit_code} on an empty results dir",
                 fix=fix))
             continue
-        try:
-            data = json.loads(payload)
-        except (json.JSONDecodeError, ValueError):
+        if data is None:
             items.append(CheckResult(
                 name, False, severity="critical",
                 detail=f"tests/{g} wrote no parseable JSON result file on an empty results dir",
                 fix=fix))
             continue
-        score = data.get("score", data.get("score_fraction")) if isinstance(data, dict) else None
-        ok = isinstance(score, (int, float)) and not isinstance(score, bool) and 0.0 <= score <= 0.05
+        score = _grader_score(data)
+        ok = score is not None and 0.0 <= score <= 0.05
         items.append(CheckResult(
             name, ok, severity="critical",
             detail=f"tests/{g} on an empty results dir: exit 0, score={score!r} "
                    "(need a numeric score <= 0.05)",
             fix="" if ok else fix))
+
+    # Malformed answer.json is a distinct failure mode from a missing file: parser
+    # exceptions must become zero correctness credit, not a harness crash.
+    if "check_programmatic.py" in graders:
+        exit_code, data = _run_grader_probe(
+            ctx, tag, t, "check_programmatic.py", output_dir="/tmp/qceval-malformed",
+            setup="printf '%s' '{not valid json' > /tmp/qceval-malformed/answer.json")
+        score = _grader_score(data)
+        ok = exit_code == 0 and score is not None and 0.0 <= score <= 0.05
+        items.append(CheckResult(
+            "check_programmatic_handles_malformed_answer", ok, severity="critical",
+            detail=f"malformed answer.json: exit={exit_code}, score={score!r} "
+                   "(need exit 0 and numeric score <= 0.05)",
+            fix="catch answer.json parse/type errors and write a zero-score result "
+                "instead of crashing"))
+
+    # The same bytes at two output paths must produce the same score and score-bearing
+    # breakdown. This catches path/host fingerprinting without prescribing grader internals.
+    solution = t.dir / "solution"
+    if solution.is_dir():
+        source_mount = f"{solution.resolve()}:/tmp/qceval-golden-src:ro"
+        for g in graders:
+            runs: list[tuple[int, object | None]] = []
+            for suffix in ("alpha", "omega"):
+                out_dir = f"/tmp/qceval-golden-{suffix}"
+                runs.append(_run_grader_probe(
+                    ctx, tag, t, g, output_dir=out_dir,
+                    setup=f"cp -R /tmp/qceval-golden-src/. {out_dir}/",
+                    extra_mounts=[source_mount]))
+            (ec_a, a), (ec_b, b) = runs
+            score_a, score_b = _grader_score(a), _grader_score(b)
+            same = (ec_a == ec_b == 0 and score_a is not None and score_a == score_b
+                    and _grader_breakdown(a) == _grader_breakdown(b))
+            items.append(CheckResult(
+                f"{g.removesuffix('.py')}_output_path_invariant", same,
+                severity="critical",
+                detail=f"same golden at two output paths: exits={ec_a}/{ec_b}, "
+                       f"scores={score_a!r}/{score_b!r}, "
+                       f"breakdown_equal={_grader_breakdown(a) == _grader_breakdown(b)}",
+                fix="remove output-path, cwd, host, environment, or golden-marker branches; "
+                    "grading must be a function of declared artifacts and input data only"))
+            if a is not None:
+                golden_results[g] = a
+
+        # Mutate numeric/bool answer leaves by orders of magnitude, preserving JSON types.
+        # Any required answer value is owned by check_programmatic.py, so at least one
+        # score-bearing component must react when such leaves exist.
+        answer_path = solution / "answer.json"
+        if "check_programmatic.py" in graders and answer_path.is_file():
+            try:
+                original = json.loads(answer_path.read_text(encoding="utf-8"))
+                mutated, changed = _mutate_numeric_json(original)
+            except (OSError, json.JSONDecodeError, ValueError):
+                changed = 0
+                mutated = None
+            if changed:
+                with tempfile.TemporaryDirectory() as tmp:
+                    staged = Path(tmp) / "mutated"
+                    shutil.copytree(solution, staged)
+                    (staged / "answer.json").write_text(
+                        json.dumps(mutated, indent=2) + "\n", encoding="utf-8")
+                    exit_code, data = _run_grader_probe(
+                        ctx, tag, t, "check_programmatic.py",
+                        output_dir="/tmp/qceval-mutated",
+                        setup="cp -R /tmp/qceval-mutated-src/. /tmp/qceval-mutated/",
+                        extra_mounts=[f"{staged.resolve()}:/tmp/qceval-mutated-src:ro"])
+                golden_score = _grader_score(golden_results.get("check_programmatic.py"))
+                mutated_score = _grader_score(data)
+                ok = (exit_code == 0 and golden_score is not None and mutated_score is not None
+                      and mutated_score <= golden_score - 0.01)
+                items.append(CheckResult(
+                    "check_programmatic_rejects_mutated_golden_values", ok,
+                    severity="critical",
+                    detail=f"mutated {changed} numeric/bool answer leaves: "
+                           f"golden_score={golden_score!r}, mutated_score={mutated_score!r}, "
+                           f"exit={exit_code} (need a score drop of at least 0.01)",
+                    fix="every required answer.json value needs a real programmatic check; "
+                        "remove vacuous presence-only checks and detached score paths"))
     return checks(items)
 
 

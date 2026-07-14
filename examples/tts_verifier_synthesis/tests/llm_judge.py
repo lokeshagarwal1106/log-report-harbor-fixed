@@ -15,12 +15,14 @@ prose. It retries a 529 overload, and if a figure breaks the request it drops th
 figure and retries.
 
 judge_config.json keys: task_context (str); text_deliverables (list of
-{label, tag, one of path|code_dir [+ max_files/globs], note?, optional?,
-trajectory?}); figure_files (list of name|{name,label}); figure_dir (str,
-default "figures"). The model and token budget are constants below, not config.
-A deliverable with trajectory=true (path only) is filtered to compact per-event
-records and truncated head+tail, so a long run's start (setup, ordering) and end
-(final edits, tests, submission) both reach the judge.
+{label, tag, one of path|code_dir [+ max_files/globs], note?, optional?});
+figure_files (list of name|{name,label}); figure_dir (str, default "figures").
+The model and token budget are constants below, not config.
+
+A deliverable named trajectory.json (or the stored trajectory.json.gz form) is
+filtered to compact per-event records after its structure is validated, then
+truncated head+tail so a long run's start (setup, ordering) and end (final edits,
+tests, submission) both reach the judge.
 """
 from __future__ import annotations
 
@@ -119,10 +121,6 @@ def load_config(path: Path) -> JudgeConfig:
             raise ConfigError(f"{where}.note must be a string")
         if "optional" in d and not isinstance(d["optional"], bool):
             raise ConfigError(f"{where}.optional must be a boolean")
-        if "trajectory" in d and not isinstance(d["trajectory"], bool):
-            raise ConfigError(f"{where}.trajectory must be a boolean")
-        if d.get("trajectory") and not d.get("path"):
-            raise ConfigError(f"{where}.trajectory is only valid with `path` (a single log file)")
 
     figs_raw = raw.get("figure_files", [])
     if not isinstance(figs_raw, list):
@@ -229,16 +227,22 @@ def _truncate(text: str, budget: int, name: str, events: list[str]) -> str:
     )
 
 
-# Trajectory deliverables (judge_config "trajectory": true) are filtered before
-# truncation: each event's long string/array values are capped so one giant
-# observation (a file dump, a base64 blob, pages of stdout) can't crowd out the
-# rest, while the event sequence and tool identities are preserved. The survivor
-# is then truncated head+tail, not head-only, so both the run's start and its end
-# reach the judge -- the boundaries the trajectory rubric items ask about.
+# A trajectory is filtered before truncation: each event's long string/array
+# values are capped so one giant observation (a file dump, a base64 blob, pages
+# of stdout) can't crowd out the rest, while the event sequence and tool
+# identities are preserved. The survivor is then truncated head+tail, not
+# head-only, so both the run's start and its end reach the judge -- the
+# boundaries the trajectory rubric items ask about.
+#
+# The harness writes trajectories as trajectory.json; stored baseline copies may
+# be gzip-compressed as trajectory.json.gz. Only those exact filenames are
+# eligible for trajectory filtering. Content shape is then validated before any
+# compaction, so an ordinary JSON/JSONL deliverable is never silently rewritten.
 _TRAJ_STR_CAP = 600   # max chars kept per string field inside an event
 _TRAJ_LIST_CAP = 40   # max elements kept per array inside an event
+_TRAJ_FILENAMES = frozenset({"trajectory.json", "trajectory.json.gz"})
 # Keys under which a wrapper object commonly nests its event array (ATIF uses
-# "steps"). Checked in order; if none match, the longest top-level list wins.
+# "steps").
 _TRAJ_EVENT_KEYS = ("steps", "events", "trajectory", "messages", "turns", "history", "interactions")
 
 
@@ -258,64 +262,75 @@ def _compact_json_value(v: Any) -> Any:
     return v
 
 
-def _filter_trajectory(raw: str, name: str, events: list[str]) -> str:
-    """Reduce a trajectory log to compact per-event lines before truncation.
-    Recognizes the three shapes harnesses emit: a bare JSON array of events; a
-    wrapper object nesting the events under a key (e.g. ATIF's "steps", with the
-    surrounding session metadata kept as a leading META line); and JSONL (one
-    JSON object per line). Each event is compacted by _compact_json_value;
-    non-JSON lines are kept but capped. Returns the raw text unchanged if it
-    yields nothing, so truncation still applies."""
+def _trajectory_records(raw: str) -> tuple[list[Any], dict | None, str | None] | None:
+    """Whether `raw` is a trajectory, decided from its structure, and if so its
+    (records, header, events_key). None for anything else.
+
+    Three shapes are accepted, and only these three:
+      * a bare JSON array of event objects;
+      * a wrapper object nesting a non-empty array under a known event key (ATIF's
+        "steps"), the surrounding session metadata kept as a header;
+      * JSONL -- two or more lines, every one of them a JSON object.
+
+    A JSON object with no known event key (answer.json) and free text (report.md)
+    are NOT trajectories. Detection has to stay this narrow: a looser rule -- the
+    longest top-level list, or one-object-per-line over arbitrary text -- matches
+    those deliverables too and would silently rewrite them."""
     text = raw.strip()
     if not text:
-        return raw
-    parsed: Any = None
+        return None
     if text[0] in "[{":
         try:
             parsed = json.loads(text)
         except Exception:
             parsed = None
-    records: list[Any] | None = None
-    header: dict | None = None
-    events_key: str | None = None
-    if isinstance(parsed, list):
-        records = parsed
-    elif isinstance(parsed, dict):
-        for k in _TRAJ_EVENT_KEYS:
-            if isinstance(parsed.get(k), list) and parsed[k]:
-                records, events_key = parsed[k], k
-                break
-        if records is None:  # no known key: take the longest top-level list
-            lists = [(k, v) for k, v in parsed.items() if isinstance(v, list) and v]
-            if lists:
-                events_key, records = max(lists, key=lambda kv: len(kv[1]))
-        if records is not None:
-            header = {k: v for k, v in parsed.items() if k != events_key}
-        else:
-            records = [parsed]  # a single object with no event array: compact whole
+        if isinstance(parsed, list) and parsed and all(isinstance(v, dict) for v in parsed):
+            return parsed, None, None
+        if isinstance(parsed, dict):
+            for k in _TRAJ_EVENT_KEYS:
+                if (isinstance(parsed.get(k), list) and parsed[k]
+                        and all(isinstance(v, dict) for v in parsed[k])):
+                    header = {j: v for j, v in parsed.items() if j != k}
+                    return parsed[k], (header or None), k
+            return None  # a plain object (answer.json) is not a trajectory
+        if parsed is not None:
+            return None
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return None
+    records: list[Any] = []
+    for ln in lines:
+        if ln[0] != "{":
+            return None  # a single non-JSON line means this is prose, not JSONL
+        try:
+            record = json.loads(ln)
+        except Exception:
+            return None
+        if not isinstance(record, dict):
+            return None
+        records.append(record)
+    return records, None, None
+
+
+def _filter_trajectory(raw: str, name: str, events: list[str]) -> str | None:
+    """Reduce a trajectory log to compact per-event lines before truncation.
+    Returns None when `raw` is not a trajectory, so the caller falls back to
+    reading it as ordinary text."""
+    found = _trajectory_records(raw)
+    if found is None:
+        return None
+    records, header, events_key = found
 
     out: list[str] = []
-    if records is not None:
-        if header:
-            out.append("META " + json.dumps(_compact_json_value(header), ensure_ascii=False, separators=(",", ":")))
-        for rec in records:
-            out.append(json.dumps(_compact_json_value(rec), ensure_ascii=False, separators=(",", ":")))
-    elif parsed is None:  # JSONL or non-JSON: one object per line, cap the rest
-        for line in text.splitlines():
-            s = line.strip()
-            if not s:
-                continue
-            try:
-                obj = json.loads(s)
-            except Exception:
-                out.append(s if len(s) <= _TRAJ_STR_CAP else s[:_TRAJ_STR_CAP] + f"...[+{len(s) - _TRAJ_STR_CAP}c]")
-                continue
-            out.append(json.dumps(_compact_json_value(obj), ensure_ascii=False, separators=(",", ":")))
+    if header:
+        out.append("META " + json.dumps(_compact_json_value(header), ensure_ascii=False, separators=(",", ":")))
+    for rec in records:
+        out.append(json.dumps(_compact_json_value(rec), ensure_ascii=False, separators=(",", ":")))
     if not out:
-        return raw
-    n = len(records) if records is not None else len(out)
+        return None
     label = f"{events_key!r} events" if events_key else "events"
-    events.append(f"{name}: trajectory filtered to {n} {label} (long fields/arrays capped)")
+    events.append(f"{name}: trajectory filtered to {len(records)} {label} (long fields/arrays capped)")
     return "\n".join(out)
 
 
@@ -422,14 +437,21 @@ def _read_trajectory_raw(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
-def _read_capped(path: Path, budget: int, events: list[str], trajectory: bool = False) -> str:
+def _read_capped(path: Path, budget: int, events: list[str]) -> str:
+    """Read one deliverable, capped to `budget`. Exact trajectory filenames are
+    compacted only when their content has a recognized event structure, then
+    truncated head+tail. Everything else is ordinary text truncated head-only."""
     if not path.exists():
         events.append(f"{path.name}: missing")
         return f"(missing: {path.name})"
     try:
-        if trajectory:
+        if path.name in _TRAJ_FILENAMES:
             raw = _read_trajectory_raw(path)
-            return _truncate_head_tail(_filter_trajectory(raw, path.name, events), budget, path.name, events)
+            filtered = _filter_trajectory(raw, path.name, events)
+            if filtered is not None:
+                return _truncate_head_tail(filtered, budget, path.name, events)
+            events.append(f"{path.name}: unrecognized trajectory structure; shown as ordinary text")
+            return _truncate(raw, budget, path.name, events)
         return _truncate(_load_source_text(path), budget, path.name, events)
     except Exception as exc:
         events.append(f"{path.name}: read error: {type(exc).__name__}: {exc}")
@@ -494,7 +516,7 @@ def artifacts_block(cfg: JudgeConfig, results_dir: Path, events: list[str]) -> s
             body = _read_code_dir(target, share, max_files, globs, events)
         else:
             target = results_dir / d["path"]
-            if bool(d.get("trajectory")) and not target.exists():
+            if not target.exists() and target.name == "trajectory.json":
                 gz = target.with_name(target.name + ".gz")
                 if gz.exists():
                     target = gz  # eval-side runs store the trajectory compressed
@@ -504,7 +526,7 @@ def artifacts_block(cfg: JudgeConfig, results_dir: Path, events: list[str]) -> s
                 # from the judge's evidence with nothing recording it.
                 events.append(f"{d['tag']}: optional and missing ({d['path']}); omitted")
                 continue
-            body = _read_capped(target, share, events, trajectory=bool(d.get("trajectory")))
+            body = _read_capped(target, share, events)
         note = f"\n({d['note']})" if d.get("note") else ""
         sections.append(f"## Agent {d['label']}{note}\n<{d['tag']}>\n{body}\n</{d['tag']}>")
     block = "\n\n".join(sections)

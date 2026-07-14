@@ -196,6 +196,21 @@ if [ "$STORE_EXIT" -eq 3 ]; then
   echo "  Harbor stdout was captured at: $HARBOR_STDOUT"
   exit 3
 fi
+if [ "$STORE_EXIT" -eq 5 ]; then
+  echo "::error::the verifier left no trustworthy completed measurement — refusing to record a score."
+  echo "  Its verifier-scoped reward_details.json is missing, invalid, or inconsistent"
+  echo "  with the sibling reward.txt; see store_run.py's diagnostic above."
+  echo "  reward.txt may still contain the upfront 0.0 placeholder written so a killed"
+  echo "  verifier does not trip harbor's RewardFileNotFoundError. Without a validated"
+  echo "  completion record, it must not be committed as a score."
+  echo "  Investigate:"
+  echo "    * did the verifier exceed harbor's wall-clock limit (VerifierTimeoutError)?"
+  echo "    * did a check script or the llm_judge hang or get OOM-killed?"
+  echo "  Note harbor exits 0 even when it reports VerifierTimeoutError, so a green"
+  echo "  harbor exit code does not mean the run was graded."
+  echo "  Harbor stdout was captured at: $HARBOR_STDOUT"
+  exit 5
+fi
 if [ "$STORE_EXIT" -ne 0 ]; then
   echo "::error::store_run.py failed (exit $STORE_EXIT)"
   exit "$STORE_EXIT"

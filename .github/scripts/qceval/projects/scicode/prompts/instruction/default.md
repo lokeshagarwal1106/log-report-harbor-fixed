@@ -126,13 +126,13 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 
 **Rubric:** Every required input the instruction names is mounted at an eval-visible location under `/home/agent/data/`.
 
-**Rationale:** Agents cannot see anything outside the mounted `/home/agent/data/` tree. Pointing the agent at an Airtable attachment, a repo-root file, or a reviewer-only resource makes the task unrunnable.
+**Rationale:** Agents cannot see anything outside the mounted `/home/agent/data/` tree. Pointing the agent at an external attachment, a repo-root file, or a reviewer-only resource makes the task unrunnable.
 
   10 — Every input is named with an explicit `/home/agent/data/<file>` path; paths in the prompt match the inventory exactly.
    8 — Every input the agent needs is in `/home/agent/data/`; references are unambiguous from the prompt alone.
    7 — Every required input is eval-visible; one mention paraphrases the path but the file is unambiguous.
    5 — One required input is referenced ambiguously (e.g. "the dataset", "the supplemental file") and the agent might need to guess from the data inventory.
-   1 — Multiple required inputs are NOT eval-visible (Airtable attachments, reviewer-only files, files at the repo root outside data/, or "see the paper uploaded to Airtable").
+   1 — Multiple required inputs are NOT eval-visible (external attachments, reviewer-only files, files at the repo root outside data/, or "see the paper linked in the tracker").
 
 ## SC7 execution_feasibility  [CRITICAL]  (ground in: instruction.md + task.toml)
 

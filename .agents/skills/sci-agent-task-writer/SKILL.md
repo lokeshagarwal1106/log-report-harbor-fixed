@@ -1,6 +1,6 @@
 ---
 name: sci-agent-task-writer
-description: Scaffold, write, and validate Sci Agent tasks. Use when starting a new task, scaffolding a task directory, filling in task metadata or labels, validating or pre-flight checking a task, or writing any of the 7 task types - Code Generation, End-to-end Analysis, Error Diagnosis, Hypothesis Validation, Literature Synthesis, Result Interpretation, Tool Orchestration. Triggers include "new task", "scaffold a task", "task template", "start my scicode task", "validate my task".
+description: Scaffold, write, and run schema or pre-flight validation for Sci Agent tasks. Use when starting a new task, scaffolding a task directory, filling task metadata or labels, completing a first draft, or writing any of the 7 task types - Code Generation, End-to-end Analysis, Error Diagnosis, Hypothesis Validation, Literature Synthesis, Result Interpretation, Tool Orchestration. Triggers include "new task", "scaffold a task", "task template", "start my scicode task", and "validate my task". For a post-authoring audit of grader coverage, fairness, false positives, or false negatives, use sci-agent-grader-auditor instead.
 ---
 
 # SciCode Task Writer
@@ -97,6 +97,7 @@ Fill in `task.toml` from the template (the approved rich schema; keep exactly it
 5. **`README.md`** — the task record: source identity, eligibility, construction provenance (for Error Diagnosis: upstream repo, commit, injected bug), plus the type's reviewer notes (the reasoning a reviewer needs to grade against, per the "Reviewer notes" section of `reference/task-types/<type>.md`; explains why the golden decisions follow from the source, without restating solution/report.md). Reviewer-facing; never enters the agent image.
 6. **`environment/Dockerfile`** — add only packages the task needs; everything solve.py and the expected agent workflow import must install here. Keep the template's `FROM` line: QC rejects any external `FROM` image whose repository is not on the allowlist (`base_images` in qceval's `projects/scicode/manifest.toml`; currently `python:3.11-slim`). If the task ships data, confirm the `COPY data/ /home/agent/data/` line is present.
 7. **`tests/` graders** — read `reference/graders.md` before writing them. `check_programmatic.py` and `check_structural.py` are bespoke per task and **must be fair**: golden values baked from solve.py (never hand-typed), tolerances matching the prompt, outcome-based (any scientifically valid approach passes), no hidden expectations, degenerate output scores 0 without crashing. For Code Generation and Error Diagnosis, `check_programmatic.py` must carry held-out `HIDDEN_CASES` whose inputs differ from every example in the prompt, with expected values from running solve.py. `llm_judge.py` is the canonical project judge copied byte-identical (never edited, no local fallbacks); you author only `judge_config.json`.
+8. **Post-authoring grader audit** — once the prompt, schema, golden, and all graders exist, hand the completed task to `$sci-agent-grader-auditor`. That separate skill reconstructs coverage, tests both error directions, and repairs cross-grader defects without bloating the authoring workflow.
 
 Shipped prose must carry no model/AI-attribution markers: QC scans every `.md` file plus `task.toml` (not vendored code or data) for attribution tells and flags hits as an advisory finding. Legitimate model names in eval config keys (`judge_model`) are excluded; what it catches is authoring-tool provenance left in the task record or reports.
 
@@ -117,8 +118,11 @@ Then run the pre-submit checklist at the end of `reference/task-types/<type>.md`
 - Auto QC (qceval) verdict has no blocking REJECT/ERROR.
 - Calibration: 1× per model over the 3-model matrix (codex/gpt-5.4, gemini-cli/google/gemini-3.1-pro-preview, claude-code/claude-sonnet-4-6). The task **passes** if any model *legitimately* scores **at or below 50%**, and **fails** (too easy) otherwise. There is no too-hard floor. A crashed, refused or timed-out run has no legitimate score, so it cannot earn a pass — re-run it to get one.
 
-If calibration is out of range: too easy → move information from the prompt into the paper-retrieval burden, tighten rubric weights on failed criteria.
+If calibration shows the task is too easy, reduce prompt leakage or strengthen the prompt-aligned scientific/retrieval burden and its load-bearing checks. Never tune rubric weights from which criteria the current models happened to pass or fail; weights reflect scientific significance, not calibration performance.
 
 ## Distribution note
 
-To install this skill, copy the whole `sci-agent-task-writer/` folder into the harness's skills directory: `.claude/skills/` (Claude Code) or `.agents/skills/` (OpenAI Codex).
+Install `sci-agent-task-writer/` and `sci-agent-grader-auditor/` together in the
+harness's skills directory: `.claude/skills/` (Claude Code) or `.agents/skills/`
+(OpenAI Codex). The writer hands completed tasks to the auditor for the separate final
+grader pass.

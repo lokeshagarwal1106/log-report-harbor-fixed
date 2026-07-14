@@ -31,9 +31,8 @@
       "label": "agent trajectory excerpt (data, when provided)",
       "tag": "agent_trajectory",
       "path": "/logs/agent/trajectory.json",
-      "trajectory": true,
       "optional": true,
-      "note": "Use the trajectory only for process criteria and prohibited-behavior checks. Harbor writes the ATIF trajectory here before the verifier runs; trajectory:true filters it to compact per-event records and truncates head+tail."
+      "note": "Use the trajectory only for process criteria and prohibited-behavior checks. Harbor writes trajectory.json here before the verifier runs; the judge validates its event structure, compacts it to per-event records, and truncates head+tail."
     }
   ],
   "figure_files": []

@@ -2,7 +2,7 @@
 
 The rubric is the LLM-judge portion of the score: 70% of the reward for most task types, 85% for Literature Synthesis. It is a set of weighted true/false criteria the judge evaluates against the agent's report, code and figures, and its trajectory (`/logs/agent/trajectory.json`, wired through `judge_config.json`).
 
-**Write the rubric after the golden solution**, so it reflects what expert quality actually looks like. The golden report.md must score above 90% on it, preferably 100%. If a criterion is worth keeping but the golden report fails it, add the missing explanation to the golden report rather than deleting the criterion.
+**Write the rubric after the golden solution**, so it reflects what expert quality actually looks like. The golden report.md must score above 90% on it, preferably 100%. When the golden fails a criterion, first decide whether the criterion is scientifically valid, prompt-aligned, and load-bearing. Fix the golden only when it is genuinely incomplete; otherwise rewrite or remove the defective criterion.
 
 ## The division of labour — output vs behaviour and meaning
 
@@ -27,7 +27,7 @@ Reasoning and judgment the deterministic checks cannot:
 - whether citations are real, relevant, and used faithfully
 - whether figures meet observable quality criteria
 - whether the report is structured and internally consistent
-- whether the agent surfaced non-obvious insights (limitations, confounders, extensions)
+- whether the agent covered prompt-requested limitations, confounders, or extensions
 - whether the trajectory shows the work was actually run (ran the code, observed the output, recovered from errors)
 
 **Trajectory criteria and the golden.** The golden solution has **no trajectory** — QC grades `solution/` produced by solve.py; no agent ran — and the judge fails any criterion whose evidence is absent. So every trajectory-aware criterion must be satisfiable without one:
@@ -49,7 +49,7 @@ Use only these five, and span at least three:
 | Category | Covers |
 | --- | --- |
 | Scientific Correctness | Concepts, derivations, assumptions, equations, algorithms, experimental design, causal reasoning, interpretation |
-| Source Grounding | Real, relevant, correctly attributed citations; paper-faithful use; no fabrication |
+| Source Grounding | Specific content recovered *from* a named source location — a value, convention, table entry, or equation form that the instruction deliberately withholds. The criterion embeds the expected content so the judge can verify the report contains it; `source` names where it came from (section/table/equation, or the corpus for corpus-level criteria) so a reviewer can verify the criterion is faithful to the source. For multi-source types, correct claim-to-paper attribution and no evidence from outside the corpus |
 | Execution & Validation | Workflow, tool/parameter choice, error recovery, reproducibility, validation evidence (often cites trajectory) |
 | Communication | Report structure, figures, tables, notation, units, cross-consistency, no placeholders |
 | Completeness | Coverage of deliverables, limitations, validation discussion, edge cases, follow-up |
@@ -62,6 +62,25 @@ Use only these five, and span at least three:
   - **3–4** — secondary reasoning, execution evidence, figure/report interpretability
   - **1–2** — minor communication or notation polish
 - Weight sets how strongly a pass/fail moves the score; it is not partial credit.
+
+Weights express scientific significance before calibration: central conclusions and
+validation logic stay high-weight even when every current model passes them, and minor
+polish stays low-weight even when models often fail it. Never reprice criteria from model
+pass/fail rates. If calibration exposes an easy task, add or strengthen a prompt-aligned,
+load-bearing discriminator instead.
+
+## Grade correct conclusions, not plausible activity
+
+A fluent derivation, a described workflow, or agreement between report and figure is not
+enough when it ends at the wrong scientific conclusion. Tie reasoning criteria to the
+correct conclusion and to evidence that the relevant execution occurred. Self-consistency
+is necessary, not sufficient: several artifacts can repeat the same fabricated value.
+
+Keep the `criterion` a short, verb-led, atomic assertion. Put the application detail in
+`description`: the evidence the judge must inspect, the correct interpretation, and the
+specific plausible-but-wrong reading that must fail. Formulas, paths, theorem labels, or
+thresholds may remain in the criterion when they are required to make it self-contained;
+do not ban useful specificity merely to shorten the line.
 
 ## rubric.json shape
 
@@ -80,13 +99,15 @@ Use only these five, and span at least three:
 }
 ```
 
-`id` sequential from 1 · `category` one of the five · `weight` integer 1–5 · `criterion` a self-contained true/false statement · `description` the rationale plus what evidence the judge should check · `source` optional, expected for Source Grounding items.
+`id` sequential from 1 · `category` one of the five · `weight` integer 1–5 · `criterion` a self-contained true/false statement · `description` the rationale plus what evidence the judge should check · `source` optional elsewhere, expected for Source Grounding items: the location the embedded content comes from (paper section/table/equation, or `corpus` for corpus-level criteria) — the judge grades report-vs-criterion; the reviewer grades criterion-vs-source.
 
 ## Criterion quality rules
 
 - **Binary** — answerable yes/no ("Derives identity X from Y", not "explains the method well").
 - **Self-contained** — name the figure, section, source, theorem label, formula, path, or units it refers to; the judge gets no hidden context.
 - **Atomic — no stacking.** One check per item. "Cites the paper, derives the identity, and labels the figure" must be split into three, so a response can pass one part and fail another. This is the most common rubric defect reviewers flag.
+- **Conclusion-anchored** — reward reasoning only when it supports the scientifically correct conclusion. Describe the wrong-but-plausible interpretation that must fail.
+- **Discriminating** — a polished fake, fabricated citation, described-but-unexecuted workflow, or hard-coded result must fail at least one load-bearing item.
 - **Prompt-aligned** — reward only behavior the prompt asked for or the deliverables require; no hidden expectations.
 - **Verifiable** — grade what appears in the artifacts and trajectory, not intent or claims the artifacts contradict.
 - **Flexible** — when several scientifically valid approaches exist, require the property that matters, not the golden implementation (list representative valid approaches in parentheses).
@@ -111,7 +132,8 @@ Never award credit for a claim the trajectory contradicts.
 - [ ] Every item has category / weight / criterion / description
 - [ ] Categories from the five, spanning at least three
 - [ ] Weights are integers 1–5 and vary
-- [ ] Source Grounding items carry a `source`
+- [ ] Source Grounding items carry a `source` naming the location (or the corpus)
+- [ ] Every Source Grounding criterion would FAIL for an agent that never opened the source — citation formatting, author-year etiquette, and "cites an additional reference" test nothing retrieved and are not Source Grounding
 - [ ] Execution & Validation items name the artifact or trajectory evidence
 - [ ] At least one negative (anti-gaming) criterion
 - [ ] No item duplicates a deterministic check

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Sci Agent Grader Auditor"
+  short_description: "Audit completed Sci Agent task graders for fairness"
+  default_prompt: "Use $sci-agent-grader-auditor to audit and repair the graders for this completed Sci Agent task."

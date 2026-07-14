@@ -42,7 +42,7 @@ What the task draws from it: the finite-order linear generator form, the classif
 
 - Source type: published papers (paper-derived Code Generation task).
 - Recency: primary paper arXiv:2603.01458 is dated after the August 31, 2025 single-paper cutoff; the secondary paper arXiv:2602.10629 is also after the March 31, 2025 multi-paper secondary cutoff. Both satisfy the recency rules.
-- Duplication check: the `projected_tensorial_mkct_expectation_value` source pair was checked against the Airtable Research Papers / Source Library and is not a duplicate.
+- Duplication check: the `projected_tensorial_mkct_expectation_value` source pair was checked against the Research Papers / Source Library and is not a duplicate.
 - Why an AI agent is needed: the task requires reading two post-cutoff papers, reconciling a column-major vectorization convention across a Kronecker-structured block generator, applying a non-obvious spectral-projection stabilization, and implementing a non-commutative memory convolution correctly. A naive implementation that guesses the conventions produces visibly wrong numbers, which is the intended failure surface for calibration.
 
 ## Construction

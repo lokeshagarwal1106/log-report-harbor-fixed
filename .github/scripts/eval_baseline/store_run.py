@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shutil
 import sys
@@ -38,6 +39,28 @@ def _find_first(root: Path, *patterns: str) -> Path | None:
     for pat in patterns:
         candidates.extend(root.rglob(pat))
     candidates = [p for p in candidates if p.is_file()]
+    if not candidates:
+        return None
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+def _find_verifier_file(root: Path, name: str) -> Path | None:
+    """Find the newest Harbor verifier-log file with the exact basename.
+
+    Agent deliverables are mirrored below an artifacts/ directory and must never
+    count as verifier lifecycle evidence, even if the agent happens to write a
+    file named reward.json or reward_details.json.
+    """
+    candidates: list[Path] = []
+    for path in root.rglob(name):
+        if not path.is_file() or path.parent.name != "verifier":
+            continue
+        try:
+            rel_parts = path.relative_to(root).parts
+        except ValueError:
+            continue
+        if "artifacts" not in rel_parts:
+            candidates.append(path)
     if not candidates:
         return None
     return max(candidates, key=lambda p: p.stat().st_mtime)
@@ -86,12 +109,12 @@ def _find_results_dir(jobs_dir: Path) -> Path | None:
     return None
 
 
-def _safe_load_json(path: Path | None) -> dict | None:
+def _safe_load_json(path: Path | None) -> object | None:
     if path is None or not path.is_file():
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, OSError, UnicodeError):
         return None
 
 
@@ -133,7 +156,10 @@ def main() -> int:
     # committing an empty placeholder. Bail with a clear error.
     jobs = args.jobs_dir.resolve()
     have_traj   = bool(list(jobs.rglob("trajectory*.json"))) if jobs.is_dir() else False
-    have_reward = bool(list(jobs.rglob("reward*.json")) + list(jobs.rglob("reward.txt"))) if jobs.is_dir() else False
+    have_reward = bool(
+        _find_verifier_file(jobs, "reward_details.json")
+        or _find_verifier_file(jobs, "reward.txt")
+    ) if jobs.is_dir() else False
     have_agent  = (
         bool(list(jobs.rglob("claude-code.txt")) + list(jobs.rglob("codex.txt"))
              + list(jobs.rglob("gemini-cli.txt")) + list(jobs.rglob("kimi-cli.txt"))
@@ -153,6 +179,63 @@ def main() -> int:
             file=sys.stderr,
         )
         return 3
+
+    # A verifier that did not finish has NO SCORE, so reject the run before
+    # touching any previously stored baseline.
+    #
+    # test.sh pre-writes reward.txt=0.0 so a killed verifier does not trip Harbor's
+    # RewardFileNotFoundError, and only its final aggregation step writes the
+    # verifier-scoped reward_details.json. The completion marker must therefore be
+    # exact, valid, and paired with its sibling reward.txt. A recursive search for
+    # generic reward.json files is unsafe: an agent deliverable can have that name.
+    reward_details = _find_verifier_file(jobs, "reward_details.json")
+    reward_payload_obj = _safe_load_json(reward_details)
+    completion_error = ""
+    if reward_details is None:
+        completion_error = "verifier/reward_details.json is absent"
+    elif not isinstance(reward_payload_obj, dict):
+        completion_error = "verifier/reward_details.json is not valid JSON object"
+    else:
+        details_final = reward_payload_obj.get("final_reward")
+        if (isinstance(details_final, bool)
+                or not isinstance(details_final, (int, float))
+                or not math.isfinite(float(details_final))):
+            completion_error = "reward_details.json has no finite numeric final_reward"
+        elif not isinstance(reward_payload_obj.get("components"), dict):
+            completion_error = "reward_details.json has no components object"
+        elif not isinstance(reward_payload_obj.get("setup_errors"), list):
+            completion_error = "reward_details.json has no setup_errors array"
+
+    reward_txt = reward_details.with_name("reward.txt") if reward_details else None
+    final_reward = _parse_reward_txt(reward_txt)
+    if not completion_error:
+        if final_reward is None or not math.isfinite(final_reward):
+            completion_error = "the verifier's sibling reward.txt is absent or invalid"
+        elif not math.isclose(
+            final_reward,
+            float(reward_payload_obj["final_reward"]),
+            rel_tol=0.0,
+            abs_tol=5e-5,
+        ):
+            completion_error = (
+                f"reward.txt ({final_reward}) disagrees with reward_details.json "
+                f"({reward_payload_obj['final_reward']})"
+            )
+
+    if completion_error:
+        print(
+            f"store_run: refusing to record {task_dir.name} on {args.model}: "
+            f"{completion_error}. The verifier did not leave a trustworthy completed "
+            f"measurement; reward.txt may still be test.sh's upfront 0.0 placeholder.",
+            file=sys.stderr,
+        )
+        return 5
+
+    # Types are established by the validation above.
+    assert reward_details is not None
+    assert reward_txt is not None
+    assert isinstance(reward_payload_obj, dict)
+    reward_payload = dict(reward_payload_obj)
 
     model_safe = re.sub(r"[^a-zA-Z0-9._-]", "-", args.model)
     out_root = task_dir / "eval" / model_safe
@@ -174,7 +257,10 @@ def main() -> int:
     # ---- 2. Capture trajectory / reward / agent log ----
 
     jobs = args.jobs_dir.resolve()
-    found = {}
+    found = {
+        "reward_details": str(reward_details.relative_to(jobs)),
+        "reward_txt": str(reward_txt.relative_to(jobs)),
+    }
 
     traj = _find_first(jobs, "trajectory.json", "trajectory*.json")
     if traj:
@@ -188,17 +274,6 @@ def main() -> int:
             shutil.copyfileobj(fin, fout)
         found["trajectory"] = str(traj.relative_to(jobs))
 
-    reward_details = _find_first(jobs, "reward_details.json", "reward.json")
-    reward_txt = _find_first(jobs, "reward.txt")
-    reward_payload: dict = {}
-    if reward_details:
-        rd = _safe_load_json(reward_details) or {}
-        reward_payload.update(rd)
-        found["reward_details"] = str(reward_details.relative_to(jobs))
-    final_reward = _parse_reward_txt(reward_txt)
-    if final_reward is not None:
-        reward_payload.setdefault("final_reward", final_reward)
-        found["reward_txt"] = str(reward_txt.relative_to(jobs))
     (out_run / "reward.json").write_text(json.dumps(reward_payload, indent=2),
                                          encoding="utf-8")
 
