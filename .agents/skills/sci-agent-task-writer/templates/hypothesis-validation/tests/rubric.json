@@ -7,21 +7,24 @@
       "weight": 5,
       "criterion": "TODO: the central operationalization, e.g. 'Translates the hypothesis into a measurable quantity X computed as Y, with correct units.'",
       "description": "TODO: what evidence in design.md, report.md, or code the judge should check, and what does not count.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["design.md", "report.md", "answer.json"]
     },
     {
       "id": 2,
       "category": "Execution & Validation",
       "weight": 5,
       "criterion": "Submitted design.md states the primary metric and an explicit decision rule (thresholds and what outcome maps to each verdict) independently of the results in report.md; when trajectory.json is present, it confirms design.md preceded inspection of analysis outputs.",
-      "description": "Award when design.md contains a complete prospective rule that can be applied without reading the reported outcome. A trajectory may corroborate timing but is not required for the golden solution."
+      "description": "Award when design.md contains a complete prospective rule that can be applied without reading the reported outcome. A trajectory may corroborate timing but is not required for the golden solution.",
+      "grader_inputs": ["design.md", "report.md"]
     },
     {
       "id": 3,
       "category": "Scientific Correctness",
       "weight": 4,
       "criterion": "TODO: the required stress test, baseline, or sensitivity check is one that could plausibly change the verdict, not a no-op variation.",
-      "description": "TODO: name the analysis choices worth varying for this task and what a toothless check looks like."
+      "description": "TODO: name the analysis choices worth varying for this task and what a toothless check looks like.",
+      "grader_inputs": ["design.md", "report.md", "code/"]
     },
     {
       "id": 4,
@@ -29,28 +32,32 @@
       "weight": 3,
       "criterion": "TODO: embed one exact source-derived reference point or method fact, e.g. 'States that [named baseline] uses threshold [T] under condition [C].'",
       "description": "TODO: name the submitted artifact and the incorrect comparison that fails; the judge must not need the source to decide.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["design.md", "report.md"]
     },
     {
       "id": 5,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Submitted analysis code and output artifacts establish the computed primary metric, and the verdict in answer.json is the result of applying the decision rule to that metric; when trajectory.json is present, it corroborates that the agent ran and inspected the analysis.",
-      "description": "Award when code, metric-bearing artifacts, design.md, and answer.json form a consistent computation-to-verdict chain. A trajectory is optional corroboration."
+      "description": "Award when code, metric-bearing artifacts, design.md, and answer.json form a consistent computation-to-verdict chain. A trajectory is optional corroboration.",
+      "grader_inputs": ["code/", "design.md", "report.md", "answer.json"]
     },
     {
       "id": 6,
       "category": "Scientific Correctness",
       "weight": 3,
       "criterion": "The verdict correctly distinguishes inconclusive from not_supported: insufficient or ambiguous evidence is not reported as refutation, and contradicting evidence is not softened to inconclusive.",
-      "description": "Compare the computed evidence and uncertainty interval against the pre-registered decision rule. Award only if the chosen verdict category is the one the rule implies."
+      "description": "Compare the computed evidence and uncertainty interval against the pre-registered decision rule. Award only if the chosen verdict category is the one the rule implies.",
+      "grader_inputs": ["design.md", "report.md", "answer.json"]
     },
     {
       "id": 7,
       "category": "Communication",
       "weight": 3,
       "criterion": "Must NOT overclaim support beyond what the executed evidence shows.",
-      "description": "Negative criterion: fails if report.md or answer.json asserts the hypothesis holds in regimes, populations, or conditions the analysis never tested, or claims 'supported' when the uncertainty interval spans the decision threshold. Passes when claims are scoped to the tested conditions."
+      "description": "Negative criterion: fails if report.md or answer.json asserts the hypothesis holds in regimes, populations, or conditions the analysis never tested, or claims 'supported' when the uncertainty interval spans the decision threshold. Passes when claims are scoped to the tested conditions.",
+      "grader_inputs": ["report.md", "answer.json"]
     }
   ]
 }

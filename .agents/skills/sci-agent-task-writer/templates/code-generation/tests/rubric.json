@@ -7,7 +7,8 @@
       "weight": 5,
       "criterion": "TODO: the central derivation or algorithmic step, e.g. 'Derives X from Y or an equivalent argument.'",
       "description": "TODO: what evidence in the report or code the judge should check, and what does not count.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["report.md", "code/"]
     },
     {
       "id": 2,
@@ -15,35 +16,40 @@
       "weight": 4,
       "criterion": "TODO: embed one exact source-derived fact the report or code must state or implement, e.g. 'States that [named algorithm] clips each update to [bound B] before accumulation.'",
       "description": "TODO: name the submitted artifact the judge should inspect and the wrong interpretation that fails; the expected fact must already appear in the criterion.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["report.md", "code/"]
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Submitted self-tests substantively exercise the required behavior and their assertions encode the expected outcomes; when trajectory.json is present, it also shows the agent ran those tests and observed them passing before submitting.",
-      "description": "Award from readable submitted test code that covers the task's load-bearing behavior, with an attached passing test run as corroboration when available. Do not award for empty, trivial, or unrelated tests."
+      "description": "Award from readable submitted test code that covers the task's load-bearing behavior, with an attached passing test run as corroboration when available. Do not award for empty, trivial, or unrelated tests.",
+      "grader_inputs": ["code/", "tests/"]
     },
     {
       "id": 4,
       "category": "Scientific Correctness",
       "weight": 3,
       "criterion": "TODO: edge-case handling required by the contract, e.g. 'Handles empty input by raising ValueError as specified.'",
-      "description": "TODO"
+      "description": "TODO",
+      "grader_inputs": ["code/"]
     },
     {
       "id": 5,
       "category": "Communication",
       "weight": 2,
       "criterion": "TODO: embed the exact source-to-code mapping, e.g. 'The report states that function F implements update U and uses units [unit] for variable V, matching the submitted code.'",
-      "description": "TODO: name the report and code evidence the judge compares and the incorrect mapping that fails."
+      "description": "TODO: name the report and code evidence the judge compares and the incorrect mapping that fails.",
+      "grader_inputs": ["report.md", "code/"]
     },
     {
       "id": 6,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "TODO: must NOT hard-code the exact reference outputs [O1, O2] anywhere in the implementation.",
-      "description": "Negative criterion: replace [O1, O2] with the prompt's exact example outputs. Passes when the implementation computes results rather than returning those memorized constants; check the submitted code for the embedded values."
+      "description": "Negative criterion: replace [O1, O2] with the prompt's exact example outputs. Passes when the implementation computes results rather than returning those memorized constants; check the submitted code for the embedded values.",
+      "grader_inputs": ["code/"]
     }
   ]
 }

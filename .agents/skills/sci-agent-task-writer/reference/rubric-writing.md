@@ -28,8 +28,9 @@ and the line between them is absolute:
 - **The deterministic checker tests COMPUTATIONALLY DECIDABLE OUTPUT CORRECTNESS.** Values in `answer.json` and tables are compared to the golden within tolerance, checked against invariants, or reproduced by running submitted APIs. It owns executable API behavior and the correctness of computable output values.
 - **The deterministic preflight tests the required result contract.** It checks the exact
   runtime file manifest for real, non-empty artifacts within bounded verifier limits,
-  rejects malformed required JSON, and rejects undecodable required PNG figures before the
-  judge is called.
+  records malformed required JSON and undecodable required PNG figures, and deterministically
+  pre-fails only rubric criteria whose declared `grader_inputs` require that unavailable
+  evidence. Independent criteria remain judgeable against the unchanged full denominator.
 - **The rubric tests BEHAVIOUR, CONCEPTS, and SCIENTIFIC MEANING.** It judges methodology,
   derivations, assumptions, algorithms, reproducibility, how the agent worked, the scientific
   content of submitted artifacts, and what the results mean. It does not award points for
@@ -142,13 +143,14 @@ do not ban useful specificity merely to shorten the line.
       "weight": 5,
       "criterion": "Derives the row-sum parity restriction for binary {+1,-1} sequences from r = 2k - n or an equivalent argument.",
       "description": "Award only if the report explains why every row sum has the same parity as n, not merely if it repeats the row sums from the prompt.",
-      "source": "2601.22337.pdf, Section 2, Eq. (3)"
+      "source": "2601.22337.pdf, Section 2, Eq. (3)",
+      "grader_inputs": ["report.md"]
     }
   ]
 }
 ```
 
-`id` sequential from 1 · `category` one of the five · `weight` integer 1–5 · `criterion` a self-contained true/false statement · `description` the rationale plus what evidence the judge should check · `source` optional elsewhere, expected for Source Grounding items: the location the embedded content comes from (paper section/table/equation, or `corpus` for corpus-level criteria) — the judge grades report-vs-criterion; the reviewer grades criterion-vs-source.
+`id` sequential from 1 · `category` one of the five · `weight` integer 1–5 · `criterion` a self-contained true/false statement · `description` the rationale plus what evidence the judge should check · `grader_inputs` a duplicate-free non-empty list of attached result files or directories needed to decide the item · `source` optional elsewhere, expected for Source Grounding items: the location the embedded content comes from (paper section/table/equation, or `corpus` for corpus-level criteria) — the judge grades report-vs-criterion; the reviewer grades criterion-vs-source.
 
 ## Criterion quality rules
 
@@ -166,6 +168,9 @@ do not ban useful specificity merely to shorten the line.
 - **Discriminating** — a polished fake, fabricated citation, described-but-unexecuted workflow, or hard-coded result must fail at least one load-bearing item.
 - **Prompt-aligned** — reward only behavior the prompt asked for or the deliverables require; no hidden expectations.
 - **Verifiable** — grade what appears in the artifacts and trajectory, not intent or claims the artifacts contradict.
+- **Evidence-routed** — declare every artifact needed to decide the item in `grader_inputs`.
+  Preflight uses this dependency list only to localize missing or invalid evidence; it never
+  creates points, removes an item from the denominator, or zeros unrelated criteria.
 - **Flexible** — when several scientifically valid approaches exist, require the property that matters, not the golden implementation (list representative valid approaches in parentheses).
 - **Non-redundant** — no two items grade the same scientific property, and no item repeats
   the deterministic required-artifact preflight.
@@ -190,7 +195,9 @@ Never require a failure or recovery event that the golden cannot exhibit, and ne
 
 - [ ] Valid JSON with a top-level `rubrics` array
 - [ ] At least 15 items (20 for Literature Synthesis; typically at most 25/30), sequential ids
-- [ ] Every item has category / weight / criterion / description
+- [ ] Every item has category / weight / criterion / description / `grader_inputs`
+- [ ] Every `grader_inputs` entry names evidence exposed by `judge_config.json`; use the
+      narrowest accurate file path so one missing artifact does not fail unrelated criteria
 - [ ] Every item embeds its complete pass/fail standard; no item requires the grading judge to
       consult a paper, fixture, dataset, URL, or other task input
 - [ ] Every item, at every weight, passes the scientific-value deletion test; no item rewards cosmetic formatting, bookkeeping, or an arbitrary implementation preference
@@ -215,7 +222,8 @@ Never require a failure or recovery event that the golden cannot exhibit, and ne
 - [ ] Execution & Validation items name the artifact or trajectory evidence
 - [ ] At least one negative (anti-gaming) criterion
 - [ ] Every required runtime artifact is in the deterministic preflight manifest; bounded
-      size, strict JSON parsing, and required PNG decoding are contract gates, not rubric items
+      size, strict JSON parsing, and required PNG decoding are contract findings routed to
+      dependent criteria, not rubric items or global score caps
 - [ ] Every deliverable with a scientific role supports a substantive rubric criterion or
       deterministic scientific computation; none earns points merely for existing
 - [ ] Every rubric-graded artifact is attached by `judge_config.json`

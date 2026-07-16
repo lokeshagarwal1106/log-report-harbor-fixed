@@ -1856,6 +1856,9 @@ def check_rubric(
     sg_total = 0
     sg_missing_source: list[str] = []
     sg_url_source: list[str] = []
+    grader_inputs_present = 0
+    grader_inputs_missing: list[str] = []
+    grader_inputs_invalid: list[str] = []
     for i, item in enumerate(rubrics, start=1):
         if not isinstance(item, dict):
             missing_fields.append(f"item {i} is not an object")
@@ -1892,6 +1895,15 @@ def check_rubric(
             negative_found = True
         if "TODO:" in criterion or "TODO:" in description:
             todo_items.append(f"item {i}")
+        if "grader_inputs" not in item:
+            grader_inputs_missing.append(f"item {i}")
+        else:
+            grader_inputs_present += 1
+            inputs = item.get("grader_inputs")
+            if (not isinstance(inputs, list) or not inputs
+                    or not all(isinstance(value, str) and value.strip() for value in inputs)
+                    or len(inputs) != len(set(inputs))):
+                grader_inputs_invalid.append(f"item {i}")
 
     if missing_fields:
         report.fail("rubric", "tests/rubric.json items missing required fields (each needs "
@@ -1951,6 +1963,30 @@ def check_rubric(
                     + ", ".join(todo_items[:10]) + "; fill them in; see reference/rubric-writing.md")
     else:
         report.passed("rubric", "no TODO: markers in criteria")
+    if grader_inputs_present == 0:
+        report.fail(
+            "rubric",
+            "tests/rubric.json has no grader_inputs declarations; add a non-empty "
+            "artifact dependency list to every criterion so required-artifact preflight "
+            "can localize failures without a nonlinear whole-rubric override; see "
+            "reference/rubric-writing.md",
+        )
+    elif grader_inputs_missing:
+        report.fail(
+            "rubric",
+            "tests/rubric.json mixes routed and unrouted criteria; every item must declare "
+            "grader_inputs once any item does: " + ", ".join(grader_inputs_missing[:10])
+            + "; see reference/rubric-writing.md",
+        )
+    elif grader_inputs_invalid:
+        report.fail(
+            "rubric",
+            "tests/rubric.json grader_inputs must be duplicate-free non-empty lists of "
+            "artifact-path strings: " + ", ".join(grader_inputs_invalid[:10])
+            + "; see reference/rubric-writing.md",
+        )
+    else:
+        report.passed("rubric", "every item declares a non-empty grader_inputs list")
     if sg_missing_source:
         report.fail("rubric", "Source Grounding criteria without a 'source' field: "
                     + ", ".join(sg_missing_source[:10]) + "; each must name where in the shipped "
@@ -2958,7 +2994,7 @@ def check_schema_consistency(
 # (templates/_common/tests/llm_judge.py), re-vendor it into every task, and refresh
 # this hash to the new value.
 EXPECTED_LLM_JUDGE_SHA256 = (
-    "a6bf30e215722e8ce72f5638a809ce7a1172f38f8bc4cf41ff253c234bdac6be"
+    "4a4fcaffece99eeb82358e37e2c507b0f2b4c9e7882acc3899771bc882f5f848"
 )
 
 # solution/solve.sh and tests/test.sh are canonical, hash-pinned artifacts (like
@@ -2971,7 +3007,7 @@ EXPECTED_LLM_JUDGE_SHA256 = (
 #   test.sh (default)              -> templates/_common/tests/test.sh
 #   test.sh (literature_synthesis) -> templates/literature-synthesis/tests/test.sh
 EXPECTED_SOLVESH_SHA256 = (
-    "d9c64ba3178d671ff7fd20e548e513dba7cdb5fa0f2e340b033665e9087616b5"
+    "ebdc26eb0bf92817589400c56fe5286c44cba27ff5b5ce009d8c54413b9b6230"
 )
 EXPECTED_TESTSH_SHA256_DEFAULT = (
     "cb72b2b483d13e978c33416e5fc50e6df55d4ae0fc1002c31636f9529a5d4a0a"
@@ -3394,6 +3430,29 @@ _JUDGE_DELIVERABLE_KEYS = frozenset({
 _EXTERNAL_TRAJECTORY = "/logs/agent/trajectory.json"
 _JUDGE_DEFAULT_CODE_GLOBS = ("**/*.py", "**/*.ipynb")
 _JUDGE_CODE_NOISE_PARTS = frozenset({"__pycache__", ".ipynb_checkpoints"})
+_RUBRIC_CONTEXT_INPUTS = frozenset({"instruction", "trajectory"})
+
+
+def _normalize_rubric_input(raw: str) -> str | None:
+    """Normalize one exact result-relative artifact or directory declaration."""
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().rstrip("/")
+    if (not value or value == "." or value.startswith(("/", "~"))
+            or re.match(r"^[A-Za-z]:", value) is not None
+            or ".." in Path(value).parts or "\\" in value or "\x00" in value
+            or any(char in value for char in "*?[")):
+        return None
+    return Path(value).as_posix()
+
+
+def _rubric_input_overlaps(left: str, right: str) -> bool:
+    """Directory evidence declarations cover their configured descendants."""
+    a = _normalize_rubric_input(left)
+    b = _normalize_rubric_input(right)
+    if a is None or b is None:
+        return False
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 
 def _unknown_non_comment_keys(values: set[str], allowed: frozenset[str] | set[str]) -> list[str]:
@@ -3783,6 +3842,63 @@ def check_judge_config(
                 "figure_files must exactly match [expected_output.schema].figures; "
                 f"expected={sorted(expected_figures)}, got={sorted(figure_names)}"
             )
+
+        evidence_surfaces = set(attached_result_files)
+        evidence_surfaces.update(
+            f"{figure_dir}/{name}" for name in figure_names
+            if isinstance(figure_dir, str)
+        )
+        rubric_data = parsed.get(task_dir / "tests" / "rubric.json")
+        rubric_items = (
+            rubric_data.get("rubrics") if isinstance(rubric_data, dict) else None
+        )
+        if isinstance(rubric_items, list):
+            for index, item in enumerate(rubric_items, start=1):
+                if not isinstance(item, dict) or "grader_inputs" not in item:
+                    continue
+                raw_inputs = item.get("grader_inputs")
+                if not isinstance(raw_inputs, list):
+                    continue  # check_rubric reports the shape error
+                normalized = [
+                    _normalize_rubric_input(value)
+                    for value in raw_inputs if isinstance(value, str)
+                ]
+                if (len(normalized) != len(raw_inputs)
+                        or any(value is None for value in normalized)):
+                    problems.append(
+                        f"rubric item {index}.grader_inputs contains an unsafe or "
+                        "non-path value"
+                    )
+                    continue
+                inputs = [value for value in normalized if value is not None]
+                if len(inputs) != len(set(inputs)):
+                    problems.append(
+                        f"rubric item {index}.grader_inputs contains duplicate paths "
+                        "after normalization"
+                    )
+                if inputs and all(value in _RUBRIC_CONTEXT_INPUTS for value in inputs):
+                    problems.append(
+                        f"rubric item {index}.grader_inputs must include agent-authored "
+                        "result evidence, not only instruction/trajectory context"
+                    )
+                for value in inputs:
+                    if value == "instruction":
+                        continue
+                    if value == "trajectory":
+                        if _EXTERNAL_TRAJECTORY not in evidence_surfaces:
+                            problems.append(
+                                f"rubric item {index}.grader_inputs names trajectory but "
+                                "judge_config does not expose the optional trajectory"
+                            )
+                        continue
+                    if not any(
+                        _rubric_input_overlaps(value, surface)
+                        for surface in evidence_surfaces
+                    ):
+                        problems.append(
+                            f"rubric item {index}.grader_inputs path {value!r} is not "
+                            "exposed by judge_config"
+                        )
     if problems:
         report.fail("judge_config", "tests/judge_config.json shape violation(s): "
                     + "; ".join(problems[:8])

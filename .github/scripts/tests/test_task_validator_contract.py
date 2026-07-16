@@ -4,6 +4,7 @@ import copy
 import io
 import importlib.util
 import json
+import os
 import py_compile
 import shutil
 import subprocess
@@ -116,6 +117,40 @@ class TemplatePlaceholderVocabularyTests(unittest.TestCase):
             self.validator._FALLBACK_PLACEHOLDER_TOKENS,
             self.validator.template_placeholder_tokens(),
         )
+
+
+class SolveRunnerContractTests(unittest.TestCase):
+    def test_no_argument_runner_passes_results_mount_to_solve_py(self) -> None:
+        runner = (
+            ROOT
+            / ".agents/skills/sci-agent-task-writer/templates/_common/solution/solve.sh"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            capture = root / "argv.txt"
+
+            (fake_bin / "mkdir").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (fake_bin / "python3").write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$@" > "$SOLVE_ARGV_CAPTURE"\n',
+                encoding="utf-8",
+            )
+            (fake_bin / "mkdir").chmod(0o755)
+            (fake_bin / "python3").chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env['PATH']}"
+            env["SOLVE_ARGV_CAPTURE"] = str(capture)
+            subprocess.run(["bash", str(runner)], check=True, env=env)
+
+            self.assertEqual(
+                capture.read_text(encoding="utf-8").splitlines(),
+                [
+                    str(runner.parent / "solve.py"),
+                    "/home/agent/results",
+                ],
+            )
 
 
 class TestsDirectoryContractTests(unittest.TestCase):
@@ -1414,16 +1449,91 @@ class JudgeConfigContractTests(unittest.TestCase):
             "figure_dir": "figures",
         }
 
-    def _report(self, config: dict) -> object:
+    def _report(self, config: dict, rubric: dict | None = None) -> object:
         report = self.validator.Report()
+        parsed = {self.config_path: config}
+        if rubric is not None:
+            parsed[self.task / "tests/rubric.json"] = rubric
         self.validator.check_judge_config(
             self.task, "code_generation", self.toml,
-            {self.config_path: config}, report,
+            parsed, report,
         )
         return report
 
     def test_valid_declared_config_and_exact_external_trajectory_pass(self) -> None:
         self.assertFalse(self._report(self.config).has_fail)
+
+    def test_grader_inputs_must_resolve_to_exposed_evidence(self) -> None:
+        valid = {"rubrics": [{
+            "grader_inputs": [
+                "report.md", "code/", "tests/test_model.py",
+                "figures/", "instruction", "trajectory",
+            ],
+        }]}
+        self.assertFalse(self._report(self.config, valid).has_fail)
+
+        invalid_values = ("reprot.md", "../report.md", "trajectory")
+        for value in invalid_values:
+            with self.subTest(value=value):
+                rubric = {"rubrics": [{"grader_inputs": [value]}]}
+                self.assertTrue(self._report(self.config, rubric).has_fail)
+
+    def test_every_starter_rubric_routes_each_criterion_to_evidence(self) -> None:
+        template_root = (
+            ROOT / ".agents/skills/sci-agent-task-writer/templates"
+        )
+        rubric_paths = sorted(template_root.glob("*/tests/rubric.json"))
+        self.assertEqual(7, len(rubric_paths))
+        for rubric_path in rubric_paths:
+            with self.subTest(rubric=rubric_path.parent.parent.name):
+                rubric = json.loads(rubric_path.read_text(encoding="utf-8"))
+                self.assertTrue(rubric["rubrics"])
+                self.assertTrue(all(
+                    isinstance(item.get("grader_inputs"), list)
+                    and item["grader_inputs"]
+                    for item in rubric["rubrics"]
+                ))
+
+    def test_rubric_rejects_partial_grader_input_routing(self) -> None:
+        rubric_path = self.task / "tests/rubric.json"
+        items = [
+            {
+                "id": 1, "category": "Scientific Correctness", "weight": 5,
+                "criterion": "Explains the mechanism.", "description": "Evidence.",
+                "grader_inputs": ["report.md"],
+            },
+            {
+                "id": 2, "category": "Communication", "weight": 3,
+                "criterion": "Must not overclaim.", "description": "Evidence.",
+            },
+        ]
+        report = self.validator.Report()
+        self.validator.check_rubric(
+            self.task, self.validator.TYPE_SPECS["code_generation"],
+            {rubric_path: {"rubrics": items}}, report, "code_generation",
+        )
+        self.assertTrue(any(
+            result["status"] == "FAIL"
+            and "mixes routed and unrouted criteria" in result["message"]
+            for result in report.results
+        ))
+
+    def test_unrouted_rubric_is_rejected(self) -> None:
+        rubric_path = self.task / "tests/rubric.json"
+        item = {
+            "id": 1, "category": "Scientific Correctness", "weight": 5,
+            "criterion": "Must not overclaim.", "description": "Evidence.",
+        }
+        report = self.validator.Report()
+        self.validator.check_rubric(
+            self.task, self.validator.TYPE_SPECS["code_generation"],
+            {rubric_path: {"rubrics": [item]}}, report, "code_generation",
+        )
+        self.assertTrue(any(
+            result["status"] == "FAIL"
+            and "no grader_inputs declarations" in result["message"]
+            for result in report.results
+        ))
 
     def test_unprefixed_exact_code_file_populates_required_manifest(self) -> None:
         self.toml["expected_output"]["schema"]["code_files"] = ["model.py"]

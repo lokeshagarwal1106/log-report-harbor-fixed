@@ -15,7 +15,7 @@ it here.)
 You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<instruction>` — what the agent is told to do (the contract)
 - `<task_toml>` — task metadata and `[expected_output.schema]` declarations for answer keys, code files, figures, and supplemental artifacts. It does not declare report structure; required report headings come only from the instruction, and the rubric may not invent them.
-- `<rubric>` — `tests/rubric.json`: the criteria, each with `category`, `weight`, `criterion`, `description`, optional `source`
+- `<rubric>` — `tests/rubric.json`: the criteria, each with `category`, `weight`, `criterion`, `description`, `grader_inputs`, and optional `source`
 - `<golden_report>` — the golden `solution/report.md`: the expert's writeup (ground truth the rubric must not penalize)
 - `<answer_json>` — the golden `solution/answer.json`: concrete golden output
 - `<golden_design>` — the golden `solution/design.md`: the pre-registered experimental design (hypothesis_validation ships one; other types usually do not)
@@ -161,9 +161,12 @@ is interpretation, and the judge can assess it.
 - 1: The rubric is largely a packaging checklist or a second, unverifiable pass over answer.json.
 
 ### required_deliverable_coverage  *(critical)*
-Deterministic preflight already rejects a submission when any required manifest file is
-missing, non-regular, empty, or over its verifier limit, when required JSON is malformed,
-or when a required PNG cannot be decoded; do not recreate that gate with rubric weight.
+Deterministic preflight already records when a required manifest file is missing,
+non-regular, empty, or over its verifier limit, when required JSON is malformed, or when a
+required PNG cannot be decoded; do not recreate that gate with rubric weight.
+Every criterion must accurately declare its evidence in `grader_inputs`, because preflight
+uses that mapping to pre-fail only criteria whose required evidence is unavailable while
+leaving independent science judgeable against the full denominator.
 Instead, every required deliverable that is supposed to carry scientific evidence must be
 used by at least one **substantive** rubric criterion or programmatic computation. Coverage
 means the grading system evaluates what the artifact scientifically demonstrates,

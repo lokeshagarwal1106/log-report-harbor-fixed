@@ -594,8 +594,8 @@ def determinism(ctx: Context) -> LayerResult:
         return check("deterministic", False, critical=True,
                      detail=("answer.json was not written to the results mount on at least one run: "
                              "solve.sh exited non-zero, or the answer was written somewhere else "
-                             "(check that solve.sh's invocation and solve.py's default output "
-                             "directory agree — solve.sh runs solve.py with no arguments)"),
+                             "(the harness invokes solve.sh with no arguments; the canonical runner "
+                             "must pass /home/agent/results to solve.py)"),
                      fix="make solve.sh run cleanly and write answer.json into the results mount on every run")
     parsed_ok, divs = _answer_divergences(a, b, tol)
     if not parsed_ok:

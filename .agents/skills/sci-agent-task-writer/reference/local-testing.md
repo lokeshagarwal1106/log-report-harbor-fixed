@@ -20,9 +20,9 @@ report.md, code/, figures). If you have not run the oracle yet:
 ```bash
 docker build -t my-task environment/
 docker run --rm \
-  -v "$(pwd)/solution":/home/agent/solution \
+  -v "$(pwd)/solution":/home/agent/solution:rw \
   -v "$(pwd)/environment/data":/home/agent/data:ro \
-  my-task bash /home/agent/solution/solve.sh
+  my-task bash /home/agent/solution/solve.sh /home/agent/solution
 ```
 
 ## 2. Run the verifier against the golden
