@@ -44,3 +44,102 @@ sourcegraph.com
 *.sourcegraph.com
 grep.app
 publicwww.com
+
+# --- GitHub code hosting / retrieval ---
+# Keep common subdomains explicit: entrypoint.sh can redirect exact hosts via
+# /etc/hosts, but it cannot expand wildcard DNS records.
+github.com
+www.github.com
+api.github.com
+gist.github.com
+codeload.github.com
+raw.githubusercontent.com
+gist.githubusercontent.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+avatars.githubusercontent.com
+user-images.githubusercontent.com
+media.githubusercontent.com
+camo.githubusercontent.com
+github.githubassets.com
+assets-cdn.github.com
+ghcr.io
+
+# --- Hugging Face model / dataset hosting ---
+# These include the Hub plus the current Xet and legacy LFS download hosts
+# documented for firewall configuration.
+huggingface.co
+www.huggingface.co
+datasets-server.huggingface.co
+api-inference.huggingface.co
+hf.co
+www.hf.co
+cas-server.xethub.hf.co
+cas-server.xethub-eu.hf.co
+transfer.xethub.hf.co
+transfer.xethub-eu.hf.co
+cas-bridge.xethub.hf.co
+cas-bridge.xethub-eu.hf.co
+us.aws.cdn.hf.co
+us.gcp.cdn.hf.co
+cdn-lfs.hf.co
+cdn-lfs-us-1.hf.co
+cdn-lfs-eu-1.hf.co
+cdn-lfs.huggingface.co
+cdn-lfs-us-1.huggingface.co
+cdn-lfs-eu-1.huggingface.co
+
+# --- preprint / working-paper repositories ---
+# Primary sites, APIs, and common download hosts are explicit because the
+# /etc/hosts redirect cannot expand wildcard DNS records.
+arxiv.org
+www.arxiv.org
+export.arxiv.org
+browse.arxiv.org
+static.arxiv.org
+ar5iv.labs.arxiv.org
+biorxiv.org
+www.biorxiv.org
+api.biorxiv.org
+medrxiv.org
+www.medrxiv.org
+api.medrxiv.org
+chemrxiv.org
+www.chemrxiv.org
+techrxiv.org
+www.techrxiv.org
+researchsquare.com
+www.researchsquare.com
+assets.researchsquare.com
+ssrn.com
+www.ssrn.com
+papers.ssrn.com
+preprints.org
+www.preprints.org
+osf.io
+api.osf.io
+files.osf.io
+psyarxiv.com
+www.psyarxiv.com
+socarxiv.org
+www.socarxiv.org
+engrxiv.org
+www.engrxiv.org
+edarxiv.org
+www.edarxiv.org
+eartharxiv.org
+www.eartharxiv.org
+metaarxiv.org
+www.metaarxiv.org
+openreview.net
+api.openreview.net
+api2.openreview.net
+eprint.iacr.org
+authorea.com
+www.authorea.com
+hal.science
+hal.archives-ouvertes.fr
+api.archives-ouvertes.fr
+preprints.scielo.org
+zenodo.org
+www.zenodo.org
