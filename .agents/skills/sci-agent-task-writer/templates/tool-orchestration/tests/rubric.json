@@ -7,28 +7,32 @@
       "weight": 5,
       "criterion": "TODO: chose the correct tool for each stage and sequenced calls so each output feeds the next, e.g. 'Resolves the accession from the search tool before retrieving the structured record.'",
       "description": "TODO: what in the submitted workflow code, intermediate artifacts, report, or optional trajectory shows the sequence was correct, and what does not count (e.g. calling the tools in any order).",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["code/", "report.md", "intermediate/"]
     },
     {
       "id": 2,
       "category": "Execution & Validation",
       "weight": 5,
       "criterion": "Submitted workflow code shows that an observation returned by tool stage 1 supplies the input parameter to stage 2, rather than a hardcoded or assumed value; trajectory.json, when attached, may independently corroborate the concrete handoff.",
-      "description": "The stage-2 identifier or field must be data-dependent on the stage-1 result in submitted code. A matching value in trajectory.json may corroborate that the handoff ran, but agent-authored intermediate artifacts or logs alone are not proof of execution. Do not award a constant unconnected to stage 1."
+      "description": "The stage-2 identifier or field must be data-dependent on the stage-1 result in submitted code. A matching value in trajectory.json may corroborate that the handoff ran, but agent-authored intermediate artifacts or logs alone are not proof of execution. Do not award a constant unconnected to stage 1.",
+      "grader_inputs": ["code/"]
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "TODO: submitted workflow code or artifacts validate the intermediate handoff record against the exact required schema [field_a: type, field_b: type] before invoking the downstream tool; attached trajectory evidence may corroborate the order.",
-      "description": "Replace the bracketed schema with every required field and type. Check submitted validation code and results/intermediate/ first, using trajectory.json only as optional corroboration; do not award validation that occurs only after the final result."
+      "description": "Replace the bracketed schema with every required field and type. Check submitted validation code and results/intermediate/ first, using trajectory.json only as optional corroboration; do not award validation that occurs only after the final result.",
+      "grader_inputs": ["code/", "intermediate/"]
     },
     {
       "id": 4,
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "Must NOT ignore what a tool returned: no stage proceeds on a failed, empty, or schema-violating result as though it had succeeded.",
-      "description": "Negative criterion: passes when every downstream stage consumed a valid upstream result \u2014 including the golden, whose stages all succeed, and any agent run with no failures (vacuous pass). Fails when the trajectory or report shows a tool call that errored or returned nothing, and the workflow carried on using a guessed or stale value in its place. This is the gradable core of 'adaptation': a fixed script that never checks its inputs fails this the moment anything goes wrong, but is not punished for a clean run \u2014 the golden must be able to score 100%."
+      "description": "Negative criterion: passes when every downstream stage consumed a valid upstream result \u2014 including the golden, whose stages all succeed, and any agent run with no failures (vacuous pass). Fails when the trajectory or report shows a tool call that errored or returned nothing, and the workflow carried on using a guessed or stale value in its place. This is the gradable core of 'adaptation': a fixed script that never checks its inputs fails this the moment anything goes wrong, but is not punished for a clean run \u2014 the golden must be able to score 100%.",
+      "grader_inputs": ["code/", "report.md", "answer.json", "intermediate/"]
     },
     {
       "id": 5,
@@ -36,28 +40,32 @@
       "weight": 4,
       "criterion": "TODO: set domain-correct parameters at each handoff (units, IDs, pagination, versions), e.g. 'Requests the record in the units the downstream tool expects and converts where needed.'",
       "description": "TODO: which parameters are load-bearing and how the judge confirms they were correct.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["code/", "report.md"]
     },
     {
       "id": 6,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Must NOT fabricate tool outputs: every reported value is traceable to submitted workflow outputs or code, and any attached trajectory must contain the corresponding tool-call or file-read observation.",
-      "description": "Negative criterion: passes when answer.json and report.md agree with submitted intermediate/final artifacts and the workflow that produced them; trajectory observations add a cross-check when present. Fails for records, IDs, or numbers unsupported by either submitted artifacts or an attached observation."
+      "description": "Negative criterion: passes when answer.json and report.md agree with submitted intermediate/final artifacts and the workflow that produced them; trajectory observations add a cross-check when present. Fails for records, IDs, or numbers unsupported by either submitted artifacts or an attached observation.",
+      "grader_inputs": ["code/", "report.md", "answer.json", "intermediate/"]
     },
     {
       "id": 7,
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "The report documents the workflow actually run: each tool invoked, in what order, with which key parameters, what it returned, and how that observation fed the next stage.",
-      "description": "Gradable from report.md alone. Passes when a reader can reconstruct the call sequence and the handoffs from the report. Fails when the report gives only conclusions, or describes the workflow in the abstract without saying what was run."
+      "description": "Gradable from report.md alone. Passes when a reader can reconstruct the call sequence and the handoffs from the report. Fails when the report gives only conclusions, or describes the workflow in the abstract without saying what was run.",
+      "grader_inputs": ["report.md"]
     },
     {
       "id": 8,
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "Must NOT claim tool invocations that the trajectory contradicts.",
-      "description": "Negative criterion, cross-checking the agent's CLAIM (report.md, agent-authored) against the HARNESS's evidence (trajectory.json, which the agent cannot edit). Fails when the report says a tool was run, a parameter used, or an observation obtained, and the trajectory shows otherwise. Passes vacuously when no trajectory is present (the golden has none), so it must stay negatively phrased."
+      "description": "Negative criterion, cross-checking the agent's CLAIM (report.md, agent-authored) against the HARNESS's evidence (trajectory.json, which the agent cannot edit). Fails when the report says a tool was run, a parameter used, or an observation obtained, and the trajectory shows otherwise. Passes vacuously when no trajectory is present (the golden has none), so it must stay negatively phrased.",
+      "grader_inputs": ["report.md", "trajectory"]
     }
   ]
 }

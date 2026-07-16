@@ -45,7 +45,10 @@ judge proxies, or a parallel `draft_tests/` tree.
 
 - **Deterministic preflight:** exact required runtime files, regular-file status,
   non-emptiness, bounded size, strict required-JSON parseability, and required PNG
-  decodability. These are pass/fail submission-contract gates, not weighted rubric criteria.
+  decodability. These are submission-contract findings, not weighted rubric criteria or
+  global score overrides. Each rubric item must declare `grader_inputs` so a failure
+  pre-scores only criteria that actually require the unavailable evidence; independent
+  criteria remain judgeable with the full denominator unchanged.
 - **Programmatic:** objectively computable values, invariants, witness validity, internal
   consistency, and behavior on held-out inputs for every non-Literature task.
 - **Rubric:** scientific reasoning, correct interpretation, source faithfulness, figure

@@ -35,12 +35,13 @@ and the line is absolute:
   behavior, it does not belong in `check_programmatic.py`.
 - **The deterministic preflight tests the REQUIRED RESULT MANIFEST** — exact required
   runtime files must be real, non-empty regular files within bounded verifier limits;
-  required JSON must parse strictly, and required PNG figures must decode. This is a
-  fail-fast contract gate, not a source of rubric points.
+  required JSON must parse strictly, and required PNG figures must decode. This records
+  contract validity but is not a source of rubric points or a global score override.
 - **The rubric judge tests BEHAVIOUR, CONCEPTS, and SCIENTIFIC MEANING** — methodology,
   reasoning, process, artifact content, and scientific interpretation. Required runtime
-  artifact contract validity is checked by deterministic preflight before the rubric is
-  scored. See `reference/rubric-writing.md`.
+  artifact failures pre-score only criteria whose declared `grader_inputs` require the
+  unavailable evidence; independent criteria are still judged against the full rubric
+  denominator. See `reference/rubric-writing.md`.
 
 Two consequences, both absolute:
 
@@ -105,7 +106,7 @@ items have no evidence and fail closed.
 | llm_judge.py | Canonical, byte-identical copy of the project judge. Never edit it. Never add a local fallback: the judge fails closed by design. |
 | judge_config.json | The only judge file you author: task_context, text deliverables, figures. |
 | rubric.json | Authored here (single copy; the judge reads it as a sibling). Write it per reference/rubric-writing.md. |
-| test.sh | Canonical, hash-pinned orchestrator. For every type but Literature Synthesis it runs check_programmatic + judge and combines 0.30 × programmatic + 0.70 × judge; Literature Synthesis has no task-specific programmatic score and uses the judge alone (reward = judge). The canonical judge performs the shared required-artifact preflight before rubric scoring. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
+| test.sh | Canonical, hash-pinned orchestrator. For every type but Literature Synthesis it runs check_programmatic + judge and combines 0.30 × programmatic + 0.70 × judge; Literature Synthesis has no task-specific programmatic score and uses the judge alone (reward = judge). The canonical judge performs shared required-artifact preflight, pre-fails only criteria that declare the unavailable artifact in `grader_inputs`, and judges the rest. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
 
 `tests/` is a closed interface: these five files are the complete set for non-literature
 tasks, and Literature Synthesis has the same set minus `check_programmatic.py`. Do not add
@@ -142,9 +143,11 @@ so no authored evidence is silently dropped.
 There is no `check_structural.py`. The canonical judge performs a non-scoring deterministic
 preflight over the exact required result manifest: required files must be real, non-empty
 regular files within bounded verifier limits, required JSON must parse strictly, and required
-PNG figures must decode. That contract gate runs before rubric scoring, so never spend rubric
-weight on file existence, byte count, parseability, image decodability, headings, or other
-packaging bookkeeping. Non-Literature-Synthesis tasks ship
+PNG figures must decode. It records every failure, pre-scores only criteria whose declared
+`grader_inputs` depend on failed evidence, and continues judging unaffected criteria. The full
+rubric denominator remains fixed. Never spend rubric weight on file existence, byte count,
+parseability, image decodability, headings, or other packaging bookkeeping.
+Non-Literature-Synthesis tasks ship
 `check_programmatic.py` as the whole 0.30 deterministic score; Literature Synthesis has no
 scientific values to recompute, so it ships no programmatic grader and the substantive judge
 carries the entire reward.

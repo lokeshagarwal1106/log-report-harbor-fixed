@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent **3 to 10 scientific papers**. It must read them, compare them, find agreements and disagreements, and say what can (and cannot) be concluded. The **synthesis and assumption audit** are the product, not a summary of each paper.
 
-**Scoring for this type:** judge-only — **reward = the rubric**, represented in `task.toml` as `programmatic_weight = 0.0` and `llm_judge_weight = 1.0`. There is no `check_programmatic.py` because there are no task-specific scientific values to recompute. The canonical judge still runs its non-scoring deterministic required-artifact preflight before evaluating the substantive rubric.
+**Scoring for this type:** judge-only — **reward = the rubric**, represented in `task.toml` as `programmatic_weight = 0.0` and `llm_judge_weight = 1.0`. There is no `check_programmatic.py` because there are no task-specific scientific values to recompute. The canonical judge still runs deterministic required-artifact preflight; failed evidence pre-fails only dependent `grader_inputs` criteria while the remaining substantive rubric is judged.
 
 ## Core Objective
 
@@ -64,10 +64,12 @@ Grader fairness rules and the test.sh contract are in `reference/graders.md`; re
 **Deliverable presence is a deterministic preflight responsibility, not a rubric
 criterion.** Put every exact required `report.md`, `answer.json`, code file, and figure in
 the judge manifest. Missing, non-regular, or empty required artifacts and malformed required
-JSON fail that contract before rubric scoring. Use every rubric point for source-faithful synthesis,
-scientific reasoning, reproducibility, interpretation, and scientifically meaningful
-artifact content. A report or trajectory claim never substitutes for the submitted artifact
-whose content a criterion evaluates.
+JSON are recorded as contract failures. Preflight assigns FAIL only to criteria declaring
+that unavailable artifact in `grader_inputs`; it does not erase independent scientific work
+or renormalize the rubric. Use every rubric point for source-faithful synthesis, scientific
+reasoning, reproducibility, interpretation, and scientifically meaningful artifact content.
+A report or trajectory claim never substitutes for the submitted artifact whose content a
+criterion evaluates.
 
 ## What the agent must build
 

@@ -341,7 +341,7 @@ class GraderSafetyTests(unittest.TestCase):
         self.assertAlmostEqual(1.0 / 6.0, supporting_score)
         self.assertEqual([5.0, 1.0], [c["weight"] for c in checks])
 
-    def test_missing_required_artifact_is_agent_zero_without_api_call(self) -> None:
+    def test_all_criteria_with_failed_evidence_score_zero_without_api_call(self) -> None:
         judge_path = (
             ROOT / ".agents/skills/sci-agent-task-writer/templates/_common/tests/llm_judge.py"
         )
@@ -363,6 +363,7 @@ class GraderSafetyTests(unittest.TestCase):
                 "id": 1, "category": "Scientific Correctness", "weight": 5,
                 "criterion": "Explains the governing mechanism.",
                 "description": "Judge the scientific explanation.",
+                "grader_inputs": ["report.md"],
             }]}), encoding="utf-8")
             result_file = root / "result.json"
             env = dict(os.environ)
@@ -383,6 +384,162 @@ class GraderSafetyTests(unittest.TestCase):
                 [{"path": "report.md", "reason": "missing"}],
                 result["artifact_preflight"]["failures"],
             )
+
+    def test_missing_figure_fails_only_dependent_criterion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results = root / "results"
+            results.mkdir()
+            (results / "report.md").write_text(
+                "A substantive scientific explanation.\n", encoding="utf-8",
+            )
+            config = root / "judge_config.json"
+            config.write_text(json.dumps({
+                "task_context": "Judge scientific value.",
+                "text_deliverables": [
+                    {"label": "report", "tag": "report", "path": "report.md"},
+                ],
+                "figure_files": ["plot.png"],
+                "figure_dir": "figures",
+            }), encoding="utf-8")
+            rubric = root / "rubric.json"
+            rubric.write_text(json.dumps({"rubrics": [
+                {
+                    "id": 1, "category": "Scientific Correctness", "weight": 5,
+                    "criterion": "Explains the governing mechanism.",
+                    "grader_inputs": ["report.md"],
+                },
+                {
+                    "id": 2, "category": "Communication", "weight": 3,
+                    "criterion": "The figure presents the mechanism correctly.",
+                    "grader_inputs": ["./figures/plot.png"],
+                },
+            ]}), encoding="utf-8")
+            result_file = root / "result.json"
+            response = json.dumps({
+                "criteria_results": [
+                    {"id": 1, "verdict": "PASS", "explanation": "present"},
+                ],
+            })
+            argv = [
+                "llm_judge.py",
+                "--results-dir", str(results),
+                "--config", str(config),
+                "--rubric", str(rubric),
+                "--result-file", str(result_file),
+            ]
+            with (
+                mock.patch.object(self.judge, "call_anthropic", return_value=(response, "end_turn")) as call,
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.judge.main()
+
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+            self.assertEqual(0.625, result["score_fraction"])
+            self.assertEqual(5.0, result["total_score"])
+            self.assertEqual(8.0, result["max_score"])
+            self.assertTrue(result["scores"]["1"]["pass"])
+            self.assertFalse(result["scores"]["2"]["pass"])
+            self.assertEqual(
+                [{"path": "figures/plot.png", "reason": "missing"}],
+                result["scores"]["2"]["forced_by_artifact_preflight"],
+            )
+            self.assertFalse(result["artifact_preflight"]["passed"])
+            self.assertEqual(
+                "anthropic_per_criterion_with_artifact_failures", result["mode"],
+            )
+            prompt, figures, _events = call.call_args.args
+            self.assertIn('"id": 1', prompt)
+            self.assertNotIn('"id": 2', prompt)
+            self.assertEqual("text", figures[0]["type"])
+            self.assertIn("UNAVAILABLE", figures[0]["text"])
+
+    def test_failed_artifacts_are_not_read_during_partial_grading(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            results = root / "results"
+            results.mkdir()
+            (results / "report.md").write_text(
+                "A safe scientific explanation.\n", encoding="utf-8",
+            )
+            outside_answer = root / "outside-answer.json"
+            outside_answer.write_text(
+                '{"payload":"TOP_SECRET_PAYLOAD"}\n', encoding="utf-8",
+            )
+            (results / "answer.json").symlink_to(outside_answer)
+            outside_code = root / "outside-code"
+            outside_code.mkdir()
+            (outside_code / "secret_unlisted_name.py").write_text(
+                "TOP_SECRET_CODE = True\n", encoding="utf-8",
+            )
+            (results / "code").symlink_to(outside_code, target_is_directory=True)
+
+            config = root / "judge_config.json"
+            config.write_text(json.dumps({
+                "task_context": "Judge scientific value.",
+                "text_deliverables": [
+                    {"label": "report", "tag": "report", "path": "report.md"},
+                    {"label": "answer", "tag": "answer", "path": "./answer.json"},
+                    {
+                        "label": "code", "tag": "code", "code_dir": "./code",
+                        "required_files": ["main.py"], "max_files": 3,
+                    },
+                ],
+                "figure_files": [],
+                "figure_dir": "figures",
+            }), encoding="utf-8")
+            rubric = root / "rubric.json"
+            rubric.write_text(json.dumps({"rubrics": [
+                {
+                    "id": 1, "category": "Scientific Correctness", "weight": 5,
+                    "criterion": "Explains the governing mechanism.",
+                    "grader_inputs": ["report.md"],
+                },
+                {
+                    "id": 2, "category": "Scientific Correctness", "weight": 3,
+                    "criterion": "Interprets the structured answer.",
+                    "grader_inputs": ["answer.json"],
+                },
+                {
+                    "id": 3, "category": "Reproducibility", "weight": 4,
+                    "criterion": "Implements the analysis.",
+                    "grader_inputs": ["code/"],
+                },
+            ]}), encoding="utf-8")
+            response = json.dumps({
+                "criteria_results": [
+                    {"id": 1, "verdict": "PASS", "explanation": "present"},
+                ],
+            })
+            result_file = root / "result.json"
+            argv = [
+                "llm_judge.py", "--results-dir", str(results),
+                "--config", str(config), "--rubric", str(rubric),
+                "--result-file", str(result_file),
+            ]
+            with (
+                mock.patch.object(self.judge, "call_anthropic", return_value=(response, "end_turn")) as call,
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.judge.main()
+
+            prompt, _figures, _events = call.call_args.args
+            self.assertNotIn("TOP_SECRET_PAYLOAD", prompt)
+            self.assertNotIn("TOP_SECRET_CODE", prompt)
+            self.assertNotIn("secret_unlisted_name.py", prompt)
+            self.assertIn("answer.json is UNAVAILABLE", prompt)
+            self.assertIn("code is UNAVAILABLE", prompt)
+            result = json.loads(result_file.read_text(encoding="utf-8"))
+            self.assertEqual(0.4167, result["score_fraction"])
+            self.assertTrue(result["scores"]["1"]["pass"])
+            self.assertFalse(result["scores"]["2"]["pass"])
+            self.assertFalse(result["scores"]["3"]["pass"])
 
     def test_malformed_rubric_fails_as_setup_before_artifact_preflight(self) -> None:
         judge_path = (
@@ -743,10 +900,15 @@ class GraderSafetyTests(unittest.TestCase):
             self.assertEqual([], self.judge.required_artifact_failures(cfg, root))
 
             figure.write_bytes(b"\x89PNG\r\n\x1a\nnot-decodable")
+            failures = self.judge.required_artifact_failures(cfg, root)
             self.assertEqual(
                 [{"path": "figures/plot.png", "reason": "invalid PNG"}],
-                self.judge.required_artifact_failures(cfg, root),
+                failures,
             )
+            blocks = self.judge.figure_blocks(cfg, root, [], failures)
+            self.assertEqual(1, len(blocks))
+            self.assertEqual("text", blocks[0]["type"])
+            self.assertIn("UNAVAILABLE", blocks[0]["text"])
 
     def test_figure_attachment_read_stays_bounded_after_preflight(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -779,6 +941,29 @@ class GraderSafetyTests(unittest.TestCase):
                     )
                     with self.assertRaises(self.judge.RubricError):
                         self.judge.load_rubric(rubric)
+
+    def test_runtime_rubric_inputs_must_match_judge_config(self) -> None:
+        cfg = self.judge.JudgeConfig(
+            task_context="Judge science.",
+            text_deliverables=[
+                {"path": "report.md"},
+                {"code_dir": "code"},
+                {"path": "/logs/agent/trajectory.json", "optional": True},
+            ],
+            figure_files=[{"name": "plot.png", "label": None}],
+        )
+        valid = [{
+            "id": 1,
+            "grader_inputs": ["report.md", "code/main.py", "figures/plot.png"],
+        }]
+        self.judge.validate_rubric_inputs(cfg, valid)
+
+        invalid_inputs = (["reprot.md"], ["instruction"], ["trajectory"])
+        for grader_inputs in invalid_inputs:
+            with self.subTest(grader_inputs=grader_inputs):
+                rubric = [{"id": 1, "grader_inputs": grader_inputs}]
+                with self.assertRaises(self.judge.RubricError):
+                    self.judge.validate_rubric_inputs(cfg, rubric)
 
     def test_verifier_marker_ignores_agent_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as td:

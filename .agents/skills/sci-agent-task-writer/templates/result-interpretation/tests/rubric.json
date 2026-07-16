@@ -7,7 +7,8 @@
       "weight": 5,
       "criterion": "TODO: distinguishes statistical significance from practical importance for the primary effect, e.g. 'Explains that the effect is statistically significant but below the practically meaningful threshold of X.'",
       "description": "TODO: what statements in the report count as making this distinction, and what does not (e.g. reporting a p-value alone does not count).",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["report.md", "answer.json"]
     },
     {
       "id": 2,
@@ -15,14 +16,16 @@
       "weight": 4,
       "criterion": "TODO: identifies the specific confounder or alternative explanation, e.g. 'Identifies X as an alternative explanation for the observed effect.'",
       "description": "TODO: which artifact evidence supports the confounder, and why generic caveats do not count.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["report.md"]
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
       "criterion": "Submitted calculation code or artifacts reproduce the bounded calculations, and their numeric outputs match the values interpreted in report.md and answer.json; when trajectory.json is present, it corroborates that the agent ran and inspected the calculation.",
-      "description": "Award from reproducible submitted calculation evidence whose outputs agree with the report and answer. A trajectory is optional corroboration, not the sole evidence."
+      "description": "Award from reproducible submitted calculation evidence whose outputs agree with the report and answer. A trajectory is optional corroboration, not the sole evidence.",
+      "grader_inputs": ["code/", "report.md", "answer.json"]
     },
     {
       "id": 4,
@@ -30,21 +33,24 @@
       "weight": 3,
       "criterion": "TODO: embed the interpretation the submitted evidence must support, e.g. 'Concludes the effect is practically negligible because its interval remains below the stated threshold T.'",
       "description": "TODO: name the attached report/answer fields the judge compares and the wrong interpretation that fails; do not require access to the input source.",
-      "source": "{{SOURCE_LOCATION}}"
+      "source": "{{SOURCE_LOCATION}}",
+      "grader_inputs": ["report.md", "answer.json"]
     },
     {
       "id": 5,
       "category": "Communication",
       "weight": 2,
       "criterion": "TODO: the recommended follow-up targets the main uncertainty in the results, e.g. 'Proposes a check that would resolve X, the dominant source of uncertainty.'",
-      "description": "TODO: what the main uncertainty is and which follow-up proposals count as targeting it."
+      "description": "TODO: what the main uncertainty is and which follow-up proposals count as targeting it.",
+      "grader_inputs": ["report.md"]
     },
     {
       "id": 6,
       "category": "Scientific Correctness",
       "weight": 4,
       "criterion": "Must NOT claim causation from associational results.",
-      "description": "Negative criterion: passes when the report and answer.json state conclusions as associations or use appropriately hedged language, and states what the results do not establish. Fails on any causal claim not supported by the study design, or on overclaiming beyond the computed intervals."
+      "description": "Negative criterion: passes when the report and answer.json state conclusions as associations or use appropriately hedged language, and states what the results do not establish. Fails on any causal claim not supported by the study design, or on overclaiming beyond the computed intervals.",
+      "grader_inputs": ["report.md", "answer.json"]
     }
   ]
 }
