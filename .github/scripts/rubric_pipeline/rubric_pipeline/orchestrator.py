@@ -86,7 +86,6 @@ def main() -> int:
         task_dir,
         include_solution_code=True,
         include_verifier=False,           # overfit_check pulls it separately
-        include_structural_check=False,
         include_browsing_sources=False,
     )
     if golden_text == "(no golden context available)":

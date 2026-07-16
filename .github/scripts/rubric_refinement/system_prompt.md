@@ -45,7 +45,7 @@ Edit the rubric so that a competent agent's score lands in the calibration band 
 4. **No information leakage.** Do not introduce criterion text that names a specific method, paper, parameter value, or numerical answer the agent was not told to produce in `instruction.md`.
 5. **No removing categories.** If the rubric covers Scientific Correctness, Source Grounding, Execution & Validation, Communication, and Completeness, all must remain represented.
 6. **Each criterion must remain independently verifiable** from `report.md`, code, figures, or the trajectory log — not from external sources or agent intent.
-7. **Do not duplicate deterministic checks.** The rubric complements `check_programmatic.py` (exact numeric values) and `check_structural.py` (file existence) — it does not re-test them.
+7. **Do not duplicate deterministic output checks.** The rubric complements `check_programmatic.py` (computable values, invariants, executable API behavior) but itself owns required file/schema/section/figure shape and scientific meaning.
 
 ---
 

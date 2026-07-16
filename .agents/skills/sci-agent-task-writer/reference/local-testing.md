@@ -8,8 +8,9 @@ directly on your host.
 `tests/test.sh` and `tests/llm_judge.py` are canonical, hash-pinned files
 vendored from this skill's templates (`templates/_common/tests/test.sh`, or
 `templates/literature-synthesis/tests/test.sh` for that type) — never edit
-them per task. What you are testing locally is your **bespoke graders**
-(`check_programmatic.py`, `check_structural.py`) and your golden artifacts.
+them per task. What you are testing locally is your **bespoke grader**
+(`check_programmatic.py`; Literature Synthesis has none and is judge-only) and
+your golden artifacts.
 
 ## 1. Generate the golden artifacts
 
@@ -54,9 +55,9 @@ docker run --rm -it \
 # then inside:
 bash /tests/test.sh
 cat /logs/verifier/reward.txt
-cat /tmp/eval/programmatic.json      # per-check breakdown
-cat /tmp/eval/structural.json
-cat /tmp/eval/llm_judge.json
+cat /tmp/eval/llm_judge.json         # rubric-judge breakdown (all task types)
+test ! -f /tmp/eval/programmatic.json || cat /tmp/eval/programmatic.json
+                                      # deterministic breakdown (non-Literature only)
 cat /logs/verifier/*.log             # per-grader stdout/stderr traces
 ```
 

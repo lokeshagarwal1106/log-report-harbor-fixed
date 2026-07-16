@@ -40,9 +40,13 @@ they conflict with a skill reference.
 
 ## 3. Reconstruct the contract
 
-Read `instruction.md`, `task.toml [expected_output.schema]`, the completed golden, and
-all of `tests/`. Build the checklist's atomic ask-to-grader coverage table in working
-notes. Do not commit intermediate phase JSON or audit artifacts to the task.
+Read `instruction.md`, the four allowed `task.toml [expected_output.schema]` lists
+(`answer_json_keys`, `code_files`, `figures`, and `artifact_files`), the completed
+golden, and all of `tests/`. Report structure comes only from the agent-visible
+instruction; the rubric may mirror it but neither the rubric nor `task.toml` may invent
+it. Build the checklist's atomic ask-to-grader
+coverage table in working notes. Do not commit intermediate phase JSON or audit
+artifacts to the task.
 
 Keep the first pass bounded: inspect the contract, schema, checker source, rubric,
 `solution/answer.json`, and golden report before opening large datasets, PDFs, generated
@@ -50,14 +54,19 @@ artifacts, or implementation trees. Use targeted search and load deeper evidence
 when a concrete coverage, convention, tolerance, or source-faithfulness question needs
 it. Do not exhaustively re-solve the science merely to begin the grader audit.
 
-Resolve every row to exactly one substantive owner: structural, programmatic, rubric,
-or a justified minor omission. Required deliverables need a structural gate, required
-`answer.json` values need programmatic verification, and significant scientific asks
-need a load-bearing check.
+Classify required runtime file existence and non-emptiness as deterministic preflight, then
+resolve every scientifically meaningful row to exactly one substantive owner: programmatic,
+rubric, or a justified minor omission. Rubrics own report/figure semantics, reasoning, and
+scientific interpretation — never bare artifact presence or packaging shape. For
+non-Literature tasks, objectively computable values and declared API behavior need
+programmatic verification. Judge-only Literature Synthesis has no task-specific
+programmatic checker, so its self-contained rubric owns the scientific contract while the
+shared preflight owns the file manifest. Every significant scientific ask needs a
+load-bearing check.
 
 ## 4. Audit both error directions
 
-Review the three grading surfaces together, organized by requirement rather than by
+Review the active grading surfaces together, organized by requirement rather than by
 filename:
 
 - **False positives:** empty, malformed, copied-example, hard-coded, fabricated, or
@@ -82,9 +91,16 @@ Never hand-edit the canonical `tests/llm_judge.py`, `tests/test.sh`, or
 checkers, `rubric.json`, `judge_config.json`, and—when the contract itself is defective—
 the authored prompt/schema/golden files.
 
-Set weights from scientific significance. Calibration may reveal a missing discriminator
-or prompt leakage, but model pass/fail rates must not reprice existing criteria. Do not
-run or edit the disabled rubric pipeline, synth, or refinement automation.
+Set both programmatic-component and rubric weights from scientific significance. A normalized
+linear programmatic weighting is intentional: give the primary scientific answer/result more
+total weight than secondary diagnostics, and let each failure remove only its declared share.
+Unequal additive shares are weights, not caps. A cap conditionally limits or overwrites credit
+earned by other components after one check fails. Do not use score caps, forced zeroes, early
+returns, multiplicative penalties, `critical` groups, clamps, or post-hoc overrides. Require
+normalization itself to prove the score remains in `[0, 1]`. Calibration may
+reveal a missing discriminator or prompt leakage, but model pass/fail rates must not reprice
+existing criteria. Do not run or edit the disabled rubric pipeline, synth, or refinement
+automation.
 
 ## 6. Validate the completed audit
 

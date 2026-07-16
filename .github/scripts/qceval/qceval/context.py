@@ -26,6 +26,14 @@ except ModuleNotFoundError:  # pragma: no cover
 SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv",
                        ".mypy_cache", ".pytest_cache", "dist", "build", ".idea"})
 
+# LLM QC needs the actual agent-visible contract text, not a filename heuristic or a
+# silently truncated excerpt. Include only whole UTF-8 files. Files that do not fit are
+# named explicitly as unavailable so a judge cannot assume their unseen content fills a
+# prompt/schema gap. _assemble caps dictionary targets at 80,000 characters; leave room
+# for JSON escaping and the omission manifest.
+_AGENT_VISIBLE_FILE_MAX_BYTES = 60_000
+_AGENT_VISIBLE_TARGET_MAX_CHARS = 75_000
+
 
 def _read_text(p: Path) -> str | None:
     try:
@@ -141,6 +149,118 @@ class TaskBundle:
             f"{p.relative_to(d)} ({p.stat().st_size} B)"
             for p in sorted(d.rglob("*")) if p.is_file()
         ) or "(empty)"
+
+    def agent_visible_text_files(self) -> dict[str, Any]:
+        """Whole UTF-8 contents from the agent's mounted data directory.
+
+        This is an evidence attachment, not a classifier: every file is attempted without
+        filename, suffix, keyword, or pattern selection. Binary, oversized, unreadable, or
+        over-budget files remain visible in the omission manifest and in data_inventory().
+        No partial content is ever returned as though it were complete.
+        """
+        d = self.data_dir
+        if d is None:
+            return {
+                "files": {},
+                "omitted": [],
+                "note": "no environment/data directory",
+            }
+
+        note = (
+            "Only complete UTF-8 files appear in files. An omitted file supplies no "
+            "evidence about its contents; consult data_inventory for the complete listing."
+        )
+        included: dict[str, str] = {}
+        included_order: list[tuple[str, int]] = []
+        omitted: list[dict[str, Any]] = []
+
+        def payload() -> dict[str, Any]:
+            return {"files": included, "omitted": omitted, "note": note}
+
+        def fits_assembly_limit() -> bool:
+            # Match helpers._assemble exactly. This proves the target is attached whole;
+            # a raw character budget would be unsound because JSON escaping can expand it.
+            return len(json.dumps(payload(), indent=1)) <= _AGENT_VISIBLE_TARGET_MAX_CHARS
+
+        for path in sorted(p for p in d.rglob("*") if p.is_file()):
+            rel = path.relative_to(d).as_posix()
+            if path.is_symlink():
+                omitted.append({
+                    "path": rel,
+                    "size_bytes": None,
+                    "reason": "symbolic link is not attached as evidence",
+                })
+                continue
+            try:
+                raw = path.read_bytes()
+            except OSError as exc:
+                omitted.append({
+                    "path": rel,
+                    "size_bytes": None,
+                    "reason": f"unreadable: {type(exc).__name__}",
+                })
+                continue
+            if len(raw) > _AGENT_VISIBLE_FILE_MAX_BYTES:
+                omitted.append({
+                    "path": rel,
+                    "size_bytes": len(raw),
+                    "reason": "larger than whole-file attachment limit",
+                })
+                continue
+            try:
+                text = raw.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                omitted.append({
+                    "path": rel,
+                    "size_bytes": len(raw),
+                    "reason": "not UTF-8 text",
+                })
+                continue
+            included[rel] = text
+            if not fits_assembly_limit():
+                included.pop(rel)
+                omitted.append({
+                    "path": rel,
+                    "size_bytes": len(raw),
+                    "reason": "whole-file serialized evidence budget exhausted",
+                })
+                continue
+            included_order.append((rel, len(raw)))
+
+        # Later omission records can consume the remaining target budget. Remove whole
+        # files (never prefixes) until the final serialized object is provably below the
+        # assembler's 80,000-character cap.
+        while included_order and not fits_assembly_limit():
+            rel, size = included_order.pop()
+            included.pop(rel)
+            omitted.append({
+                "path": rel,
+                "size_bytes": size,
+                "reason": "whole-file serialized evidence budget exhausted",
+            })
+
+        if not fits_assembly_limit():
+            # Pathological file counts can make even the omission manifest too large.
+            # Collapse it explicitly instead of letting _assemble silently truncate it.
+            omitted_count = len(omitted)
+            omitted[:] = [{
+                "path": "(omission manifest unavailable)",
+                "size_bytes": None,
+                "reason": (
+                    f"{omitted_count} files were unavailable and their manifest exceeded "
+                    "the evidence budget; use data_inventory for the listing"
+                ),
+            }]
+            while included_order and not fits_assembly_limit():
+                rel, _size = included_order.pop()
+                included.pop(rel)
+                omitted_count += 1
+                omitted[0]["reason"] = (
+                    f"{omitted_count} files were unavailable and their manifest exceeded "
+                    "the evidence budget; use data_inventory for the listing"
+                )
+
+        return payload()
 
     def dockerfile_copies(self) -> list[tuple[str, str]]:
         """[(src, dest)] from COPY/ADD lines.

@@ -7,7 +7,7 @@
       "weight": 5,
       "criterion": "TODO: distinguishes statistical significance from practical importance for the primary effect, e.g. 'Explains that the effect is statistically significant but below the practically meaningful threshold of X.'",
       "description": "TODO: what statements in the report count as making this distinction, and what does not (e.g. reporting a p-value alone does not count).",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 2,
@@ -15,22 +15,22 @@
       "weight": 4,
       "criterion": "TODO: identifies the specific confounder or alternative explanation, e.g. 'Identifies X as an alternative explanation for the observed effect.'",
       "description": "TODO: which artifact evidence supports the confounder, and why generic caveats do not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Trajectory shows the agent actually ran the bounded calculations against the provided artifacts and used the computed values in its interpretation.",
-      "description": "Check trajectory.json for script execution whose numeric output matches the values cited in report.md and answer.json. Do not award if values appear without a corresponding computation."
+      "criterion": "Submitted calculation code or artifacts reproduce the bounded calculations, and their numeric outputs match the values interpreted in report.md and answer.json; when trajectory.json is present, it corroborates that the agent ran and inspected the calculation.",
+      "description": "Award from reproducible submitted calculation evidence whose outputs agree with the report and answer. A trajectory is optional corroboration, not the sole evidence."
     },
     {
       "id": 4,
       "category": "Source Grounding",
       "weight": 3,
-      "criterion": "TODO: conclusions are supported by the provided artifacts, e.g. 'The verdict cites the computed effect and interval from data/X rather than unsupported assertions.'",
-      "description": "TODO: which artifacts and computed values the verdict must trace to.",
-      "source": "{{SOURCE_URL}}"
+      "criterion": "TODO: embed the interpretation the submitted evidence must support, e.g. 'Concludes the effect is practically negligible because its interval remains below the stated threshold T.'",
+      "description": "TODO: name the attached report/answer fields the judge compares and the wrong interpretation that fails; do not require access to the input source.",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 5,

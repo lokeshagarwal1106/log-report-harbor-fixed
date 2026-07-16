@@ -5,6 +5,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -32,8 +33,6 @@ REQUIRED_FILES = [
     "environment/Dockerfile",
     "tests/rubric.json",
     "tests/llm_judge.py",
-    "tests/check_programmatic.py",
-    "tests/check_structural.py",
     "tests/test.sh",
 ]
 
@@ -63,6 +62,15 @@ CHECK_NAMES = [
 def _check_file_presence(task_dir: Path) -> tuple[bool, dict]:
     """Return (ok, details)."""
     missing = [p for p in REQUIRED_FILES if not (task_dir / p).exists()]
+    try:
+        task_toml = (task_dir / "task.toml").read_text(encoding="utf-8")
+    except OSError:
+        task_toml = ""
+    match = re.search(r'^\s*task_type\s*=\s*"([^"]+)"', task_toml, re.MULTILINE)
+    task_type = match.group(1).replace("-", "_") if match else ""
+    if task_type != "literature_synthesis" \
+            and not (task_dir / "tests/check_programmatic.py").is_file():
+        missing.append("tests/check_programmatic.py")
     missing_recommended = [p for p in RECOMMENDED_FILES if not (task_dir / p).exists()]
     ok = not missing
     return ok, {

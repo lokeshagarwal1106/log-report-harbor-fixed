@@ -1,29 +1,81 @@
 # Writing the graders (tests/)
 
-## The graders test OUTPUT. Only output.
+## First principle: every scored item must measure scientific value
 
-The two halves of the grade own different KINDS of question, and the line is absolute:
+The reward must distinguish **scientifically better work from scientifically worse
+work**. Every programmatic component and every rubric criterion must protect something
+that matters to the scientific result: correctness, validity, source fidelity,
+uncertainty, robustness, reproducibility, interpretation, or the usability of a required
+scientific artifact.
 
-- **The deterministic graders test OUTPUT** — what the agent produced. The values in
-  `answer.json`, the artifacts on disk, schema and types. An output is graded by
-  **computing on it**: compared against a golden baked from solve.py, checked against an
-  invariant, reproduced by re-running the submitted code. If a check cannot be settled by
-  computation, it does not belong in a grader.
-- **The rubric judge tests BEHAVIOUR and MEANING** — how the agent worked (the trajectory:
-  did it really run the tools, use each observation, recover from errors) and what it
-  understood (the report: is the method justified, the interpretation sound). No
-  computation settles these. See `reference/rubric-writing.md`.
+Apply the deletion test to every scored item: **if removing this item would not let a
+submission with materially worse science earn more reward, the item should not be
+scored.** File byte counts, exact prose, preferred headings, cosmetic layout, an arbitrary
+named-library preference when equivalent tools are valid, a particular implementation
+idiom, or evidence that a command merely appeared are not scientific value. Move
+runtime package-integrity rules to deterministic preflight; delete author preferences;
+and grade the scientific evidence carried by an artifact rather than its existence,
+declared keys/types, headings, or other packaging shape.
+
+Weights must follow scientific consequence. A central result, invariant, source-grounded
+claim, uncertainty analysis, or validation that can change the conclusion deserves more
+weight than presentation polish. No collection of formatting or bookkeeping points may
+outweigh a wrong scientific conclusion. Before deciding whether a requirement belongs in
+the deterministic checker or rubric judge, first establish the scientific value it
+protects; the sections below decide only **how** that value is graded.
+
+## The deterministic grader tests computable output correctness
+
+The deterministic contract gate and the two scored halves own different KINDS of question,
+and the line is absolute:
+
+- **The deterministic grader tests COMPUTATIONALLY DECIDABLE OUTPUTS** — output values are
+  compared to the golden, checked against invariants, or reproduced by running submitted
+  APIs. If a claim cannot be settled deterministically from artifacts or executable API
+  behavior, it does not belong in `check_programmatic.py`.
+- **The deterministic preflight tests the REQUIRED RESULT MANIFEST** — exact required
+  runtime files must be real, non-empty regular files within bounded verifier limits;
+  required JSON must parse strictly, and required PNG figures must decode. This is a
+  fail-fast contract gate, not a source of rubric points.
+- **The rubric judge tests BEHAVIOUR, CONCEPTS, and SCIENTIFIC MEANING** — methodology,
+  reasoning, process, artifact content, and scientific interpretation. Required runtime
+  artifact contract validity is checked by deterministic preflight before the rubric is
+  scored. See `reference/rubric-writing.md`.
 
 Two consequences, both absolute:
 
 **Graders never read the trajectory** (see below), and never pattern-match prose or logs.
 Behaviour is not theirs to grade, and the attempt always degenerates into keyword search.
 
-**Graders own `answer.json` outright.** The rubric may not grade a value — a judge shown
-`"efficiency": 0.87` cannot tell a computed number from a typed one. So every required
-value in `answer.json` must be checked HERE, against the golden. A value no grader checks
-is a value nobody checks: it is unearned credit the agent gets for typing, and the rubric
-cannot rescue it.
+**Graders own the computable correctness of `answer.json` values.** The rubric must not
+award points for declared keys or types, and a judge shown `"efficiency": 0.87` cannot
+tell a computed number from a typed one. Every required scientific value must therefore
+be checked HERE against the golden or an invariant; a missing or unusable value naturally
+fails that substantive check rather than earning or losing a separate shape component.
+
+### Advisory grader-design heuristics (not requirements)
+
+Use the following as authoring suggestions, not validator rules, audit requirements, or
+QC pass conditions. A task may depart from them without being defective; act only when the
+departure exposes a concrete coverage, discrimination, or calibration problem.
+
+- **Prefer correspondence around important calculations.** When the deterministic checker
+  grades an important computed result, consider rubric criteria that assess the scientific
+  reasoning behind that same calculation: its derivation or method, assumptions and validity,
+  interpretation, and sensitivity or limitations. This is not a demand for strict one-to-one
+  coverage. Deterministic-only plumbing and rubric-only scientific judgment can both be valid.
+  The rubric must not re-award the exact value; it should assess what the calculation means.
+- **Consider multiple atomic reasoning criteria for each central calculation.** One criterion
+  might assess the derivation, another the assumptions, and another the interpretation or
+  robustness. Each must protect a distinct scientific property, so this does not license
+  duplicate criteria or an arbitrary minimum count.
+- **Do not manufacture easy, low-value answers.** If a requested answer field is easy,
+  scientifically minor, and exists mainly to create a small deterministic point, prefer to
+  remove both the request and the grade. Keep a diagnostic only when it supports a
+  load-bearing validation, invariant, interpretation, or downstream scientific decision.
+- An optional implementation-to-reasoning pairing table can reveal disjoint grading surfaces
+  or all-or-nothing rubric cliffs. Treat the table as a design aid, never as a shipped artifact
+  or compliance checklist.
 
 ## The verifier container
 
@@ -49,32 +101,103 @@ items have no evidence and fail closed.
 
 | File | Ownership |
 | --- | --- |
-| check_programmatic.py | Bespoke per task. Numeric/scientific checks vs baked golden values. |
-| check_structural.py | Bespoke per task. File existence and shape checks, no science. |
+| check_programmatic.py | Bespoke per task. Computable values, invariants, and API behavior vs baked golden evidence. The whole 0.30 programmatic score (Literature Synthesis ships none and is judge-only). |
 | llm_judge.py | Canonical, byte-identical copy of the project judge. Never edit it. Never add a local fallback: the judge fails closed by design. |
 | judge_config.json | The only judge file you author: task_context, text deliverables, figures. |
 | rubric.json | Authored here (single copy; the judge reads it as a sibling). Write it per reference/rubric-writing.md. |
-| test.sh | Canonical, hash-pinned orchestrator. Normally runs both deterministic graders plus the judge and combines 0.30 × programmatic + 0.70 × judge; Literature Synthesis runs structural + judge at 0.15/0.85. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
+| test.sh | Canonical, hash-pinned orchestrator. For every type but Literature Synthesis it runs check_programmatic + judge and combines 0.30 × programmatic + 0.70 × judge; Literature Synthesis has no task-specific programmatic score and uses the judge alone (reward = judge). The canonical judge performs the shared required-artifact preflight before rubric scoring. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
 
-## check_structural.py
+`tests/` is a closed interface: these five files are the complete set for non-literature
+tasks, and Literature Synthesis has the same set minus `check_programmatic.py`. Do not add
+helper modules, fixtures, or legacy graders; inline held-out cases and helper functions in
+`check_programmatic.py`.
 
-Shape only, leave the science to check_programmatic.py and the rubric:
-required files exist, answer.json parses and has the required keys with the
-right types and enum values, report has the required sections and minimum word
-count, figures exist and are valid non-empty images. Do not fail on harmless
-extras the agent produced.
+The pre-flight validator also closes the other authored interfaces: `environment/` contains
+only the Dockerfile and declared `data/` (`.dockerignore` is forbidden because it can silently
+remove declared inputs from the image build). The Dockerfile is single-stage, directly installs
+the `anthropic` Python package in that runtime stage, and uses the exact
+`COPY data/ /home/agent/data/` instruction whenever data is non-empty. Golden
+`solution/code/` and `solution/figures/` must match `task.toml`; `solution/code/` must contain
+at least one recognized readable source, script, or notebook, and may contain only textual
+data/config auxiliaries alongside it (never prose, images, or compiled/binary artifacts).
+`solution/tests/` contains Python self-tests. Extra top-level golden artifacts must be exact
+paths in the instruction's Deliverables section and use the validator's closed, broad set of
+generated table/array/database/scientific data suffixes; unknown suffixes, documents, source,
+compiled files, and images are rejected (code/images still belong in `code/`/`figures/`).
+Generated `eval/` state is intentionally outside this allowlist.
+
+`judge_config.json` is exhaustive, not a sampling list. Attach `report.md`, `answer.json`,
+every supplemental file in `artifact_files`, every substantive file in `solution/code/`,
+and the task-type-owned result directories (`tests/` for Code Generation, `design.md` for
+Hypothesis Validation, `intermediate/` for Tool Orchestration, and `validation/` for Error
+Diagnosis). Attach each result exactly once. Only the exact external trajectory path may set
+`"optional": true`; shipped result artifacts are required.
+
+Every `code_dir` entry must declare `required_files`. Use duplicate-free exact safe paths
+relative to that `code_dir` (never globs); use `[]` only when the instruction intentionally
+allows arbitrary filenames. `globs` control any additional files exposed to the judge, while
+`max_files` must cover the unique union of `required_files` and all glob-matched golden files
+so no authored evidence is silently dropped.
+
+There is no `check_structural.py`. The canonical judge performs a non-scoring deterministic
+preflight over the exact required result manifest: required files must be real, non-empty
+regular files within bounded verifier limits, required JSON must parse strictly, and required
+PNG figures must decode. That contract gate runs before rubric scoring, so never spend rubric
+weight on file existence, byte count, parseability, image decodability, headings, or other
+packaging bookkeeping. Non-Literature-Synthesis tasks ship
+`check_programmatic.py` as the whole 0.30 deterministic score; Literature Synthesis has no
+scientific values to recompute, so it ships no programmatic grader and the substantive judge
+carries the entire reward.
 
 ## check_programmatic.py
 
 Compares the agent's answer.json (and other checkable artifacts) against
-golden values within stated tolerances, plus any scientific-invariant checks
+golden values within stated tolerances, plus any computable invariant checks
 the task needs (conservation, symmetry, witness validity, independence gates).
+Every component must be load-bearing: failing it must identify a materially worse
+scientific result, invalid computation, or broken scientific API. A required evidence
+artifact may be a prerequisite only when the same component substantively computes on its
+content; never award a separate programmatic point for presence or shape. Do not spend
+programmatic credit on packaging that deterministic preflight owns.
 For Code Generation and Error Diagnosis it must also carry held-out
 generalization cases, inlined as `HIDDEN_CASES`: inputs that differ from every
 example in the prompt, expected outputs baked from solve.py. Prefer behavioral
 verification (import and run the agent's code, rerun the patched pipeline)
 over brittle proxies (exact line numbers, exact patch text, root-cause prose,
 keyword matching).
+
+### Weighted deterministic components are allowed and preferred
+
+Programmatic weights are not reserved for the rubric. Assign every distinct deterministic
+component an explicit positive finite relative weight, expose that weight in the component's
+result record, and compute one normalized linear score:
+
+`sum(weight for each passed component) / sum(weight for every component)`.
+
+The primary scientific answer, decisive result, central invariant, or required API behavior
+must carry more total programmatic weight than secondary summaries, diagnostics, or
+cross-consistency checks. Use weights to reflect scientific consequence just as rubric weights
+do, while keeping the two surfaces on different properties: the rubric must not re-award exact
+computable correctness. Weights need not sum to one in source because division by their total
+normalizes them, and they need not be equal. Fix them before calibration; model pass rates must
+not change them.
+
+Treat unequal additive shares as weights, not caps. For example, assigning 60% of the
+programmatic score to the primary answer and 40% to independently verified execution is a
+valid linear weighting when that allocation matches scientific consequence. Failure of the
+primary answer then loses its declared 60% share; it does not retroactively erase the 40%
+earned elsewhere. A cap instead conditionally limits or overwrites the score after components
+have earned credit, such as `score = min(score, 0.5)`, `score = 0`, or `return 0.4` when a
+designated check fails. Never use such a cap.
+
+Make normalization itself prove the score is in `[0, 1]`. Never clamp an unnormalized result
+with `min` or `max`; that hides invalid weights or arithmetic instead of fixing them.
+
+Linear weighting preserves independent partial credit: when a component fails, the submission
+loses exactly that component's declared share. Do not simulate importance with a `critical`
+group, whole-score cap, forced zero, early return, multiplicative penalty, or post-hoc override.
+Those nonlinear cliffs erase credit earned on unrelated correct work. Packaging and required-file
+shape receive no weight because deterministic preflight owns them.
 
 ### A correct submission must never fail a check
 
@@ -119,11 +242,13 @@ solver against the agent's CNF. `"--quiet" in text` is not verification — it
 matches a comment, a docstring, or a README as readily as a real invocation, and
 a reward computed from it is noise. This is the same rule qceval's own layers
 follow: structural facts (AST, parsed schema) or nothing.
+Parsing is only a means to evaluate a substantive invariant or behavior here; successful
+parsing, key presence, or declared type by itself is not a scored programmatic fact.
 
 ### Grade the RESULT, not the PROCESS. Never read the trajectory.
 
-**The deterministic graders must not open the trajectory.** Not `check_programmatic.py`,
-not `check_structural.py`. Process — which tools ran, in what order, with which flags —
+**The deterministic grader must not open the trajectory.** Not `check_programmatic.py`.
+Process — which tools ran, in what order, with which flags —
 is the **rubric judge's** job, and the trajectory is already wired to it through
 `judge_config.json` (using the trajectory path above). A deterministic grader that
 reads it breaks three ways at once: it stops being outcome-based (a different but
@@ -160,11 +285,18 @@ the task. Before submitting, verify every rule:
   algorithm choice, or intermediate structure unless the prompt fixed them as
   part of the contract.
 - Agent-chosen values (solver names, seeds, measured runtimes, free-text
-  identifiers) are checked for presence and type only, never compared to the
-  golden run's choices.
+  identifiers) receive no standalone presence/type component and are never compared to the
+  golden run's choices. When one is an input to a substantive scientific check, accept every
+  prompt-permitted choice and score only the resulting invariant or behavior.
 - Grade only what the prompt asked for. A requirement that appears in a
   checker but not in instruction.md is a hidden expectation and a rejection
   reason.
+- Weight checks by scientific consequence. For every component, name the worse
+  scientific conclusion, invalid result, or unusable evidence that would receive credit
+  if the component were removed. Give the primary answer/result the largest total share,
+  use a positive finite weight for every component, and normalize the earned weights by the
+  total. If there is no scientific consequence, delete the component rather than inventing
+  importance for it.
 - After all task files and graders exist, use `$sci-agent-grader-auditor` for the
   separate cross-grader coverage and false-negative audit.
 - Audit conventions end to end. Units, indexing, normalization, ordering, RNG

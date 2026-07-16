@@ -39,12 +39,13 @@ tasks/<task_name>/
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
 │   ├── solve.py        required   deterministic oracle (reference pipeline)
+│   ├── solve.sh        required   canonical self-locating oracle runner
 │   ├── report.md       required   golden report
 │   ├── answer.json     required   written by solve.py
-│   └── *.png           optional   0-2 figures, only when they support the conclusion
+│   ├── code/           required   reproducible pipeline declared in task.toml and Deliverables
+│   └── figures/*.png   optional   0-2 figures, only when they support the conclusion
 ├── tests/
 │   ├── check_programmatic.py  required   bespoke numeric checks vs golden values baked from solve.py
-│   ├── check_structural.py    required   bespoke file/shape checks (no science)
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria

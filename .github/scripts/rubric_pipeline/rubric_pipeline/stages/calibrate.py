@@ -194,7 +194,6 @@ def _score_criticality_all(items: list[RubricItem], task_dir: Path,
         task_dir,
         include_solution_code=True,
         include_verifier=False,
-        include_structural_check=False,
         include_browsing_sources=False,
     )
     task_meta = _load_task_metadata(task_dir)

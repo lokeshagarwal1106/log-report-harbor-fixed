@@ -17,10 +17,11 @@
       "path": "design.md"
     },
     {
-      "_comment": "A directory of source files. `globs` defaults to recursive ['**/*.py', '**/*.ipynb'] (covers packages and notebooks; notebooks are reduced to their cells), so it is omitted here; `max_files` caps how many are shown. `note` is an optional one-line grading hint shown next to the data.",
+      "_comment": "A directory of source files. `required_files` is the exact-file contract relative to this directory; use [] when filenames are intentionally flexible. `globs` defaults to recursive ['**/*.py', '**/*.ipynb']; `max_files` caps how many are shown.",
       "label": "code (data)",
       "tag": "agent_code",
       "code_dir": "code",
+      "required_files": ["main.py"],
       "max_files": 8,
       "note": "Verify implementation criteria against the code, not just the report's prose."
     },
@@ -29,6 +30,7 @@
       "label": "analysis scripts (data)",
       "tag": "agent_scripts",
       "code_dir": "scripts",
+      "required_files": ["analysis.R"],
       "globs": ["**/*.R", "**/*.r"]
     },
     {
@@ -53,6 +55,6 @@
     {"name": "comparison.png", "label": "Predicted vs reference comparison"}
   ],
 
-  "_comment_figure_dir": "Subdir of the results dir holding the figures. Default 'figures'; use '.' when the task writes figures to the results root.",
+  "_comment_figure_dir": "Figures always live in the closed results/figures interface; keep this exactly 'figures'.",
   "figure_dir": "figures"
 }

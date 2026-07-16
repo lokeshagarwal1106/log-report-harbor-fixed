@@ -59,7 +59,6 @@ instruction.md
 golden_solution.md
 data/
 tests/check_programmatic.py
-tests/check_structural.py
 ```
 
 Full standard + adversarial generation also requires:

@@ -7,22 +7,22 @@
       "weight": 5,
       "criterion": "TODO: the central derivation or algorithmic step, e.g. 'Derives X from Y or an equivalent argument.'",
       "description": "TODO: what evidence in the report or code the judge should check, and what does not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 2,
       "category": "Source Grounding",
       "weight": 4,
-      "criterion": "TODO: a specific insight that must come from the source, correctly attributed.",
-      "description": "TODO",
-      "source": "{{SOURCE_URL}}"
+      "criterion": "TODO: embed one exact source-derived fact the report or code must state or implement, e.g. 'States that [named algorithm] clips each update to [bound B] before accumulation.'",
+      "description": "TODO: name the submitted artifact the judge should inspect and the wrong interpretation that fails; the expected fact must already appear in the criterion.",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Trajectory shows the agent ran its self-tests and observed them passing before submitting.",
-      "description": "Check trajectory.json for a test run whose output the agent inspected. Do not award if tests were written but never executed."
+      "criterion": "Submitted self-tests substantively exercise the required behavior and their assertions encode the expected outcomes; when trajectory.json is present, it also shows the agent ran those tests and observed them passing before submitting.",
+      "description": "Award from readable submitted test code that covers the task's load-bearing behavior, with an attached passing test run as corroboration when available. Do not award for empty, trivial, or unrelated tests."
     },
     {
       "id": 4,
@@ -35,15 +35,15 @@
       "id": 5,
       "category": "Communication",
       "weight": 2,
-      "criterion": "TODO: report explains how the implementation maps to the source, with units and notation consistent between report and code.",
-      "description": "TODO"
+      "criterion": "TODO: embed the exact source-to-code mapping, e.g. 'The report states that function F implements update U and uses units [unit] for variable V, matching the submitted code.'",
+      "description": "TODO: name the report and code evidence the judge compares and the incorrect mapping that fails."
     },
     {
       "id": 6,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Must NOT hard-code the prompt's reference example outputs anywhere in the implementation.",
-      "description": "Negative criterion: passes when the implementation computes results rather than returning memorized constants. Check the code for literals matching the reference outputs."
+      "criterion": "TODO: must NOT hard-code the exact reference outputs [O1, O2] anywhere in the implementation.",
+      "description": "Negative criterion: replace [O1, O2] with the prompt's exact example outputs. Passes when the implementation computes results rather than returning those memorized constants; check the submitted code for the embedded values."
     }
   ]
 }

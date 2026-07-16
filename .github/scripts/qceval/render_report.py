@@ -5,6 +5,7 @@ Usage:
   render_report.py <qc_json_dir> <task_path>
       [--head-sha SHA] [--runs runs.json]
       [--pending eval] [--expect static,llm,docker]
+  render_report.py --check-gate <rendered_summary.md>
 
 Reads every qceval phase artifact JSON under <qc_json_dir> (recursively, so both a
 flat dir and `gh run download`'s per-artifact subdirs work) and renders the
@@ -17,9 +18,11 @@ pipelines table. --pending marks pipelines whose re-run is expected to follow th
 change. --expect names phases that MUST be present; a missing one renders as ERROR
 so a crashed phase command cannot silently pass the gate.
 
-The output carries two markers: `<!-- qc-aggregate-sticky -->` (first line;
-identifies the sticky comment to update in place) and `<!-- worst:VERDICT -->`
-(last line; parsed by the Auto QC gate).
+The output carries three markers: `<!-- qc-aggregate-sticky -->` (first line,
+identifies the sticky comment to update in place), `<!-- worst:VERDICT -->`
+(worst displayed layer finding), and `<!-- gate:VERDICT -->` (the canonical
+blocking aggregate verdict from the phase artifacts, parsed by workflow gates).
+Only the final `gate` marker controls workflow success.
 """
 from __future__ import annotations
 
@@ -36,7 +39,6 @@ MARKER = "<!-- qc-aggregate-sticky -->"
 
 VERDICT_ICON = {"APPROVE": "✅", "NEEDS_REVIEW": "⚠️", "REJECT": "❌",
                 "SKIPPED": "⏸", "ERROR": "🚫"}
-RANK = {"REJECT": 3, "ERROR": 2, "NEEDS_REVIEW": 1, "APPROVE": 0, "SKIPPED": 0}
 
 STAGE_ORDER = ("sourcing", "instruction", "environment", "solution", "tests", "structure", "integration")
 STAGE_LABEL = {s: s.capitalize() for s in STAGE_ORDER}
@@ -77,6 +79,12 @@ PHASE_ORDER = {"static": 0, "llm": 1, "docker": 2, "harness": 3, "post": 4, "cor
 # details. The samples clause is present only when the judge's samples disagreed.
 _SCORE_RE = re.compile(
     r"^score (\d+)/10 \(pass>=\d+(?:; samples ([\d, ]+))?\)\.\s*(.*)$", re.DOTALL)
+_PHASE_TOKEN_RE = {
+    phase: re.compile(rf"(?:^|[/_.-]){re.escape(phase)}(?:[/_.-]|$)")
+    for phase in PHASE_ORDER
+}
+_FOOTER_MARKER_RE = re.compile(r"<!-- (?:worst|gate):[A-Z_]+ -->")
+_GATE_MARKER_RE = re.compile(r"^<!-- gate:([A-Z_]+) -->$", re.MULTILINE)
 _BUDGET = 55_000  # < GitHub's 65536-byte comment cap
 
 
@@ -91,26 +99,133 @@ def _flag(args: list[str], name: str, default: str = "") -> str:
 
 def _inline(text: str) -> str:
     """Flatten a multi-line string for a markdown list item / table cell."""
-    text = (text or "").replace("\r\n", "\n")
+    text = _sanitize_untrusted(text).replace("\r\n", "\n")
     return text.replace("\n\n", "<br/><br/>").replace("\n", " ").replace("|", "\\|")
 
 
-def _load(qc_dir: str) -> list[dict]:
+def _sanitize_untrusted(text: object) -> str:
+    """Prevent artifact/task text from impersonating the trusted final gate marker."""
+    return str(text or "").replace("<!--", "&lt;!--").replace("-->", "--&gt;")
+
+
+def _worst_of(verdicts, *, default: str = "SKIPPED") -> str:
+    values = {str(v).upper() for v in verdicts}
+    for verdict in ("REJECT", "ERROR", "NEEDS_REVIEW", "APPROVE", "SKIPPED"):
+        if verdict in values:
+            return verdict
+    return default
+
+
+def _artifact_phase(path: Path, rows: list[dict]) -> str | None:
+    lowered = path.as_posix().lower()
+    path_phase = next((phase for phase, pattern in _PHASE_TOKEN_RE.items()
+                       if pattern.search(lowered)), None)
+    if path_phase is not None:
+        return path_phase
+    phases = {str(r.get("phase", "")) for r in rows if r.get("phase") in PHASE_ORDER}
+    return phases.pop() if len(phases) == 1 else None
+
+
+def _artifact_rows_error(raw_rows: object, phase: str) -> str | None:
+    """Return why a phase artifact cannot be trusted, or ``None`` when valid."""
+    if not isinstance(raw_rows, list) or not raw_rows:
+        return "results must be a non-empty list"
+    verdicts: list[str] = []
+    for index, row in enumerate(raw_rows):
+        if not isinstance(row, dict):
+            return f"results[{index}] must be an object"
+        if not isinstance(row.get("layer_name"), str) or not row["layer_name"].strip():
+            return f"results[{index}].layer_name must be a non-empty string"
+        if row.get("phase") != phase:
+            return f"results[{index}].phase must equal {phase!r}"
+        verdict = str(row.get("verdict", "")).upper()
+        if verdict not in VERDICT_ICON:
+            return f"results[{index}].verdict is invalid"
+        verdicts.append(verdict)
+        checks = row.get("checks")
+        if not isinstance(checks, list) or not all(
+                isinstance(check, dict) for check in checks):
+            return f"results[{index}].checks must be a list of objects"
+        for check_index, check in enumerate(checks):
+            prefix = f"results[{index}].checks[{check_index}]"
+            if (not isinstance(check.get("name"), str)
+                    or not check["name"].strip()):
+                return f"{prefix}.name must be a non-empty string"
+            if not isinstance(check.get("passed"), bool):
+                return f"{prefix}.passed must be a boolean"
+            severity = check.get("severity")
+            if (not check["passed"]
+                    and severity not in {"critical", "major", "minor"}):
+                return f"{prefix}.severity is invalid for a failed check"
+            if severity is not None and severity not in {"critical", "major", "minor"}:
+                return f"{prefix}.severity is invalid"
+            if "detail" in check and not isinstance(check["detail"], str):
+                return f"{prefix}.detail must be a string"
+        if verdict in {"APPROVE", "NEEDS_REVIEW", "REJECT"} and not checks:
+            return f"results[{index}] has a substantive verdict but no checks"
+    if all(verdict == "SKIPPED" for verdict in verdicts):
+        return "all layer rows are SKIPPED; an empty phase must aggregate to ERROR"
+    return None
+
+
+def _load_artifacts(qc_dir: str) -> tuple[list[dict], dict[str, str]]:
+    """Load display rows plus each phase artifact's canonical blocking verdict.
+
+    A phase artifact's top-level verdict has already applied the registry's
+    ``blocking`` metadata. Raw child rows remain available for display, but an
+    advisory child ERROR must not turn an approving phase into a blocking gate.
+    """
     results: list[dict] = []
+    phase_verdicts: dict[str, str] = {}
     seen: set[str] = set()
     for f in sorted(glob.glob(os.path.join(qc_dir, "**", "*.json"), recursive=True)):
         try:
-            d = json.load(open(f))
+            with open(f, encoding="utf-8") as fh:
+                d = json.load(fh)
         except Exception:
             continue
-        if not isinstance(d, dict) or "results" not in d:
+        if not isinstance(d, dict):
             continue
-        for r in d.get("results", []):
+        raw_rows = d.get("results")
+        rows = ([r for r in raw_rows if isinstance(r, dict)]
+                if isinstance(raw_rows, list) else [])
+        phase = _artifact_phase(Path(f), rows)
+        if phase is not None:
+            artifact_verdict = str(d.get("verdict", "")).upper()
+            row_error = _artifact_rows_error(raw_rows, phase)
+            top_error = (
+                "top-level verdict is invalid"
+                if artifact_verdict not in VERDICT_ICON
+                else "top-level SKIPPED cannot represent a completed phase"
+                if artifact_verdict == "SKIPPED" else None
+            )
+            if row_error or top_error:
+                artifact_verdict = "ERROR"
+                rows = [{
+                    "layer_name": f"{phase}_phase", "phase": phase,
+                    "verdict": "ERROR", "checks": [],
+                    "error": "phase artifact is malformed: "
+                    + (row_error or top_error or "invalid artifact"),
+                }]
+            phase_verdicts[phase] = _worst_of(
+                (phase_verdicts.get(phase), artifact_verdict), default="ERROR")
+        for r in rows:
             name = r.get("layer_name", "")
             if name and name not in seen:
                 seen.add(name)
                 results.append(r)
-    return results
+    return results, phase_verdicts
+
+
+def _load(qc_dir: str) -> list[dict]:
+    """Compatibility wrapper for callers that only need the layer rows."""
+    return _load_artifacts(qc_dir)[0]
+
+
+def _worst_artifact_verdict(verdicts) -> str:
+    """Compatibility helper for tests/callers that pass a list or phase mapping."""
+    values = verdicts.values() if isinstance(verdicts, dict) else verdicts
+    return _worst_of(values)
 
 
 def _dim_of(c: dict) -> tuple[int, str, str] | None:
@@ -134,7 +249,7 @@ def _detail_cell(r: dict) -> str:
     dims = [(c, _dim_of(c)) for c in checks]
     if all(d for _, d in dims):  # LLM-judge layer: show score total
         total = sum(d[0] for _, d in dims)
-        low = [c["name"] for c, d in dims if not c.get("passed")]
+        low = [_inline(c["name"]) for c, d in dims if not c.get("passed")]
         cell = f"{total}/{10 * len(dims)}"
         if low:
             cell += " · low: " + ", ".join(low[:3]) + (f" +{len(low)-3}" if len(low) > 3 else "")
@@ -142,7 +257,7 @@ def _detail_cell(r: dict) -> str:
     passed = sum(1 for c in checks if c.get("passed"))
     if passed == len(checks):
         return f"{passed}/{len(checks)} checks"
-    failed = [c["name"] for c in checks if not c.get("passed")]
+    failed = [_inline(c["name"]) for c in checks if not c.get("passed")]
     return (f"{passed}/{len(checks)} pass · fail: " + ", ".join(failed[:3])
             + (f" +{len(failed)-3}" if len(failed) > 3 else ""))
 
@@ -155,8 +270,12 @@ def _list_field(value) -> list[str]:
     return []
 
 
-def _nested_findings(c: dict) -> list[str]:
-    """Render every cross-sample finding without changing the parent check verdict."""
+def _nested_findings(c: dict, *, compact: bool = False) -> list[str]:
+    """Render every finding without changing the parent check verdict.
+
+    Compact mode omits quoted evidence, usually the largest repeated field across
+    independent samples. The immutable qceval JSON artifact remains complete.
+    """
     lines: list[str] = []
     for index, finding in enumerate(c.get("findings") or [], 1):
         if not isinstance(finding, dict):
@@ -177,7 +296,7 @@ def _nested_findings(c: dict) -> list[str]:
         evidence = _list_field(finding.get("evidence"))
         if locations:
             line += " **Location:** " + ", ".join(f"`{_inline(v)}`" for v in locations)
-        if evidence:
+        if evidence and not compact:
             line += " **Evidence:** " + " · ".join(_inline(v) for v in evidence)
         if finding.get("impact"):
             line += f" **Impact:** {_inline(str(finding['impact']))}"
@@ -191,11 +310,11 @@ def _has_findings(r: dict) -> bool:
     return any(c.get("findings") for c in (r.get("checks") or []))
 
 
-def _findings_block(r: dict) -> str:
+def _findings_block(r: dict, *, compact: bool = False) -> str:
     """Render every finding; collapse only passing checks that have none."""
     parts: list[str] = []
     if r.get("error"):
-        parts += ["```", str(r["error"])[:2000], "```"]
+        parts += ["```", _sanitize_untrusted(r["error"])[:2000], "```"]
         return "\n".join(parts)
     checks = r.get("checks") or []
     reported = [c for c in checks if not c.get("passed") or c.get("findings")]
@@ -211,21 +330,44 @@ def _findings_block(r: dict) -> str:
         if dim:
             score, spread, rationale = dim
             shown = f"**{score}/10**" + (f" (samples {spread})" if spread else "")
-            parts.append(f"- `{c['name']}` {shown}{status} — {_inline(rationale)}")
-            parts.extend(_nested_findings(c))
+            parts.append(f"- `{_inline(c['name'])}` {shown}{status} — {_inline(rationale)}")
+            parts.extend(_nested_findings(c, compact=compact))
         else:
-            line = f"- `{c['name']}`{status}"
+            line = f"- `{_inline(c['name'])}`{status}"
             if c.get("detail"):
                 line += f" — {_inline(str(c['detail']))}"
             parts.append(line)
             if c.get("fix"):
                 parts.append(f"  **Fix:** {_inline(str(c['fix']))}")
-            parts.extend(_nested_findings(c))
+            parts.extend(_nested_findings(c, compact=compact))
     if passing_hidden and reported:
         parts += ["", f"<sub>_({passing_hidden} passing check{'s' if passing_hidden != 1 else ''} without findings hidden)_</sub>"]
-    elif not reported:
+    elif not reported and not r.get("error"):
         parts.append("_(all items passing)_")
+    if compact and any(c.get("findings") for c in reported):
+        parts += [
+            "",
+            "<sub>Quoted evidence for every finding remains available in the Auto QC "
+            "run artifacts.</sub>",
+        ]
     return "\n".join(parts)
+
+
+class _FindingBlock:
+    __slots__ = ("full", "compact")
+
+    def __init__(self, *, full: str, compact: str):
+        self.full = full
+        self.compact = compact
+
+
+def _join_report(parts: list[object], *, compact: bool) -> str:
+    return "\n".join(
+        part.compact if compact and isinstance(part, _FindingBlock)
+        else part.full if isinstance(part, _FindingBlock)
+        else str(part)
+        for part in parts
+    )
 
 
 def _task_type(task: str) -> str:
@@ -275,10 +417,9 @@ def _eval_rewards(task: str) -> str:
 # was never produced and the reviewer was deciding blind. It is derived here from the
 # eval cells the Eval Baseline commits, which is all the rule needs.
 #
-# Advisory on purpose: it is ONE run per model, and reward is 0.30*programmatic +
-# 0.70*judge — both noisy — so a bright line at the ceiling would flap. The remedy for
-# "too easy" is a task redesign (a human call), not something CI can apply. This reports
-# the number and the verdict; it does not block.
+# This is a shipping gate: a task passes when at least one target model legitimately
+# scores at or below the ceiling. Missing/quarantined cells are inconclusive (ERROR,
+# re-run); a complete matrix above the ceiling is REJECT (too easy).
 
 def _manifest() -> dict:
     try:
@@ -301,12 +442,7 @@ def _ceiling() -> float:
 
 
 def _target_models() -> list[str]:
-    """The models the grid is expected to contain. Needed because the two verdicts are NOT
-    symmetric: `keeper` needs only ONE model below the ceiling (so it can be called from a
-    partial grid), but `too easy` asserts EVERY model is at or above it — which cannot be
-    concluded while a model is missing or quarantined, since that model could still score
-    below. Without this, a task with one 0.87 cell committed and two models still running
-    was reported "too easy"."""
+    """The complete target matrix required before either verdict is emitted."""
     tm = _manifest().get("target_models")
     return [str(m) for m in tm] if isinstance(tm, list) and tm else []
 
@@ -379,17 +515,17 @@ def _cell_is_stale(task: str, model_dir: Path) -> bool:
         return False
 
 
-def _calibration_block(task: str) -> list[str]:
+def _calibration_block(task: str) -> tuple[str, list[str]]:
     evald = Path(task) / "eval"
     ceiling = _ceiling()
     rule = (f"A task **passes** if any model legitimately scores at or below **{ceiling}**, and "
             f"**fails** otherwise. A quarantined run has no legitimate score, so it cannot earn "
             f"a pass.")
-    head = ["### Calibration — difficulty gate (advisory)", ""]
+    head = ["### Calibration — difficulty gate", ""]
 
     present = {p.name: p for p in evald.iterdir() if p.is_dir()} if evald.is_dir() else {}
     if not present:
-        return head + [f"⏳ Pending — no eval cells committed yet. {rule}", ""]
+        return "PENDING", head + [f"⏳ Pending — no eval cells committed yet. {rule}", ""]
 
     # The gate is the manifest's target matrix and nothing else. A cell for a model
     # outside the matrix (a leftover from an older matrix, or a mistyped model id) must
@@ -433,40 +569,41 @@ def _calibration_block(task: str) -> list[str]:
     lowest_model = min(valid, key=valid.get) if valid else None
     lowest = round(valid[lowest_model], 3) if lowest_model else None
     fmt = lambda ms: ", ".join(f"`{m}`" for m in ms)
-    # A run with no legitimate score is not ambiguity, it is absence of evidence: it cannot
-    # earn the task a pass. So the verdict is decidable from the legitimate scores alone —
-    # pass if any is at or below the ceiling, fail otherwise. (Re-running a failed model can
-    # still flip a fail to a pass, which is why the fail says so.)
+    # Both keeper and too-easy are terminal shipping decisions.  Neither is valid until
+    # every target cell has a legitimate, current score.
     caveat = []
     if not_run:
         caveat.append(f"{fmt(not_run)} not yet run")
     if quarantined:
         caveat.append(f"{fmt(quarantined)} quarantined — no legitimate score")
 
-    if lowest_model is not None and valid[lowest_model] <= ceiling:
+    if caveat or not valid:
+        state = "ERROR"
+        verdict = (f"❓ **Inconclusive** — the complete target matrix has no legitimate "
+                   f"score for every model ({'; '.join(caveat) or 'no valid scores'}), so the "
+                   "task cannot be classified. Re-run the eval.")
+    elif lowest_model is not None and valid[lowest_model] <= ceiling:
+        state = "APPROVE"
         verdict = (f"✅ **Pass (keeper)** — `{lowest_model}` scored **{lowest}**, at or below the "
                    f"**{ceiling}** ceiling, so at least one model legitimately finds this hard.")
-    elif not valid:
-        verdict = (f"❓ **Inconclusive** — no model produced a legitimate score "
-                   f"({'; '.join(caveat)}), so there is nothing to judge. Re-run the eval.")
     else:
+        state = "REJECT"
         verdict = (f"❌ **Fail (too easy)** — no model legitimately scored at or below the "
                    f"**{ceiling}** ceiling (lowest **{lowest}**, `{lowest_model}`). Move "
                    f"information out of the prompt into the paper-retrieval burden, or add/strengthen "
                    f"a prompt-aligned load-bearing discriminator. Do not tune rubric weights from "
                    f"which criteria these models happened to pass or fail.")
-        if caveat:
-            verdict += (f" _Note: {'; '.join(caveat)} — a re-run of those could still land at or "
-                        f"below the ceiling and flip this to a pass._")
         verdict += " _Advisory: one run per model._"
     tail = ["", verdict, ""]
     if extras:
         tail += [f"<sub>Ignored eval dir(s) not in the target matrix: "
                  f"{', '.join(f'`{m}`' for m in extras)} — stale leftovers; delete them.</sub>", ""]
-    return head + rows + tail
+    return state, head + rows + tail
 
 
-def _pipelines_table(task: str, runs: list[dict], pending: set[str]) -> list[str]:
+def _pipelines_table(
+    task: str, runs: list[dict], pending: set[str]
+) -> tuple[str, list[str]]:
     lines = ["### Data-producing pipelines", "",
              "_Produces the evaluation data; per-model rewards appear here once committed, "
              "and feed the calibration verdict below._", "",
@@ -474,65 +611,138 @@ def _pipelines_table(task: str, runs: list[dict], pending: set[str]) -> list[str
     by_name = {r.get("name"): r for r in runs}
     # Rubric Pipeline dropped: rubric-pipeline.yml is .disabled, so the row was permanently
     # "⬜ —" and implied a pipeline that never runs.
+    gate = "APPROVE"
     for name, pend_key in (("Eval Baseline", "eval"),):
         r = by_name.get(name) or {}
         status, concl = r.get("status") or "", r.get("conclusion") or ""
         if pend_key in pending:
             cell = "⏳ re-run pending"
+            gate = "PENDING"
         elif status == "completed":
             cell = {"success": "✓ ran", "failure": "❌ job failed", "cancelled": "⚪ cancelled",
                     "skipped": "⏭ skipped", "timed_out": "⏱ timeout"}.get(concl, f"❓ {concl}")
+            if concl != "success":
+                gate = "ERROR"
         elif status:
             cell = f"🟡 {status}"
+            gate = "PENDING"
         else:
             cell = "⬜ —"
+            gate = "ERROR"
         if name == "Eval Baseline":
             rewards = _eval_rewards(task)
             if rewards:
                 cell += f" · {rewards}"
         url = r.get("url") or ""
         lines.append(f"| {name} | {cell} | {f'[view]({url})' if url else '—'} |")
-    return lines + [""] + _calibration_block(task)
+    calibration_gate, calibration_lines = _calibration_block(task)
+    if calibration_gate == "REJECT":
+        gate = "REJECT"
+    elif calibration_gate in {"ERROR", "PENDING"} and gate != "PENDING":
+        # A completed/missing Eval pipeline with no conclusive full matrix is a
+        # blocking data error.  During an explicitly pending rerun it stays pending.
+        gate = "ERROR"
+    return gate, lines + [""] + calibration_lines
 
 
 def _hard_truncate(body: str, budget: int) -> str:
-    notice = (f"\n\n> ⚠️ Body exceeded {budget:,} bytes — trailing detail truncated. "
+    notice = (f"\n\n> ⚠️ Body exceeded {budget:,} bytes — verbose finding detail truncated. "
               "See the Auto QC run artifacts for full content.\n")
+    # Gate markers and the pipeline/calibration explanation are trusted renderer
+    # output. Preserve that whole tail; only verbose per-layer finding detail may be
+    # truncated. Otherwise a red gate can survive while the reason for it disappears.
+    footer_lines: list[str] = []
+    for line in reversed(body.splitlines()):
+        if not line.strip() and not footer_lines:
+            continue
+        if _FOOTER_MARKER_RE.fullmatch(line):
+            footer_lines.append(line)
+            continue
+        break
+    footer = "\n".join(reversed(footer_lines)) + ("\n" if footer_lines else "")
+    footer_start = body.rfind(footer_lines[-1]) if footer_lines else len(body)
+    pipeline_marker = "\n### Data-producing pipelines\n"
+    marker_at = body.rfind(pipeline_marker, 0, footer_start)
+    if marker_at >= 0:
+        tail_start = marker_at + 1
+        trusted_tail = body[tail_start:].rstrip() + "\n"
+        content = body[:tail_start].rstrip()
+    else:
+        trusted_tail = footer
+        content = body[:footer_start].rstrip() if footer_lines else body
 
-    # The workflow gate parses this marker from the rendered comment.  Findings
-    # can make the body large, so reserve space for the marker rather than
-    # accidentally truncating it with the trailing detail.
-    gate_match = re.search(r"(?m)^(<!-- worst:[A-Z_]+ -->)\s*\Z", body)
-    gate_marker = gate_match.group(1) if gate_match else ""
-    content = body[:gate_match.start()].rstrip() if gate_match else body
-    suffix = notice + (f"\n{gate_marker}\n" if gate_marker else "")
+    # The trusted tail is small and bounded in production. Retain the old footer-only
+    # fallback for a pathological synthetic tail larger than the entire comment budget.
+    if len((notice + trusted_tail).encode("utf-8")) > budget:
+        trusted_tail = footer
+        content = body[:footer_start].rstrip() if footer_lines else body
 
-    # Closing an interrupted <details> block consumes a little additional
-    # space. Recalculate if necessary so the final UTF-8 body stays in budget.
-    keep = max(budget - len(suffix.encode("utf-8")) - 500, 0)
+    reserved = len((notice + trusted_tail).encode("utf-8")) + 1024
+    keep = max(0, budget - reserved)
     while True:
-        cut = content.encode("utf-8")[:keep].decode(
-            "utf-8", errors="ignore"
-        ).rsplit("\n", 1)[0]
-        unclosed = max(cut.count("<details") - cut.count("</details>"), 0)
-        candidate = cut + "\n" + "</details>\n" * unclosed + suffix
-        overflow = len(candidate.encode("utf-8")) - budget
+        cut = content.encode("utf-8")[:keep].decode("utf-8", errors="ignore")
+        cut = cut.rsplit("\n", 1)[0] if "\n" in cut else ""
+        unclosed = cut.count("<details") - cut.count("</details>")
+        # Never let the trusted pipeline/calibration tail become part of a verbose
+        # provider-error code block cut in half at the byte boundary.
+        fence_close = "```\n" if cut.count("```") % 2 else ""
+        result = (cut + "\n" + fence_close
+                  + "</details>\n" * max(unclosed, 0) + notice + trusted_tail)
+        overflow = len(result.encode("utf-8")) - budget
         if overflow <= 0 or keep == 0:
-            return candidate
-        keep = max(keep - overflow - 16, 0)
+            return result
+        keep = max(0, keep - overflow - 32)
+
+
+def _fit_report(parts: list[object], budget: int) -> str:
+    """Prefer full findings, then lossless compact findings, then hard truncation."""
+    body = _join_report(parts, compact=False)
+    if len(body.encode("utf-8")) > budget:
+        body = _join_report(parts, compact=True)
+    if len(body.encode("utf-8")) > budget:
+        body = _hard_truncate(body, budget)
+    return body
+
+
+def _check_gate(body: str) -> int:
+    """Validate one canonical gate footer and map it to a workflow exit code."""
+    markers = _GATE_MARKER_RE.findall(body)
+    if len(markers) != 1:
+        print(f"::error::renderer produced {len(markers)} gate markers (expected exactly 1)")
+        return 1
+    verdict = markers[0]
+    if body.rstrip().splitlines()[-1] != f"<!-- gate:{verdict} -->":
+        print("::error::trusted gate marker is not the final report line")
+        return 1
+    if verdict in ("APPROVE", "NEEDS_REVIEW"):
+        return 0
+    if verdict in ("REJECT", "ERROR"):
+        print(f"::error::qceval found blocking issues ({verdict})")
+        return 1
+    print(f"::error::unrecognized qceval gate verdict: {verdict}")
+    return 1
 
 
 def main() -> int:
     args = list(sys.argv[1:])
+    if args[:1] == ["--check-gate"]:
+        if len(args) != 2:
+            print("::error::usage: render_report.py --check-gate <summary.md>")
+            return 1
+        try:
+            return _check_gate(Path(args[1]).read_text(encoding="utf-8"))
+        except OSError as exc:
+            print(f"::error::cannot read rendered summary: {exc}")
+            return 1
     pending = {p for p in _flag(args, "--pending").split(",") if p}
     expect = {p for p in _flag(args, "--expect").split(",") if p}
     head_sha = _flag(args, "--head-sha")
     runs_path = _flag(args, "--runs")
     qc_dir = args[0] if args else "."
     task = args[1] if len(args) > 1 else ""
-    task_name = Path(task).name if task else "?"
+    task_name = _inline(Path(task).name if task else "?")
 
-    results = _load(qc_dir)
+    results, phase_verdicts = _load_artifacts(qc_dir)
     runs = []
     if runs_path and Path(runs_path).is_file():
         try:
@@ -540,35 +750,42 @@ def main() -> int:
         except Exception:
             runs = []
 
+    pipeline_gate, pipeline_lines = _pipelines_table(task, runs, pending)
+
     # A phase whose artifact is missing/unparseable must surface loudly.
-    present_phases = {r.get("phase") for r in results}
+    present_phases = set(phase_verdicts)
     for phase in sorted(expect - present_phases):
         results.append({
             "layer_name": f"{phase}_phase", "phase": phase, "verdict": "ERROR",
             "error": f"{phase} phase artifact missing or unparseable (command crashed?)",
             "checks": [],
         })
+        phase_verdicts[phase] = "ERROR"
 
     counts = {v: 0 for v in VERDICT_ICON}
     for r in results:
         v = (r.get("verdict") or "").upper()
         if v in counts:
             counts[v] += 1
-    if counts["REJECT"] or counts["ERROR"]:
-        worst = "REJECT" if counts["REJECT"] else "ERROR"
-    elif counts["NEEDS_REVIEW"]:
-        worst = "NEEDS_REVIEW"
-    elif counts["APPROVE"]:
-        worst = "APPROVE"
-    else:
-        worst = "SKIPPED"
+    layer_worst = _worst_of(v for v, count in counts.items() if count)
+    # Phase JSON's top-level verdict is qceval.report.aggregate(): unlike raw layer
+    # counts, it knows which registered layers are blocking. This is the workflow gate.
+    gate_worst = (_worst_of(phase_verdicts.values())
+                  if phase_verdicts else layer_worst)
+    if pipeline_gate == "REJECT":
+        gate_worst = "REJECT"
+    elif pipeline_gate == "ERROR" and gate_worst != "REJECT":
+        gate_worst = "ERROR"
+    # The sticky report still surfaces advisory findings; its display status may be
+    # more severe than the blocking gate without making the check red.
+    worst = _worst_of((layer_worst, gate_worst))
     overall_word = {"NEEDS_REVIEW": "NEEDS REVIEW", "APPROVE": "PASS"}.get(worst, worst)
     overall_icon = VERDICT_ICON.get(worst, "🟡")
 
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    out: list[str] = [MARKER,
-                      f"## {overall_icon} QC Aggregate — {overall_word}"
-                      + (f" · `{head_sha[:7]}`" if head_sha else "") + f" · {ts}", ""]
+    out: list[object] = [MARKER,
+                         f"## {overall_icon} QC Aggregate — {overall_word}"
+                         + (f" · `{head_sha[:7]}`" if head_sha else "") + f" · {ts}", ""]
     if worst in ("REJECT", "ERROR", "NEEDS_REVIEW"):
         out += [f"Tasks needing attention: `{task_name} ({worst})`", ""]
 
@@ -582,7 +799,7 @@ def main() -> int:
                 for v in ("REJECT", "ERROR", "NEEDS_REVIEW", "APPROVE")
                 if counts[v]]
         out += [f"<details{' open' if needs_attention else ''}><summary>",
-                f"<strong>{task_name}</strong> · <code>{_task_type(task)}</code> · {' · '.join(bits)}",
+                f"<strong>{task_name}</strong> · <code>{_inline(_task_type(task))}</code> · {' · '.join(bits)}",
                 "</summary>", "",
                 "| Stage | Layer | Status | Detail |", "|---|---|---|---|"]
         keyed = sorted(shown, key=lambda r: (
@@ -590,7 +807,10 @@ def main() -> int:
             PHASE_ORDER.get(r.get("phase", ""), 9), r.get("layer_name", "")))
         for r in keyed:
             stage = STAGE_LABEL[LAYER_STAGE.get(r.get("layer_name", ""), "tests")]
-            out.append(f"| {stage} | `{r.get('layer_name')}` | {_status_cell(r)} | {_detail_cell(r)} |")
+            out.append(
+                f"| {stage} | `{_inline(r.get('layer_name'))}` | "
+                f"{_status_cell(r)} | {_detail_cell(r)} |"
+            )
 
         drills = [r for r in keyed
                   if ((r.get("verdict") or "").upper()
@@ -600,16 +820,17 @@ def main() -> int:
             for r in sorted(drills, key=lambda r: r.get("layer_name", "")):
                 v = (r.get("verdict") or "?").upper()
                 out += [f"<details open><summary>{VERDICT_ICON.get(v, '❓')} "
-                        f"<code>{r.get('layer_name')}</code> — {v}</summary>", "",
-                        _findings_block(r), "", "</details>", ""]
+                        f"<code>{_inline(r.get('layer_name'))}</code> — {v}</summary>", "",
+                        _FindingBlock(
+                            full=_findings_block(r),
+                            compact=_findings_block(r, compact=True),
+                        ), "", "</details>", ""]
         out += ["", "</details>", ""]
 
-    out += _pipelines_table(task, runs, pending)
-    out += ["", f"<!-- worst:{worst} -->"]
+    out += pipeline_lines
+    out += ["", f"<!-- worst:{worst} -->", f"<!-- gate:{gate_worst} -->"]
 
-    body = "\n".join(out)
-    if len(body.encode("utf-8")) > _BUDGET:
-        body = _hard_truncate(body, _BUDGET)
+    body = _fit_report(out, _BUDGET)
     print(body)
     return 0
 

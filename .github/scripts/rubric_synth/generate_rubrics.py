@@ -76,8 +76,7 @@ class TaskPaths:
     instruction: Path
     data_dir: Path
     tests_dir: Path
-    check_programmatic: Path
-    check_structural: Path
+    check_programmatic: Path | None
     rubric_json: Path
     golden_solution: Path | None
     eval_trajectory: Path | None
@@ -255,12 +254,11 @@ def discover_task(
     instruction = require_file(root / "instruction.md", "instruction.md")
     data_dir = require_dir(root / "data", "data/")
     tests_dir = require_dir(root / "tests", "tests/")
-    check_programmatic = require_file(
-        tests_dir / "check_programmatic.py", "tests/check_programmatic.py"
-    )
-    check_structural = require_file(
-        tests_dir / "check_structural.py", "tests/check_structural.py"
-    )
+    check_programmatic = tests_dir / "check_programmatic.py"
+    if not check_programmatic.is_file():
+        # Judge-only Literature Synthesis intentionally has no deterministic
+        # checker. The rubric generator only uses this file as optional context.
+        check_programmatic = None
     rubric_json = tests_dir / "rubric.json"
 
     golden_solution = root / "golden_solution.md"
@@ -287,7 +285,6 @@ def discover_task(
         data_dir=data_dir,
         tests_dir=tests_dir,
         check_programmatic=check_programmatic,
-        check_structural=check_structural,
         rubric_json=rubric_json,
         golden_solution=golden_solution,
         eval_trajectory=eval_trajectory,

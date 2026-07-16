@@ -1,8 +1,8 @@
 # Authored by the writer. domain, domain_name, and task_type come from the
 # Studio claim and must not be changed. tags: >=1 label per taxonomy
 # (COG/TOOL/DATA/INT/TSK); domain restrictions are in reference/labels.md.
-# For Literature Synthesis set programmatic_weight = 0.15 and
-# llm_judge_weight = 0.85. Keep this section set; do not add others.
+# For Literature Synthesis set programmatic_weight = 0.0 and
+# llm_judge_weight = 1.0. Keep this section set; do not add others.
 # [expected_output.schema] must match the Deliverables section of instruction.md.
 
 # artifacts (top-level, required by the harbor eval harness): the container paths
@@ -37,7 +37,7 @@ description = "{{ONE_SENTENCE_OUTPUT_DESCRIPTION}}"
 answer_json_keys = []
 code_files = []
 figures = []
-report_sections = []
+artifact_files = []
 
 [eval_config]
 programmatic_weight = 0.30

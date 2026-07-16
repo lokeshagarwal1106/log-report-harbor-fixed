@@ -2,6 +2,11 @@ You are date-checking ONE paper shipped by a benchmark task whose anchor is NOT 
 anchor is a dataset, a repository, or the author's own synthetic construction). Exactly one PDF
 is attached -- the paper named in `<paper_under_review>`. Read it.
 
+`<evaluation_date>` is the sole current-date reference for this review. Compare the paper's
+date to it, not to your training cutoff or an inferred present date. A paper dated on or
+before `<evaluation_date>` is not future-dated; only a date after it may be described as
+future-dated.
+
 This paper is a SUPPORTING reference, not the source the task reproduces. Do not judge whether
 it is novel, whether its method is implementable, or whether the task is built on it. Another
 pass judges the actual anchor. Your only question is whether the paper is recent enough to be

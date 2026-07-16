@@ -9,83 +9,132 @@ name: QC Aggregate
 # Rubric Pipeline is not a stage here: rubric-pipeline.yml is .disabled, so its row was
 # permanently blank and implied a pipeline that never runs.
 
-# Per-run group: 2nd/3rd-hop triggers report head_branch="main", so a branch-keyed
-# group would collide across PRs. Updates are idempotent (PATCH the same comment),
-# so concurrent runs are safe; last writer wins.
-concurrency:
-  group: qc-aggregate-${{ github.run_id }}
-  cancel-in-progress: false
-
 on:
   workflow_run:
-    workflows: ["Auto QC", "Eval Baseline", "Rubric Pipeline"]
+    workflows: ["Auto QC", "Eval Baseline"]
     types: [completed]
 
 permissions:
   contents: read
   pull-requests: write
   actions: read
+  statuses: write
 
 jobs:
-  aggregate:
+  # Resolve first because chained workflow_run events report head_branch=main and
+  # therefore cannot form a safe PR-specific concurrency key at workflow scope.
+  resolve:
     runs-on: blacksmith-2vcpu-ubuntu-2404
+    outputs:
+      has_pr: ${{ steps.pr.outputs.has_pr }}
+      number: ${{ steps.pr.outputs.number }}
+      branch: ${{ steps.pr.outputs.branch }}
+      source_sha: ${{ steps.pr.outputs.source_sha }}
+      base_sha: ${{ steps.pr.outputs.base_sha }}
+      is_fork: ${{ steps.pr.outputs.is_fork }}
+      auto_qc_run_id: ${{ steps.pr.outputs.auto_qc_run_id }}
     steps:
       - name: Resolve PR for this run
         id: pr
-        # workflow_run context degrades down the chain: for Eval Baseline (2nd hop)
-        # and Rubric Pipeline (3rd hop) triggers, head_sha/head_branch point at main,
-        # not the PR (see rubric-pipeline.yml detect-tasks). Recovery, in order:
-        #   1. Auto QC trigger: head_sha is the PR head -> commits/<sha>/pulls.
-        #   2. Eval Baseline trigger: its pr-context artifact carries pr_number/head_ref.
-        #   3. Rubric Pipeline trigger: its artifact names embed the PR number
-        #      (rubric-pipeline-pr-<N>-...).
+        # workflow_run.head_sha/head_branch identify the default branch for
+        # pull_request_target, not the PR. Auto QC records immutable PR context and
+        # Eval Baseline propagates it after commit-back. Both supported triggers
+        # resolve exclusively from their exact-run pr-context artifact.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TRIGGER: ${{ github.event.workflow_run.name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          EVENT_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
-          PR="" BRANCH=""
-          if [ "$TRIGGER" = "Auto QC" ]; then
-            PR=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
-                   --jq '[.[] | select(.state=="open")][0].number' 2>/dev/null || true)
-            BRANCH="$EVENT_BRANCH"
-          elif [ "$TRIGGER" = "Eval Baseline" ]; then
-            mkdir -p /tmp/prctx
-            if gh run download "$RUN_ID" --repo "$REPO" --name pr-context --dir /tmp/prctx 2>/dev/null; then
-              PR=$(jq -r '.pr_number // empty' /tmp/prctx/pr-context.json)
-              BRANCH=$(jq -r '.head_ref // empty' /tmp/prctx/pr-context.json)
+          PR="" BRANCH="" SOURCE_SHA="" BASE_SHA=""
+          CONTEXT_HEAD_REPO="" CONTEXT_BASE_REPO=""
+          AUTO_QC_RUN_ID=""
+          mkdir -p /tmp/prctx
+          if gh run download "$RUN_ID" --repo "$REPO" --name pr-context --dir /tmp/prctx 2>/dev/null; then
+            PR=$(jq -r '.pr_number // empty' /tmp/prctx/pr-context.json)
+            BRANCH=$(jq -r '.head_ref // empty' /tmp/prctx/pr-context.json)
+            SOURCE_SHA=$(jq -r '.head_sha // empty' /tmp/prctx/pr-context.json)
+            BASE_SHA=$(jq -r '.base_sha // empty' /tmp/prctx/pr-context.json)
+            CONTEXT_HEAD_REPO=$(jq -r '.head_repository // empty' /tmp/prctx/pr-context.json)
+            CONTEXT_BASE_REPO=$(jq -r '.base_repository // empty' /tmp/prctx/pr-context.json)
+            CONTEXT_RUN_ID=$(jq -r '.source_run_id // empty' /tmp/prctx/pr-context.json)
+            if [ "$CONTEXT_RUN_ID" != "$RUN_ID" ] \
+               || [ "$CONTEXT_BASE_REPO" != "$REPO" ] \
+               || [[ ! "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::untrusted or mismatched pr-context artifact for run $RUN_ID"
+              PR=""; BRANCH=""; SOURCE_SHA=""; BASE_SHA=""
+            elif [ "$TRIGGER" = "Auto QC" ]; then
+              AUTO_QC_RUN_ID="$RUN_ID"
+            else
+              AUTO_QC_RUN_ID=$(jq -r '.auto_qc_run_id // empty' /tmp/prctx/pr-context.json)
             fi
-          else  # Rubric Pipeline
-            PR=$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" \
-                   --jq '.artifacts[].name' 2>/dev/null \
-                 | sed -n 's/^rubric-pipeline-pr-\([0-9][0-9]*\)-.*/\1/p' | head -1 || true)
           fi
-          if [ -z "$PR" ] || [ "$PR" = "null" ] || [ "$PR" = "0" ]; then
+          if [[ ! "$PR" =~ ^[1-9][0-9]*$ ]]; then
             echo "no PR resolvable for $TRIGGER run $RUN_ID; nothing to render"
             echo "has_pr=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Fill the branch from the PR when the trigger didn't carry it, and
-          # confirm the PR is still open (skip merged/closed).
-          STATE=$(gh pr view "$PR" --repo "$REPO" --json state,headRefName \
-                    --jq '.state + " " + .headRefName' 2>/dev/null || echo "")
-          if [ "${STATE%% *}" != "OPEN" ]; then
+          # Confirm the PR is still open and derive fork/current-ref state from
+          # the PR API. Only an exact same-repository result unlocks checkout.
+          PR_JSON=$(gh api "repos/$REPO/pulls/$PR" 2>/dev/null || echo "")
+          STATE=$(echo "$PR_JSON" | jq -r '.state // empty' 2>/dev/null || true)
+          CURRENT_BRANCH=$(echo "$PR_JSON" | jq -r '.head.ref // empty' 2>/dev/null || true)
+          CURRENT_HEAD_REPO=$(echo "$PR_JSON" | jq -r '.head.repo.full_name // empty' 2>/dev/null || true)
+          CURRENT_BASE_REPO=$(echo "$PR_JSON" | jq -r '.base.repo.full_name // empty' 2>/dev/null || true)
+          if [ "$STATE" != "open" ]; then
             echo "PR #$PR is not open; nothing to render"
             echo "has_pr=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          [ -z "$BRANCH" ] && BRANCH="${STATE#* }"
+          [ -z "$BRANCH" ] && BRANCH="$CURRENT_BRANCH"
+          if [ "$CURRENT_HEAD_REPO" = "$REPO" ] \
+             && [ "$CURRENT_BASE_REPO" = "$REPO" ] \
+             && { [ -z "$CONTEXT_HEAD_REPO" ] || [ "$CONTEXT_HEAD_REPO" = "$REPO" ]; }; then
+            IS_FORK="false"
+          else
+            IS_FORK="true"
+          fi
           echo "has_pr=true"      >> "$GITHUB_OUTPUT"
           echo "number=$PR"       >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH"   >> "$GITHUB_OUTPUT"
-          echo "resolved PR #$PR (branch=$BRANCH, trigger=$TRIGGER)"
+          echo "source_sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "is_fork=$IS_FORK" >> "$GITHUB_OUTPUT"
+          echo "auto_qc_run_id=$AUTO_QC_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "resolved PR #$PR (branch=$BRANCH, source=$SOURCE_SHA, fork=$IS_FORK, trigger=$TRIGGER)"
+
+  fork-denied:
+    needs: resolve
+    if: needs.resolve.outputs.has_pr == 'true' && needs.resolve.outputs.is_fork == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep untrusted fork status terminal without checking out PR code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.resolve.outputs.number }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA=$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="failure" \
+            -f context="QC Aggregate" \
+            -f description="QC cannot execute untrusted fork code with privileged credentials" \
+            -f target_url="${{ github.event.workflow_run.html_url }}" > /dev/null
+
+  aggregate:
+    needs: resolve
+    if: needs.resolve.outputs.has_pr == 'true' && needs.resolve.outputs.is_fork != 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # Serialize read/check/write updates for one PR.  A repository-global group is
+    # unsafe because Actions retains only one pending run and could drop another PR.
+    concurrency:
+      group: qc-aggregate-pr-${{ needs.resolve.outputs.number }}
+      cancel-in-progress: false
+    steps:
 
       - uses: actions/checkout@v4
-        if: steps.pr.outputs.has_pr == 'true'
         with:
           # Full history: the calibration block dates eval cells against the last
           # commit that touched the task's grading files to catch stale cells
@@ -93,29 +142,120 @@ jobs:
           fetch-depth: 0
 
       - name: Check out the PR's current head (includes eval/rubric bot commits)
-        if: steps.pr.outputs.has_pr == 'true'
+        id: head
         env:
-          PR: ${{ steps.pr.outputs.number }}
+          PR: ${{ needs.resolve.outputs.number }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
         run: |
           set -euo pipefail
           git fetch origin "pull/$PR/head:prhead"
           git checkout prhead
+          CURRENT_SHA=$(git rev-parse HEAD)
+          echo "current_sha=$CURRENT_SHA" >> "$GITHUB_OUTPUT"
+          if [ -z "$SOURCE_SHA" ] || [ "$SOURCE_SHA" != "$CURRENT_SHA" ]; then
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "stale or unanchored trigger: source=$SOURCE_SHA current=$CURRENT_SHA"
+            exit 0
+          fi
+          echo "fresh=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fail a current PR head that the trigger did not evaluate
+        id: stale
+        if: steps.head.outputs.fresh == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ steps.head.outputs.current_sha }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          EXISTING=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context=="QC Aggregate")][0] | {state,target_url}' \
+            2>/dev/null || true)
+          EXISTING_STATE=$(echo "$EXISTING" | jq -r '.state // empty' 2>/dev/null || true)
+          EXISTING_URL=$(echo "$EXISTING" | jq -r '.target_url // empty' 2>/dev/null || true)
+          EXISTING_RUN_ID=$(echo "$EXISTING_URL" | sed -n 's#.*/runs/\([0-9][0-9]*\).*#\1#p')
+          if [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -gt "$TRIGGER_RUN_ID" ]; then
+            echo "newer run $EXISTING_RUN_ID already owns the current-head status"
+            exit 0
+          fi
+          if { [ "$EXISTING_STATE" = "success" ] || [ "$EXISTING_STATE" = "failure" ] || [ "$EXISTING_STATE" = "error" ]; } \
+             && [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -ge "$TRIGGER_RUN_ID" ]; then
+            echo "terminal status from this/newer run already protects the current head"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="failure" \
+            -f context="QC Aggregate" \
+            -f description="QC trigger is stale for this PR revision; rerun required" \
+            -f target_url="${{ github.event.workflow_run.html_url }}" > /dev/null
+          echo "status_published=true" >> "$GITHUB_OUTPUT"
+          echo "::error::refusing to aggregate unproven head $HEAD_SHA"
+          exit 1
+
+      - name: Mark the PR-head aggregate status pending
+        if: steps.head.outputs.fresh == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXISTING=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context=="QC Aggregate")][0] | {state,target_url}' \
+            2>/dev/null || true)
+          EXISTING_STATE=$(echo "$EXISTING" | jq -r '.state // empty' 2>/dev/null || true)
+          EXISTING_URL=$(echo "$EXISTING" | jq -r '.target_url // empty' 2>/dev/null || true)
+          EXISTING_RUN_ID=$(echo "$EXISTING_URL" | sed -n 's#.*/runs/\([0-9][0-9]*\).*#\1#p')
+          if [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -gt "$TRIGGER_RUN_ID" ]; then
+            echo "newer source run $EXISTING_RUN_ID already owns the status; not downgrading it"
+            exit 0
+          fi
+          if { [ "$EXISTING_STATE" = "success" ] || [ "$EXISTING_STATE" = "failure" ] || [ "$EXISTING_STATE" = "error" ]; } \
+             && [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -ge "$TRIGGER_RUN_ID" ]; then
+            echo "terminal status from this/newer source run already exists; leaving it intact"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="pending" \
+            -f context="QC Aggregate" \
+            -f description="QC aggregate is rendering" \
+            -f target_url="${{ github.event.workflow_run.html_url }}" > /dev/null
 
       - name: Detect the task and pending stages
-        if: steps.pr.outputs.has_pr == 'true'
+        if: steps.head.outputs.fresh == 'true'
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ steps.pr.outputs.number }}
+          PR: ${{ needs.resolve.outputs.number }}
+          BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
           TRIGGER: ${{ github.event.workflow_run.name }}
           CONCL: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
-          TASK=$(gh pr diff "$PR" --repo "$REPO" --name-only \
-            | grep '^tasks/' | grep -v '^tasks/_template/' \
-            | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u \
-            | while read -r t; do [ -d "$t" ] && echo "$t"; done | head -1 || true)
+          # `gh pr diff` uses GitHub's diff media endpoint, which returned HTTP 406
+          # for a large template-sync PR. Its swallowed failure left TASK empty and
+          # rendered the sticky report as `?`. The REST pull-files endpoint also has
+          # a 3,000-file ceiling, so use the same immutable base/head git comparison
+          # that Auto QC evaluated. Full history was fetched above.
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git cat-file -e "$BASE_SHA^{commit}"
+          CURRENT_SHA=$(git rev-parse HEAD)
+          FILES=$(git diff --name-only --diff-filter=ACMRT \
+            "$BASE_SHA...$CURRENT_SHA")
+          TASK=$(printf '%s\n' "$FILES" \
+            | sed -n 's|^\(tasks/[^/][^/]*\)/.*|\1|p' \
+            | grep -v '^tasks/_template$' \
+            | sort -u \
+            | while read -r t; do [ -d "$t" ] && echo "$t"; done || true)
+          TASK_COUNT=$(printf '%s\n' "$TASK" | sed '/^$/d' | wc -l | tr -d ' ')
+          if [ "$TASK_COUNT" -ne 1 ]; then
+            echo "::error::exactly one existing task per PR is required; found $TASK_COUNT: $(echo "$TASK" | tr '\n' ' ')"
+            exit 1
+          fi
           echo "task=$TASK" >> "$GITHUB_OUTPUT"
           # Which downstream stages are still expected to (re)run for this change: the chain
           # is Auto QC -> Eval Baseline, so a successful Auto QC means the eval will fire and
@@ -126,79 +266,115 @@ jobs:
           echo "pending=$PENDING" >> "$GITHUB_OUTPUT"
           echo "task=$TASK pending=$PENDING (trigger=$TRIGGER/$CONCL)"
 
-      - name: Download the latest Auto QC artifacts for this branch
-        if: steps.pr.outputs.has_pr == 'true'
+      - name: Download Auto QC artifacts from the exact evaluated run
+        if: steps.head.outputs.fresh == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BRANCH: ${{ steps.pr.outputs.branch }}
+          AUTO_QC_RUN_ID: ${{ needs.resolve.outputs.auto_qc_run_id }}
+          QC_DIR: ${{ runner.temp }}/qceval-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/qc
-          RUN_ID=""
-          if [ "${{ github.event.workflow_run.name }}" = "Auto QC" ]; then
-            RUN_ID="${{ github.event.workflow_run.id }}"
+          mkdir -p "$QC_DIR"
+          if [[ "$AUTO_QC_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            gh run download "$AUTO_QC_RUN_ID" --repo "$REPO" -p 'qceval-*' -D "$QC_DIR" \
+              || echo "::warning::no qceval artifacts on Auto QC run $AUTO_QC_RUN_ID"
           else
-            RUN_ID=$(gh run list --repo "$REPO" --workflow "Auto QC" --branch "$BRANCH" \
-                       --limit 1 --json databaseId --jq '.[0].databaseId' || true)
+            echo "::warning::immutable Auto QC run id is missing; phase expectations will fail closed"
           fi
-          if [ -n "$RUN_ID" ]; then
-            gh run download "$RUN_ID" --repo "$REPO" -p 'qceval-*' -D /tmp/qc \
-              || echo "::warning::no qceval artifacts on Auto QC run $RUN_ID"
-          else
-            echo "::warning::no Auto QC run found for branch $BRANCH"
-          fi
-          ls -R /tmp/qc || true
+          ls -R "$QC_DIR" || true
 
       - name: Collect pipeline run statuses
-        if: steps.pr.outputs.has_pr == 'true'
-        # The triggering run is authoritative for its own pipeline's row (it belongs to
-        # this PR by construction). For the other pipeline we only accept a branch-scoped
-        # match; chained runs record head_branch=main, so a repo-wide "latest" lookup
-        # could surface ANOTHER PR's run — better to render "—" than the wrong link.
+        if: steps.head.outputs.fresh == 'true'
+        # The triggering Eval run is authoritative for its own row. Auto QC cannot
+        # safely discover a later workflow_run by PR branch (those runs are default-
+        # branch anchored), so --pending supplies that state until Eval triggers us.
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          BRANCH: ${{ steps.pr.outputs.branch }}
           TRIGGER: ${{ github.event.workflow_run.name }}
           T_CONCL: ${{ github.event.workflow_run.conclusion }}
           T_URL: ${{ github.event.workflow_run.html_url }}
         run: |
           set -euo pipefail
-          echo "[" > /tmp/runs.json
-          FIRST=1
-          for WF in "Eval Baseline" "Rubric Pipeline"; do
-            if [ "$WF" = "$TRIGGER" ]; then
-              ROW=$(jq -nc --arg c "$T_CONCL" --arg u "$T_URL" \
-                      '{status: "completed", conclusion: $c, url: $u}')
-            else
-              ROW=$(gh run list --repo "$REPO" --workflow "$WF" --branch "$BRANCH" --limit 1 \
-                      --json status,conclusion,url --jq '.[0] // empty' 2>/dev/null || true)
-            fi
-            if [ -n "$ROW" ]; then
-              [ "$FIRST" = 1 ] || echo "," >> /tmp/runs.json
-              FIRST=0
-              echo "$ROW" | jq --arg n "$WF" '. + {name: $n}' >> /tmp/runs.json
-            fi
-          done
-          echo "]" >> /tmp/runs.json
+          if [ "$TRIGGER" = "Eval Baseline" ]; then
+            jq -nc --arg c "$T_CONCL" --arg u "$T_URL" \
+              '[{name: "Eval Baseline", status: "completed", conclusion: $c, url: $u}]' \
+              > /tmp/runs.json
+          else
+            echo '[]' > /tmp/runs.json
+          fi
           cat /tmp/runs.json
 
       - name: Render and post the sticky comment
-        if: steps.pr.outputs.has_pr == 'true'
+        if: steps.head.outputs.fresh == 'true'
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ steps.pr.outputs.number }}
+          PR: ${{ needs.resolve.outputs.number }}
           TASK: ${{ steps.meta.outputs.task }}
           PENDING: ${{ steps.meta.outputs.pending }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+          QC_DIR: ${{ runner.temp }}/qceval-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           HEAD_SHA=$(git rev-parse HEAD)
-          ARGS=(/tmp/qc "$TASK" --head-sha "$HEAD_SHA" --runs /tmp/runs.json)
+          # Match Auto QC's fail-closed phase contract: a missing or unparseable
+          # artifact is ERROR, never an accidentally green aggregate.
+          ARGS=("$QC_DIR" "$TASK" --head-sha "$HEAD_SHA" --runs /tmp/runs.json \
+                --expect static,llm,docker)
           [ -n "$PENDING" ] && ARGS+=(--pending "$PENDING")
           python3 .github/scripts/qceval/render_report.py "${ARGS[@]}" > /tmp/summary.md
           cat /tmp/summary.md
+          # The comment and the check run must carry the same blocking verdict.  A
+          # successful workflow beside a rendered REJECT/ERROR silently defeats any
+          # branch-protection rule that requires this check.
+          MARKER_COUNT=$(sed -n 's/^<!-- gate:\(.*\) -->$/\1/p' /tmp/summary.md | wc -l | tr -d ' ')
+          if [ "$MARKER_COUNT" -ne 1 ]; then
+            echo "::error::renderer produced $MARKER_COUNT gate markers (expected exactly one)"
+            exit 1
+          fi
+          GATE=$(sed -n 's/^<!-- gate:\(.*\) -->$/\1/p' /tmp/summary.md)
+          case "$GATE" in
+            APPROVE|NEEDS_REVIEW|REJECT|ERROR) ;;
+            *) echo "::error::renderer produced invalid gate marker: $GATE"; exit 1 ;;
+          esac
+          if [ "$(tail -n 1 /tmp/summary.md)" != "<!-- gate:$GATE -->" ]; then
+            echo "::error::trusted gate marker is not the final report line"
+            exit 1
+          fi
+          # workflow_run jobs are associated with the default branch, not necessarily
+          # with this PR's head. Publish an explicit commit status on HEAD_SHA so branch
+          # protection gates the exact revision represented by the sticky report.
+          STATUS_STATE="success"
+          STATUS_DESC="QC aggregate: $GATE"
+          if [ "$GATE" = "REJECT" ] || [ "$GATE" = "ERROR" ]; then
+            STATUS_STATE="failure"
+          elif [ -n "$PENDING" ]; then
+            STATUS_STATE="pending"
+            STATUS_DESC="QC aggregate: waiting for $PENDING"
+          fi
+
+          # Do not let an older workflow_run overwrite a newer result for the same
+          # commit. Run ids are repository-monotonic; terminal results also dominate
+          # a late pending update from Auto QC.
+          EXISTING=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context=="QC Aggregate")][0] | {state,target_url}' \
+            2>/dev/null || true)
+          EXISTING_STATE=$(echo "$EXISTING" | jq -r '.state // empty' 2>/dev/null || true)
+          EXISTING_URL=$(echo "$EXISTING" | jq -r '.target_url // empty' 2>/dev/null || true)
+          EXISTING_RUN_ID=$(echo "$EXISTING_URL" | sed -n 's#.*/runs/\([0-9][0-9]*\).*#\1#p')
+          if [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -gt "$TRIGGER_RUN_ID" ]; then
+            echo "newer QC Aggregate source run $EXISTING_RUN_ID already published; skipping $TRIGGER_RUN_ID"
+            exit 0
+          fi
+          if [ "$STATUS_STATE" = "pending" ] \
+             && { [ "$EXISTING_STATE" = "success" ] || [ "$EXISTING_STATE" = "failure" ] || [ "$EXISTING_STATE" = "error" ]; }; then
+            echo "terminal QC Aggregate status already published; refusing pending downgrade"
+            exit 0
+          fi
+
           MARK='<!-- qc-aggregate-sticky -->'
           CID=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
                   --jq ".[] | select(.body | contains(\"$MARK\")) | .id" | head -1 || true)
@@ -209,3 +385,58 @@ jobs:
             gh pr comment "$PR" --repo "$REPO" --body-file /tmp/summary.md
             echo "created sticky comment"
           fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="$STATUS_STATE" \
+            -f context="QC Aggregate" \
+            -f description="$STATUS_DESC" \
+            -f target_url="${{ github.event.workflow_run.html_url }}" > /dev/null
+          echo "status_published=true" >> "$GITHUB_OUTPUT"
+          echo "published QC Aggregate=$STATUS_STATE on $HEAD_SHA"
+          if [ "$GATE" = "REJECT" ] || [ "$GATE" = "ERROR" ]; then
+            echo "::error::aggregate QC found blocking issues ($GATE)"
+            exit 1
+          fi
+
+      - name: Fail the PR-head status if aggregation crashed
+        if: failure() && steps.publish.outputs.status_published != 'true' && steps.stale.outputs.status_published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.resolve.outputs.number }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+          TRIGGER_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          # The default checkout is the repository's default branch, not the PR.
+          # Never guess a gate target from it. Gate the current API-resolved PR head
+          # even when the trigger carried an older valid source SHA; this also closes
+          # fetch/checkout failures that happen during a post-trigger head move.
+          HEAD_SHA=$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha' 2>/dev/null || true)
+          if [[ ! "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            HEAD_SHA="$SOURCE_SHA"
+          fi
+          if [[ ! "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::warning::cannot publish aggregate failure: no valid PR-head SHA"
+            exit 0
+          fi
+          EXISTING=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context=="QC Aggregate")][0] | {state,target_url}' \
+            2>/dev/null || true)
+          EXISTING_STATE=$(echo "$EXISTING" | jq -r '.state // empty' 2>/dev/null || true)
+          EXISTING_URL=$(echo "$EXISTING" | jq -r '.target_url // empty' 2>/dev/null || true)
+          EXISTING_RUN_ID=$(echo "$EXISTING_URL" | sed -n 's#.*/runs/\([0-9][0-9]*\).*#\1#p')
+          if [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -gt "$TRIGGER_RUN_ID" ]; then
+            echo "newer run $EXISTING_RUN_ID already owns QC Aggregate; not overwriting it"
+            exit 0
+          fi
+          if { [ "$EXISTING_STATE" = "success" ] || [ "$EXISTING_STATE" = "failure" ] || [ "$EXISTING_STATE" = "error" ]; } \
+             && [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -ge "$TRIGGER_RUN_ID" ]; then
+            echo "terminal status from this/newer source run already exists"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="failure" \
+            -f context="QC Aggregate" \
+            -f description="QC aggregate crashed before publishing a verdict" \
+            -f target_url="${{ github.event.workflow_run.html_url }}" \
+            > /dev/null

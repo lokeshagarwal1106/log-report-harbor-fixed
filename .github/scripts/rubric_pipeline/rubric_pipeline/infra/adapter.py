@@ -89,7 +89,6 @@ def _read_file(p: Path, *, max_chars: int = 8000) -> str:
 def golden_context(task_dir: Path, *,
                    include_solution_code: bool = True,
                    include_verifier: bool = False,
-                   include_structural_check: bool = False,
                    include_browsing_sources: bool = False,
                    max_chars_per_file: int = 8000) -> str:
     """Bundle golden_solution.md + reference code + supporting writeups + verifier sources as one prompt context."""
@@ -139,15 +138,7 @@ def golden_context(task_dir: Path, *,
                          + _read_file(verifier, max_chars=max_chars_per_file)
                          + "\n```")
 
-    # 4. Structural / format gates
-    if include_structural_check:
-        structural = task_dir / "tests" / "check_structural.py"
-        if structural.is_file():
-            parts.append("\n## tests/check_structural.py (file/format gates)\n```python\n"
-                         + _read_file(structural, max_chars=4000)
-                         + "\n```")
-
-    # 5. Browsing sources (where the task came from)
+    # 4. Browsing sources (where the task came from)
     if include_browsing_sources:
         sources = task_dir / "browsing_sources.md"
         if sources.is_file():

@@ -188,8 +188,7 @@ def _build_haystack(task_dir: Path, expert_rubric_path: Path | None) -> tuple[st
     # tests/ — verifier + judges + rubric input
     tests_dir = task_dir / "tests"
     if tests_dir.is_dir():
-        for name in ("check_programmatic.py", "check_structural.py",
-                     "llm_judge.py", "test.sh"):
+        for name in ("check_programmatic.py", "llm_judge.py", "test.sh"):
             f = tests_dir / name
             if f.is_file():
                 parts.append(_read_file_safe(f))

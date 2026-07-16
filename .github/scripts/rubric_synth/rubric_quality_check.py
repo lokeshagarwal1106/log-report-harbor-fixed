@@ -22,7 +22,6 @@ Reads:
     <task_dir>/instruction.md
     <task_dir>/golden_solution.md
     <task_dir>/tests/check_programmatic.py  (optional)
-    <task_dir>/tests/check_structural.py    (optional)
     .github/scripts/rubric_synth/prompt/rubric_quality_review.md
 
 Writes:
@@ -108,7 +107,6 @@ def build_prompt(task_dir: Path) -> str:
         "",
         "## Deterministic checks (rubric items must COMPLEMENT, not duplicate these)",
         f"<check_programmatic>\n{read_or_empty(task_dir / 'tests' / 'check_programmatic.py')}\n</check_programmatic>",
-        f"<check_structural>\n{read_or_empty(task_dir / 'tests' / 'check_structural.py')}\n</check_structural>",
         "",
         "## TRAJECTORY (compressed — for dimensions C, W8, K signal-checking)",
         f"<trajectory>\n{traj_block}\n</trajectory>",

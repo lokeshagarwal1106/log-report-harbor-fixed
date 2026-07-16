@@ -12,9 +12,9 @@
       "id": 2,
       "category": "Source Grounding",
       "weight": 4,
-      "criterion": "TODO: a specific methodological or domain insight that must come from the source, correctly attributed by author-year.",
-      "description": "TODO: name the insight and what does not count as grounding.",
-      "source": "{{SOURCE_URL}}"
+      "criterion": "TODO: embed one exact source-derived method or domain fact the report must state and apply, e.g. 'States that [named correction] divides each count by [embedded denominator] before comparison.'",
+      "description": "TODO: name the submitted evidence and the wrong interpretation that fails; do not ask the grading judge to consult the source.",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 3,
@@ -27,8 +27,8 @@
       "id": 4,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Trajectory shows the pipeline was actually executed on /home/agent/data and its outputs observed before the report was written.",
-      "description": "Check trajectory.json for pipeline runs whose output the agent inspected. Do not award if results appear in the report without a producing run."
+      "criterion": "Submitted pipeline code and output artifacts form a reproducible, internally consistent chain from /home/agent/data inputs to the metrics in report.md and answer.json; when trajectory.json is present, it corroborates that the agent ran the pipeline and inspected those outputs.",
+      "description": "Award when the submitted code can produce the declared artifacts and the reported values agree with those artifacts. A trajectory is optional corroboration, not the sole evidence."
     },
     {
       "id": 5,

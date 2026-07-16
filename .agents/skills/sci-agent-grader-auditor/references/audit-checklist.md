@@ -10,12 +10,15 @@
 
 ## 1. Inventory the completed contract
 
-Give stable working IDs to every explicit requirement in `instruction.md`,
-`task.toml [expected_output.schema]`, and the task-type specification:
+Give stable working IDs to every explicit requirement in `instruction.md`, the four
+allowed `task.toml [expected_output.schema]` lists (`answer_json_keys`, `code_files`,
+`figures`, and `artifact_files`), and the task-type specification. Report structure
+comes only from the agent-visible instruction; the rubric may mirror it but neither the
+rubric nor `task.toml` may invent it:
 
 - required files and output paths;
 - every `answer.json` key, type, enum, count, and ordering rule;
-- required report sections, figures, citations, and format constraints;
+- required scientific report content, figure semantics, citations, and communication constraints;
 - requested numeric results, conclusions, interpretations, and source claims;
 - requested execution, validation, and tool-use behavior.
 
@@ -30,7 +33,7 @@ Use a working table like this:
 
 | ID | Prompt/schema source | Atomic requirement | Significance | Owner | Check location | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| A1 | Deliverables | `report.md` exists | required artifact | structural | `score_report_file` | covered |
+| A1 | Deliverables | `report.md` passes bounded required-file validation | runtime contract | preflight | required manifest | covered |
 | A2 | `answer_json_keys` | primary statistic is correct | central | programmatic | `score_primary_statistic` | covered |
 | A3 | Discussion | statistic is interpreted against the hypothesis | central | rubric | criterion 4 | weak |
 
@@ -38,21 +41,55 @@ Keep this table in working notes or a temporary location. Do not ship legacy art
 such as `01_gradable_asks.json`, `02_routing.json`, `03_coverage.json`, compliance JSON,
 judge proxies, or a parallel `draft_tests/` tree.
 
-## 2. Assign exactly one substantive owner
+## 2. Separate contract gates, then assign one substantive owner
 
-- **Structural:** existence, parseability, declared keys and types, required headings or
-  counts, importability, and valid non-empty images.
+- **Deterministic preflight:** exact required runtime files, regular-file status,
+  non-emptiness, bounded size, strict required-JSON parseability, and required PNG
+  decodability. These are pass/fail submission-contract gates, not weighted rubric criteria.
 - **Programmatic:** objectively computable values, invariants, witness validity, internal
-  consistency, and behavior on held-out inputs.
+  consistency, and behavior on held-out inputs for every non-Literature task.
 - **Rubric:** scientific reasoning, correct interpretation, source faithfulness, figure
-  semantics, validation judgment, and trajectory-grounded process evidence.
+  semantics, validation judgment, reproducibility, and trajectory-grounded process evidence.
+  For judge-only Literature Synthesis, this is the sole scoring surface and every criterion
+  must embed its complete substantive pass/fail standard.
 - **Intentionally ungraded:** only a minor non-deliverable request whose omission cannot
   materially change whether the task was solved. Record the reason.
 
-Every required deliverable needs at least a structural gate. Every required
-`answer.json` value needs a real programmatic check. Every significant ask needs a
-load-bearing owner. A rubric may separately grade the interpretation of a
-programmatically checked value, but must not award the value again.
+Every required runtime file needs an exact deterministic preflight manifest entry. Every
+deliverable that carries scientific evidence also needs a substantive rubric or programmatic
+owner. Every required computable `answer.json` value in a non-Literature task needs a real
+programmatic check. A rubric may separately grade the interpretation of a programmatically
+checked value, but must not award either the value or the file's mere existence again.
+
+Before assigning rubric ownership, apply the scientific-value deletion test to **every
+criterion**, regardless of category or weight: if deleting it would not let materially
+worse science earn more reward, the criterion must be dropped. Prompt alignment alone is
+not enough. Required packaging shape never earns rubric credit; preflight owns it. A
+criterion may instead assess the substantive scientific evidence, interpretation, or
+reproducibility carried by an artifact. Cosmetic formatting, bookkeeping fields, arbitrary
+named-library preferences, and particular implementation idioms are not rubric value.
+Remove such requirements from the task contract instead of retaining them at low weight.
+
+### Optional design lenses (advisory only)
+
+These lenses can help diagnose calibration, but they are not audit requirements or QC pass
+conditions. Do not reject a task merely because it lacks a strict pairing or a particular
+number of criteria; report a defect only when the lens reveals a concrete scientific coverage,
+fairness, duplication, or discrimination problem.
+
+- For a central calculation, optionally pair the deterministic implementation check with
+  distinct rubric reasoning about the same scientific object: method or derivation,
+  assumptions, interpretation, and sensitivity or limitations. The rubric must not score the
+  exact computed value again, and legitimate deterministic-only or rubric-only properties may
+  remain unpaired.
+- Consider several atomic reasoning criteria for an important calculation when those criteria
+  protect genuinely different scientific properties. Do not split one idea merely to inflate
+  criterion count or weight.
+- Look for easy, low-consequence answer fields requested mainly to create small programmatic
+  points. Prefer removing the field from both the task and grader unless it is load-bearing for
+  validation, an invariant, interpretation, or a downstream scientific decision.
+- An implementation-to-reasoning pairing table is optional working material. Never ship it or
+  turn its shape into a compliance gate.
 
 ## 3. Audit coverage and discrimination
 
@@ -61,10 +98,21 @@ For every row, verify:
 - the check traces to an explicit prompt or schema requirement;
 - no second grader scores the same property;
 - the mechanism can distinguish correct from wrong work;
-- removing a high-weight check would admit a materially incomplete or wrong solution;
-- structural checks establish content or shape rather than bare file size or keywords;
+- removing each rubric criterion would admit a submission with materially worse science;
+- deterministic preflight, rather than rubric weight, owns file presence, regular-file
+  status, non-emptiness, bounded size, strict required-JSON parseability, and required PNG
+  decodability;
+- rubric criteria do not award bare file size, packaging shape, bookkeeping, or keywords;
 - programmatic checks exercise held-out behavior where hard-coding is possible;
+- programmatic components use positive finite relative weights normalized by their total,
+  with the primary scientific answer/result carrying more total weight than secondary
+  diagnostics and no nonlinear cap or override erasing unrelated earned credit;
 - rubric criteria are atomic, binary, observable, and tied to the correct conclusion;
+- every rubric criterion remains decidable after hiding its `source` metadata and all task
+  inputs: its own text embeds the complete standard, while `judge_config.json` exposes the
+  submitted artifact being graded. Open a PDF only afterward to verify an embedded fact is
+  faithful to its source; never use the PDF to make an incomplete criterion gradable and never
+  attach source inputs to the eval-time judge;
 - trajectory criteria can also pass the golden through artifact evidence, because the
   golden has no trajectory.
 
@@ -135,6 +183,12 @@ remain valid. Review checker functions and rubric criteria together by property.
 - all required outputs and significant asks are owned;
 - no property is double-scored;
 - wrong work loses credit and correct alternatives pass;
+- every rubric criterion passes the scientific-value deletion test, including all
+  low-weight Communication and Completeness items;
+- deterministic preflight owns packaging shape, bounded size, JSON parsing, and required PNG
+  decoding without rubric or programmatic credit, and every scientifically meaningful
+  deliverable has a substantive owner;
 - weights reflect scientific significance rather than model performance;
+- each failed deterministic component removes only its declared normalized share;
 - canonical engine files remain byte-identical;
 - the task validator and available active QC gates pass.

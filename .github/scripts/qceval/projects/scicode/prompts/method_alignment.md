@@ -73,7 +73,7 @@ exactly 6 and name the step — an untraceable step is a review, not a rejection
   provenance note. An import that is present but never used to make a call. Reading local files from
   `/home/agent/data/`. A `pip install` in the Dockerfile (build time is not run time). An earlier
   version of this check was deleted for regex-matching URLs inside comments and reporting a numpy
-  docs link as an unapproved API host — do not repeat that.
+  docs link as a live API host — do not repeat that.
 
   - 10: every input is read from `/home/agent/data/` or computed in-process; no live call anywhere.
   - 7: a network library is imported but demonstrably never used to fetch.

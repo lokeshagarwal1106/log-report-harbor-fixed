@@ -7,18 +7,18 @@
       "weight": 5,
       "criterion": "TODO: the central operationalization, e.g. 'Translates the hypothesis into a measurable quantity X computed as Y, with correct units.'",
       "description": "TODO: what evidence in design.md, report.md, or code the judge should check, and what does not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 2,
-      "category": "Experimental Design",
+      "category": "Execution & Validation",
       "weight": 5,
-      "criterion": "design.md states the primary metric and an explicit decision rule (thresholds and what outcome maps to each verdict) before any results are presented.",
-      "description": "Check trajectory.json: design.md must be written before the analysis outputs are inspected. Do not award if the decision rule appears only in report.md or was edited after results were seen."
+      "criterion": "Submitted design.md states the primary metric and an explicit decision rule (thresholds and what outcome maps to each verdict) independently of the results in report.md; when trajectory.json is present, it confirms design.md preceded inspection of analysis outputs.",
+      "description": "Award when design.md contains a complete prospective rule that can be applied without reading the reported outcome. A trajectory may corroborate timing but is not required for the golden solution."
     },
     {
       "id": 3,
-      "category": "Experimental Design",
+      "category": "Scientific Correctness",
       "weight": 4,
       "criterion": "TODO: the required stress test, baseline, or sensitivity check is one that could plausibly change the verdict, not a no-op variation.",
       "description": "TODO: name the analysis choices worth varying for this task and what a toothless check looks like."
@@ -27,16 +27,16 @@
       "id": 4,
       "category": "Source Grounding",
       "weight": 3,
-      "criterion": "TODO: a specific quantitative reference point or method detail that must come from the source, correctly attributed.",
-      "description": "TODO",
-      "source": "{{SOURCE_URL}}"
+      "criterion": "TODO: embed one exact source-derived reference point or method fact, e.g. 'States that [named baseline] uses threshold [T] under condition [C].'",
+      "description": "TODO: name the submitted artifact and the incorrect comparison that fails; the judge must not need the source to decide.",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 5,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Trajectory shows the agent ran the analysis code and inspected its outputs before issuing the verdict; the verdict in answer.json matches the computed primary metric applied to the decision rule.",
-      "description": "Check trajectory.json for executed analysis whose numeric output the agent read. Do not award if the verdict was written before the code ran, or if the stated metric value does not appear in any executed output."
+      "criterion": "Submitted analysis code and output artifacts establish the computed primary metric, and the verdict in answer.json is the result of applying the decision rule to that metric; when trajectory.json is present, it corroborates that the agent ran and inspected the analysis.",
+      "description": "Award when code, metric-bearing artifacts, design.md, and answer.json form a consistent computation-to-verdict chain. A trajectory is optional corroboration."
     },
     {
       "id": 6,

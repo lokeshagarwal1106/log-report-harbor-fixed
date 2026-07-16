@@ -2,7 +2,7 @@
 
 ## Purpose
 
-SciCode rubrics grade scientific agent attempts. Each rubric item is a weighted true/false criterion evaluated by the LLM judge against both the final artifacts and the agent trajectory. "Artifacts" are the files the agent submits, such as `report.md`, `answer.json`, code files, tables, and figures. The "trajectory" is the recorded work log showing what the agent did along the way, including tool calls, commands, intermediate outputs, errors, retries, and final submission steps. The deterministic verifier separately handles structural checks and programmatic answer checks.
+SciCode rubrics grade scientific agent attempts. Each rubric item is a weighted true/false criterion evaluated by the LLM judge against both the final artifacts and the agent trajectory. "Artifacts" are the files the agent submits, such as `report.md`, `answer.json`, code files, tables, and figures. The "trajectory" is the recorded work log showing what the agent did along the way, including tool calls, commands, intermediate outputs, errors, retries, and final submission steps. The deterministic verifier separately handles computable output values, invariants, and executable API behavior; the rubric owns required artifact/schema shape and scientific meaning.
 
 A strong rubric should identify whether the attempt shows the scientific correctness, source grounding, execution and validation, communication quality, and completeness expected from an expert solution. A response that passes every rubric item should be scientifically correct, well justified, appropriately sourced, and aligned with the prompt deliverables.
 
@@ -14,7 +14,7 @@ SciCode tasks use a fixed combined score:
 final_score = 0.30 * programmatic_score + 0.70 * llm_judge_score
 ```
 
-Use the rubric for the LLM-judge portion. Do not use rubric items to re-test exact numeric values, file existence, JSON schema, or other deterministic gates already covered by `check_programmatic.py` or `check_structural.py`, unless the rubric criterion is testing the scientific interpretation, validation behavior, or communication around those values rather than the values themselves.
+Use the rubric for the LLM-judge portion. Do not re-test exact computable output values, invariants, or executable API behavior already covered by `check_programmatic.py`, unless the criterion tests scientific interpretation, validation behavior, or communication around those values. Do include prompt-required file presence/readability, declared JSON/schema shape, report sections, and figures: those are rubric responsibilities.
 
 Examples:
 
@@ -25,10 +25,10 @@ Examples:
 - Programmatic check: `answer.json["stage_counts"]` has the required keys and exact numeric values.
 - Rubric check: "Interprets the reported filter-stage counts as evidence that the enumeration is computationally tractable."
 
-- Structural check: `report.md` exists.
+- Rubric shape check: `report.md` exists and is readable.
 - Rubric check: "The Methods section describes the scientific workflow as a reproducible sequence."
 
-- Structural check: the required report headings appear in the specified order.
+- Rubric shape check: the required report headings appear in the specified order.
 - Rubric check: "Must NOT contain any obvious placeholder text."
 
 ## Required Rubric Shape
@@ -99,7 +99,7 @@ Use this loop for every SciCode task:
 
 1. Read `instruction.md` and list every required deliverable, output path, report section, figure, source, and method constraint.
 2. Read `golden_solution.md` and the reference solution artifacts to identify the essential scientific insights, derivations, validation logic, and expected narrative.
-3. Inspect `tests/check_programmatic.py` and `tests/check_structural.py` so the rubric complements deterministic checks instead of duplicating them.
+3. Inspect `tests/check_programmatic.py` so the rubric complements computable output/API checks instead of duplicating them, while still covering every required artifact and schema element.
 4. Inspect calibration attempts such as `eval/gpt-5/results` and `eval/gpt-5/run` when available. Convert common failure modes into rubric items if they are not already covered.
 5. Draft 18 to 22 candidate criteria across the relevant categories.
 6. Remove or rewrite candidates that are vague, stacked, redundant, subjective, unobservable, outside the prompt, or duplicative of deterministic checks.
@@ -395,7 +395,7 @@ Good targets:
 Avoid:
 
 - "Looks professional" or "is visually appealing."
-- File existence or image dimensions if structural checks already cover them, unless the criterion also requires substantive task-specific content.
+- Arbitrary undeclared image dimensions; require presence, decodability, and prompt-stated figure properties instead.
 - Hidden aesthetic preferences not stated in the prompt.
 - Generic grammar or style preferences.
 
@@ -413,7 +413,7 @@ Good targets:
 
 Avoid:
 
-- "Includes all files" when structural checks already cover files.
+- "Includes all files" with no exact paths or readability/schema requirements.
 - "Is complete" with no observable subrequirements.
 
 ## Common Failure Modes to Cover
@@ -535,8 +535,8 @@ Before accepting `tests/rubric.json`, verify:
 - Execution & Validation items include trajectory-aware criteria when the task requires code, tools, workflow execution, error recovery, or validation evidence.
 - Execution & Validation items tell the judge which artifact or trajectory evidence matters.
 - At least one negative criterion is included when common failure modes justify it.
-- No item simply duplicates exact deterministic checks from `check_programmatic.py` or `check_structural.py`.
-- Every major prompt requirement is represented by a rubric item, a structural check, or a programmatic check.
+- No item simply duplicates exact deterministic checks from `check_programmatic.py`.
+- Every major prompt requirement is represented by a rubric item or a programmatic output/API check; required artifact and schema shape must be represented by the rubric.
 - No item rewards behavior the prompt did not request.
 - No item requires the exact golden implementation when multiple correct scientific approaches are possible.
 - Communication items are observable and not aesthetic.
