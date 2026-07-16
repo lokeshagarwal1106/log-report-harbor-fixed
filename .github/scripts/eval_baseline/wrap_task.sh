@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stage a task to a temp dir + append the network-block layer to its
-# Dockerfile, so a subsequent `harbor run -p <staging>` runs the task with web
-# search disabled.
+# Dockerfile, so a subsequent `harbor run -p <staging>` runs the task with
+# search, code/model hosting, and preprint repositories disabled.
 #
 # Usage:
 #   wrap_task.sh <task_dir> [staging_dir]

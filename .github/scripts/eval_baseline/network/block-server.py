@@ -14,8 +14,8 @@ from pathlib import Path
 PATTERN_FILE = Path(os.environ.get("EVAL_BASELINE_BLOCKLIST", "/etc/eval-baseline-blocklist.txt"))
 
 BODY = (
-    b"ACCESS DENIED: web search is disabled for baseline eval runs.\n"
-    b"Search-engine hosts are blocked; other hosts are reachable directly.\n"
+    b"ACCESS DENIED: this internet host is blocked for baseline eval runs.\n"
+    b"Search, code-hosting, model/data-hub, and preprint hosts are blocked.\n"
     b"Do not retry this request.\n"
 )
 

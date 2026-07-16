@@ -1,7 +1,8 @@
 # --- eval_baseline network-block layer ---
 # Appended by .github/scripts/eval_baseline/wrap_task.sh to the staged
-# environment/Dockerfile. Routes search-engine traffic to a local 403 server
-# so the agent cannot perform web search during a baseline eval run.
+# environment/Dockerfile. Routes blocked internet hosts to a local 403 server
+# so the agent cannot use search, code/model hosting, or preprint repositories
+# during a baseline eval run.
 #
 # Inputs (placed alongside the task's Dockerfile before build):
 #   .eval_baseline_block/block-server.py
