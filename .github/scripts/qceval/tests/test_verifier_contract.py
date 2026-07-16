@@ -162,13 +162,76 @@ class VerifierPromptOwnershipTests(unittest.TestCase):
         normalized = " ".join(sc9.split())
 
         self.assertIn("prompt_grader_alignment  [CRITICAL]", prompt)
-        self.assertIn("Required enforcement-to-disclosure audit", sc9)
-        self.assertIn("every exact nested path, type, shape", normalized)
+        self.assertIn("Required contract-and-externalization audit", sc9)
+        self.assertIn("Strict one-to-one disclosure for mechanical contracts", sc9)
+        self.assertIn(
+            "each acceptance-bearing nested path, container/type, shape or cardinality",
+            normalized,
+        )
+        self.assertIn(
+            "enum, ordering rule, unit, required value meaning, and filename rule",
+            normalized,
+        )
+        self.assertIn(
+            "every exact `answer.json` path, type, shape, enum, ordering rule, and value meaning",
+            normalized,
+        )
         self.assertIn("Use grader files only to prove enforcement", normalized)
         self.assertIn("agent-visible files only to prove disclosure", normalized)
         self.assertIn("score 6 and request human review", normalized)
+        self.assertIn("Mounted-PDF Source Grounding exception", sc9)
+        self.assertIn("one-paper-per-call path", normalized)
+        self.assertIn("Do not score 6 merely because the binary PDF is absent", normalized)
+        self.assertIn("The exception does NOT apply to `source: corpus`", normalized)
+        self.assertIn("schemas or output contracts", normalized)
+        self.assertIn("keep the score-6 rule above", normalized)
         self.assertNotIn("infer it from the deliverables block or task.toml schema", normalized)
         self.assertIn("prompt_grader_alignment", llm_judges._INSTRUCTION_CRITICAL)
+
+        global_rules = prompt.split("# Scoring model", 1)[0]
+        self.assertIn("sole exception is SC9's", global_rules)
+        self.assertIn("`rubric_source_fidelity` gate owns criterion-vs-PDF truth", global_rules)
+
+    def test_instruction_qc_does_not_require_rubric_checklist_in_prompt(self) -> None:
+        prompt = INSTRUCTION_PROMPT.read_text(encoding="utf-8")
+        sc9 = prompt.split("## SC9 prompt_grader_alignment", 1)[1].split(
+            "## SC10 determinism", 1
+        )[0]
+        normalized = " ".join(sc9.split())
+
+        self.assertIn("Scientific reasoning is not a one-to-one disclosure contract", sc9)
+        self.assertIn(
+            "A prompt that asks only for a bare answer or number cannot silently grade an absent derivation",
+            normalized,
+        )
+        self.assertIn(
+            "the rubric may decompose the correctness, validity, completeness, and evidentiary quality",
+            normalized,
+        )
+        self.assertIn(
+            "Do not compare rubric sentences to the prompt sentence-by-sentence",
+            normalized,
+        )
+        self.assertIn(
+            "Do NOT require one prompt sentence per scientific reasoning criterion",
+            normalized,
+        )
+        self.assertIn(
+            "quotation or verbatim paragraph from a particular source location",
+            normalized,
+        )
+        self.assertIn("telegraph the correct conclusion", normalized)
+        self.assertIn(
+            "Rubric criteria are expected to state correct scientific reasoning more precisely",
+            normalized,
+        )
+        self.assertIn(
+            "Do not manufacture a separate hidden-criterion finding for each atomic reasoning criterion",
+            normalized,
+        )
+        self.assertNotIn("Every correctness criterion the agent will be graded on", sc9)
+        self.assertNotIn("Every grader-visible criterion is stated explicitly", sc9)
+        self.assertNotIn("For each, locate the same requirement", sc9)
 
     def test_verifier_j_owns_exhaustive_checker_to_prompt_schema_mapping(self) -> None:
         prompt = PROMPT.read_text(encoding="utf-8")
@@ -267,6 +330,22 @@ class VerifierPromptOwnershipTests(unittest.TestCase):
         self.assertIn("the rubric may not invent them", normalized_rubric_prompt)
         self.assertIn("repeats required headings", normalized_rubric_prompt)
         self.assertIn("do not recreate that gate with rubric weight", normalized_rubric_prompt)
+
+    def test_atomicity_count_controls_critical_rubric_gate(self) -> None:
+        rubric_prompt = RUBRIC_PROMPT.read_text(encoding="utf-8")
+        atomicity = rubric_prompt.split("### atomicity", 1)[1].split(
+            "### golden_passes", 1
+        )[0]
+        normalized = " ".join(atomicity.split())
+
+        self.assertIn("atomicity  *(critical)*", rubric_prompt)
+        self.assertIn("Count override (mandatory)", atomicity)
+        self.assertIn("unique rubric criteria", normalized)
+        self.assertIn("1–3 stacked criteria — NEEDS_REVIEW", normalized)
+        self.assertIn("4–6 stacked criteria — REJECT", normalized)
+        self.assertIn("7–9 stacked criteria — REJECT", normalized)
+        self.assertIn("10 or more stacked criteria", normalized)
+        self.assertIn("atomicity", llm_judges._RUBRIC_QUALITY_CRITICAL)
 
     def test_required_preflight_or_checker_attachment_is_not_dead(self) -> None:
         rubric_prompt = RUBRIC_PROMPT.read_text(encoding="utf-8")

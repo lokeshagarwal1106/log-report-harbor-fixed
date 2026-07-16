@@ -21,7 +21,9 @@ The inventory is a LISTING ONLY. `<agent_visible_files>` separately contains onl
 UTF-8 files; its `omitted` records name binary, oversized, unreadable, or over-budget files.
 Never infer content from a filename, description, suffix, or partial/omitted file. Where a
 dimension depends on omitted content, mark the claim unverified and request review rather
-than guessing that the missing text cures or creates a defect.
+than guessing that the missing text cures or creates a defect. The sole exception is SC9's
+narrow mounted-PDF Source Grounding rule: the separate provider-native
+`rubric_source_fidelity` gate owns criterion-vs-PDF truth, one paper per call.
 
 `<rubric>` is here because several questions about the prompt are only answerable against
 what the task claims to be testing — above all SC12 (leakage), where the prompt alone
@@ -193,7 +195,14 @@ incomplete or ambiguous, score 5 or lower.
 
 ## SC9 prompt_grader_alignment  [CRITICAL]  (ground in: instruction.md + agent_visible_files + task.toml + check_programmatic + rubric)
 
-**Rubric:** Every correctness criterion the agent will be graded on is present somewhere in the user-visible prompt package. This rubric is about *hidden* criteria — requirements the grader will check that the agent has no way to learn from the visible artifacts. This rubric is NOT about whether two visible artifacts contradict each other on the same criterion (that is SC13).
+**Rubric:** Every acceptance-bearing output, presentation, and externalization requirement is
+present in the user-visible prompt package. The prompt must tell the agent WHAT it must produce
+and WHAT reasoning or evidence it must make observable; it does not have to reproduce the
+grader's diagnostic decomposition of whether that answer or reasoning is scientifically sound.
+This rubric is about *hidden obligations*, not about requiring the prompt to contain the rubric,
+the expected answer, or a checklist of the reasoning needed to discover and justify that answer.
+It is NOT about whether two visible artifacts contradict each other on the same criterion (that
+is SC13).
 
 **Agent-visible scope.** The agent sees TWO things and nothing else. When checking whether a criterion is "stated somewhere visible to the agent", only count content from:
 
@@ -209,32 +218,104 @@ Everything else in the task package is invisible to the agent:
   - `check_programmatic.py` and `tests/rubric.json` — grading definitions. Use them to
     establish what lowers reward, never as evidence that the agent was told the requirement.
 
-**This is the trap the rubric exists to catch.** `[expected_output]` is where the answer schema (`answer_json_keys`), required figures, required code files, and supplemental artifacts are DECLARED — and `check_programmatic.py` (and the rubric) is built from that declaration. Report structure is not declared in task.toml; any required report sections must be stated in the agent-visible instruction, and the rubric may only mirror them. A requirement that otherwise lives only in `task.toml` is **graded but never shown**: the exact definition of a hidden criterion. Every such requirement must ALSO be stated in `instruction.md` (or be derivable from the mounted data).
+**Strict one-to-one disclosure for mechanical contracts.** For `answer.json` and every other
+structured output, each acceptance-bearing nested path, container/type, shape or cardinality,
+enum, ordering rule, unit, required value meaning, and filename rule enforced by the checker must have
+a one-to-one agent-visible contract. The same applies to required artifact paths and filenames.
+A top-level key does not disclose its children, and neither a golden/example value nor grader
+code creates a visible requirement. An explicitly named, completely attached mounted schema may
+supply this contract.
+
+Specific externalized-content obligations also require disclosure. If reward depends on the
+presence of a particular report section, topic unrelated to the stated scientific question,
+quotation or verbatim paragraph from a particular source location, citation count or location,
+figure panel, or other presentation choice, the prompt package must request it. Likewise, if the rubric assesses
+the agent's written reasoning, the prompt must require an explanatory artifact that asks the
+agent to show, explain, justify, interpret, or otherwise externalize that reasoning. A prompt that
+asks only for a bare answer or number cannot silently grade an absent derivation in `report.md`.
+
+**Scientific reasoning is not a one-to-one disclosure contract.** Once the visible task asks the
+agent to answer a scientific question and to explain or justify that answer, the rubric may
+decompose the correctness, validity, completeness, and evidentiary quality of the necessary
+reasoning. It may test assumptions implied by the submitted method, whether an intervention
+supports the claimed inference, whether the reported evidence actually justifies the conclusion,
+or whether limitations invalidate or bound that conclusion. Those are evaluative standards for
+the requested reasoning, not additional deliverables that must each be advertised in advance.
+A broad direction such as "scientifically justify the implemented analysis, explain its
+assumptions and limitations, and synthesize the complete evidence" authorizes criteria that test
+whether that justification is scientifically correct and complete for the method and result the
+agent chose.
+
+Rubric criteria are expected to state correct scientific reasoning more precisely than the
+instruction so the grading judge has a self-contained pass/fail standard. That additional grading
+detail is not itself a hidden obligation when it evaluates the requested answer or explanation.
+
+Do not compare rubric sentences to the prompt sentence-by-sentence. Do not demand that the prompt
+name the expected inference, enumerate every necessary reasoning step or failure mode, telegraph
+the correct conclusion, or reproduce rubric pass/fail examples. That would leak the work the task
+is meant to measure and turn an outcome-based scientific prompt into a checklist. A criterion is
+hidden only when a scientifically correct, rigorously justified response to the visible task can
+still lose reward solely for omitting an undisclosed output, presentation, coverage, or
+externalization obligation. It is not hidden when reward is lost because the submitted answer or
+requested justification is scientifically incorrect, incomplete, unsupported, or overclaimed.
+
+`[expected_output]` is where the answer schema (`answer_json_keys`), required figures, required
+code files, and supplemental artifacts are declared, but none of that reviewer configuration
+reaches the agent. Every enforced mechanical contract item must therefore also appear in
+`instruction.md` or a complete, explicitly named mounted contract file. Report structure is not
+declared in `task.toml`; any specifically required report sections or presentation elements must
+be stated in the agent-visible instruction.
 
 A requirement may be stated as a **template** rather than a literal, and that counts as visible so long as the agent can expand it from what it sees: `"<prefix>_h1_mean_difference"` plus "write each `<prefix>_` field once as `visible_` and once as `alternate_`" is visible; `"{instance}_lower_n{n}.cnf"` is visible when the instance labels come from a mounted fixture. Do not flag a template the agent can resolve.
 
-**Required enforcement-to-disclosure audit.** Enumerate every exact nested path, type, shape,
-enum, ordering rule, report requirement, and other condition in `<check_programmatic>`,
-`<rubric>`, or `task.toml [expected_output]` that can reduce reward or fail required preflight.
-For each, locate the same requirement in `<instruction>` or a complete
-`<agent_visible_files>.files` entry. A top-level key does not disclose its required children,
-and a field's presence in a golden/example object would not make it required. Use grader files
-only to prove enforcement and agent-visible files only to prove disclosure. Name both sides of
-every mismatch; do not stop after the first one.
+**Required contract-and-externalization audit.** First enumerate every acceptance-bearing
+mechanical contract item in `<check_programmatic>` or `task.toml [expected_output]`, especially
+every exact `answer.json` path, type, shape, enum, ordering rule, and value meaning, and locate its
+one-to-one contract in `<instruction>` or a complete `<agent_visible_files>.files` entry. Then
+inspect `<rubric>` for obligations to expose reasoning or include specific content. Verify that
+the visible task requests an appropriate explanatory artifact and discloses every specific
+presentation or coverage demand. Do NOT require one prompt sentence per scientific reasoning
+criterion: decide whether each criterion evaluates the quality of reasoning necessary to answer
+and justify the stated task, or instead invents a new thing the agent had to say or produce. Use
+grader files only to prove enforcement and agent-visible files only to prove disclosure. Name
+both sides of every real mismatch; do not stop after the first one. Do not manufacture a separate
+hidden-criterion finding for each atomic reasoning criterion when those criteria validly
+decompose the same visible request for scientific explanation or justification.
 
 If the instruction explicitly delegates a requirement to a mounted file listed as omitted,
 the evidence is insufficient to decide whether that criterion is hidden: score 6 and request
 human review, without claiming either a defect or a pass. Score 5 or lower only when no such
 agent-visible source is named, or the completely attached source is itself missing or ambiguous.
 
-**Rationale:** If the grader will dock the agent for failing to cite a specific section or source, satisfy a specific schema key, or include a specific report sub-section, the prompt package must contain that requirement somewhere the agent will see. Hidden criteria invalidate the evaluation because they reward guesses instead of capability.
+**Mounted-PDF Source Grounding exception.** A rubric criterion is disclosed rather than
+hidden or unverified solely because its PDF is omitted from this text-only call when ALL of
+the following hold:
 
-  10 — Every grader-visible criterion is stated explicitly in the prompt package; nothing implicit.
-   8 — All material criteria are stated; one or two are implicit but trivially inferable from context.
-   7 — All material criteria are stated; one minor criterion is implicit but a competent agent would infer it unambiguously from the instruction or a complete agent-visible file.
+1. its category is `Source Grounding` and its `source` names one exact local PDF basename;
+2. that PDF appears in `<data_inventory>` and `<instruction>` names the mounted paper while
+   directing the agent to recover or analyze content within the criterion's stated scope; and
+3. the separate blocking `rubric_source_fidelity` layer reviews that criterion against the
+   named PDF through the provider-native one-paper-per-call path.
+
+For this narrow case, SC9 judges whether the agent has a visible route to learn the requirement;
+`rubric_source_fidelity` owns whether the embedded fact is actually present and faithful. Do
+not score 6 merely because the binary PDF is absent from `<agent_visible_files>`. The exception
+does NOT apply to `source: corpus`, a missing or unmatched PDF, schemas or output contracts,
+non-Source-Grounding criteria, datasets, or any other omitted file; keep the score-6 rule above
+for those cases.
+
+**Rationale:** If the grader will dock the agent for an undisclosed schema field, artifact,
+quotation, prescribed source passage, or other required thing to include, the evaluation rewards guessing.
+If the agent was asked to provide and justify a scientific answer, grading whether that visible
+reasoning is correct and sufficient measures capability; disclosing every diagnostic criterion
+would disclose the solution strategy.
+
+  10 — Every mechanical contract and specific output/presentation obligation is explicit; all reasoning criteria assess scientific quality necessary to the visible question and requested explanation.
+   8 — The full contract and externalization obligation are visible; one or two cosmetic presentation details are implicit but cannot change substantive acceptance.
+   7 — All material contract and externalization requirements are visible; one minor presentation convention is implicit and unambiguously inferable.
    6 — A potentially material criterion may be disclosed by an explicitly named mounted file, but that file is listed as omitted from QC evidence; request human review.
-   5 — One material criterion is hidden — a specific check the grader will perform (a section name, an exact key name, a citation requirement, an output-shape constraint) that appears in neither instruction.md nor a complete agent-visible file.
-   1 — Multiple material criteria are hidden; OR the prompt package as a whole gives the agent no reasonable basis to infer what the grader will check.
+   5 — One material obligation is hidden — for example an exact schema item, artifact, quotation, citation, report section, or requirement to show reasoning that appears in neither instruction.md nor a complete agent-visible file.
+   1 — Multiple material output/presentation/externalization obligations are hidden; OR reasoning dominates reward but the prompt requests only bare answers and no artifact that exposes reasoning.
 
 ## SC10 determinism  [CRITICAL]  (ground in: instruction.md + task.toml)
 
