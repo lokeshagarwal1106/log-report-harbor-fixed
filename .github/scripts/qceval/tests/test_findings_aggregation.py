@@ -1895,6 +1895,14 @@ class FindingsRenderingTests(unittest.TestCase):
         state, _ = self._calibration({"low": 0.8, "high": 0.9})
         self.assertEqual("REJECT", state)
 
+    def test_pending_eval_does_not_gate_on_historical_calibration(self):
+        module = self._renderer_module()
+        with mock.patch.object(module, "_calibration_block") as calibration:
+            state, lines = module._pipelines_table("task", [], {"eval"})
+        calibration.assert_not_called()
+        self.assertEqual("PENDING", state)
+        self.assertIn("existing scores are historical", "\n".join(lines))
+
     def test_missing_or_failed_eval_pipeline_is_blocking(self):
         module = self._renderer_module()
         with mock.patch.object(module, "_calibration_block", return_value=("APPROVE", [])):

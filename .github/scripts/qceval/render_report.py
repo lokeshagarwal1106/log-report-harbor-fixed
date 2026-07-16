@@ -635,7 +635,21 @@ def _pipelines_table(
                 cell += f" · {rewards}"
         url = r.get("url") or ""
         lines.append(f"| {name} | {cell} | {f'[view]({url})' if url else '—'} |")
-    calibration_gate, calibration_lines = _calibration_block(task)
+    if "eval" in pending:
+        # The task changed and the workflow chain is about to regenerate the eval
+        # matrix.  Committed cells describe the previous task revision; in a
+        # depth-1 Actions checkout their staleness cannot always be established by
+        # git history, so they must not issue a transient too-easy rejection here.
+        calibration_gate = "PENDING"
+        calibration_lines = [
+            "### Calibration — difficulty gate",
+            "",
+            "⏳ Pending — the evaluation matrix is being regenerated for this task "
+            "revision; existing scores are historical and do not gate this run.",
+            "",
+        ]
+    else:
+        calibration_gate, calibration_lines = _calibration_block(task)
     if calibration_gate == "REJECT":
         gate = "REJECT"
     elif calibration_gate in {"ERROR", "PENDING"} and gate != "PENDING":
