@@ -540,6 +540,9 @@ _RUBRIC_QUALITY_DIMS = [
 # weight_calibration dropped — check_rubric (weights 1-5, must vary, >=1 weight >=4)
 # and check_task_toml_schema (programmatic/rubric split) enforce weight shape statically.
 _RUBRIC_QUALITY_CRITICAL = {
+    # One stacked criterion can be repaired in review; pervasive stacking makes rubric
+    # rewards uninterpretable. The rubric prompt maps 1-3 defects to score 6 and 4+ to <=5.
+    "atomicity",
     "golden_passes",
     "deterministic_gradability",
     "no_output_grading",

@@ -50,10 +50,10 @@ idioms fail this test. Record shape/cosmetic/bookkeeping violations under
 Each scored 1–10 in bands at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** =
 reviewer-grade. The harness passes a dimension at score >= 7; the critical
 dimensions — where 5 or lower rejects the task outright and a 6 flags it for human review — are
-**golden_passes**, **deterministic_gradability**, **no_output_grading**, and
+**atomicity**, **golden_passes**, **deterministic_gradability**, **no_output_grading**, and
 **required_deliverable_coverage**.
 
-### atomicity
+### atomicity  *(critical)*
 Each criterion is a single verification, not a bundle of independent ones. A
 criterion is **stacked** when satisfying it needs multiple independent checks
 ("states formula F AND explains concept C"; "computes A, writes B, AND mentions
@@ -62,11 +62,18 @@ of one artifact settles it ("the report states the formula F"; "the figure
 shows peaks at X, Y, Z"). Note the examples judge the report and the figure, not
 answer.json: a criterion may not grade an output value at all (see
 no_output_grading).
-- 10: Every criterion is a single verification.
-- 8: One criterion mildly bundles two closely-related facts.
-- 7: One criterion clearly stacks independent checks.
-- 5: Several stacked criteria; pass/fail is muddy.
-- 1: Pervasive bundling; most criteria mix unrelated checks.
+
+**Count override (mandatory).** Count unique rubric criteria with at least one real
+stacking defect, not raw finding entries: two descriptions of the same criterion count once.
+Several details resolved by one inspection are atomic and do not count. Once a criterion needs
+two independently fixable verifications, record exactly one atomicity finding for it and set the
+dimension score from this table; do not soften the score because the bundled facts are related:
+
+- 10: zero stacked criteria.
+- 6: 1–3 stacked criteria — NEEDS_REVIEW.
+- 5: 4–6 stacked criteria — REJECT.
+- 3: 7–9 stacked criteria — REJECT with pervasive defects.
+- 1: 10 or more stacked criteria, or most of the rubric is bundled — REJECT.
 
 ### golden_passes  *(critical)*
 The golden `report.md`/`answer.json` would **satisfy** every criterion. A

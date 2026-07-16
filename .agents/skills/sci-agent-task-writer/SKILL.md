@@ -41,6 +41,15 @@ Domain and task type are fixed at claim time in Studio and recorded in `task.tom
 
 Check source eligibility before scaffolding: license must be CC0 or CC-BY (no other CC variant); primary paper published after 2025-08-31 (supporting papers after 2025-03-31); datasets 2020 or later, closed competitions ≥ 12 months.
 
+Use this source-to-task-type mapping when selecting the source:
+
+| Source type | Best for |
+| --- | --- |
+| Published papers (arXiv or journal; DOAJ recommended) | Code Generation, Literature Synthesis, and Hypothesis Validation derived from a single paper's method |
+| Kaggle competitions or datasets | End-to-end Analysis, Result Interpretation, and tasks focused on data science or feature engineering |
+| Open-source projects (GitHub) | Tool Orchestration, Error Diagnosis for broken pipelines, and Code Generation tied to real-world libraries |
+| Expert-designed scenarios | Hypothesis Validation, including experimental-design tasks and domain-specific niches not covered by public papers or datasets |
+
 ## Step 2 — Confirm the task type fits
 
 | The hard part is... | Type |

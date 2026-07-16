@@ -1470,6 +1470,52 @@ class FindingsPropagationTests(unittest.TestCase):
                 )
             self.assertEqual(1, len(result.checks[0].findings))
 
+    def test_per_paper_judge_attaches_exactly_one_named_pdf_per_call(self):
+        from projects.scicode.layers import llm_judges
+
+        with tempfile.TemporaryDirectory() as tmp:
+            papers = [Path(tmp) / "a.pdf", Path(tmp) / "b.pdf"]
+            papers[0].write_bytes(b"%PDF-a")
+            papers[1].write_bytes(b"%PDF-bb")
+
+            class Task:
+                @staticmethod
+                def files(*_globs):
+                    return papers
+
+            class Ctx:
+                task = Task()
+
+            child = LayerResult(
+                verdict="APPROVE", checks=[CheckResult("dimension", True)]
+            )
+            with mock.patch.object(
+                llm_judges, "llm_judge", return_value=child
+            ) as judge:
+                result = llm_judges._per_paper_judge(
+                    Ctx(), prompt="p", targets={"shared": "context"},
+                    dimensions=["dimension"], critical=set(), pass_at=7,
+                )
+
+            self.assertEqual(2, judge.call_count)
+            seen = set()
+            for call in judge.call_args_list:
+                documents = call.kwargs["documents"]
+                self.assertEqual(1, len(documents))
+                document = documents[0]
+                seen.add(document["name"])
+                self.assertEqual(
+                    document["name"], call.kwargs["targets"]["paper_under_review"]
+                )
+                self.assertEqual(
+                    (Path(tmp) / document["name"]).read_bytes(), document["data"]
+                )
+            self.assertEqual({"a.pdf", "b.pdf"}, seen)
+            self.assertEqual(
+                {"dimension[a.pdf]", "dimension[b.pdf]"},
+                {item.name for item in result.checks},
+            )
+
     def test_per_paper_child_error_is_not_flattened_into_approval(self):
         from projects.scicode.layers import llm_judges
 
