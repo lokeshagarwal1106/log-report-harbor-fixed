@@ -68,7 +68,7 @@ Two design rules the layers follow:
         execution.py       #   docker + harness layers (build, oracle, determinism)
         post.py            #   post-Harbor run-grid checks
         corpus.py          #   cross-task checks
-      prompts/             # LLM judge prompts (instruction/, sourcing/, verifier/, novelty.md)
+      prompts/             # LLM prompts (instruction/, verifier/, novelty.md; reviewer sourcing/)
 ```
 
 The full per-layer catalog (what each check does, what it catches, why) lives in
@@ -186,7 +186,8 @@ does not hide a definite minor defect merely because the median still cleared th
 judge responses that omit the structured array retain distinct failing-sample rationales as
 fallback findings, so upgrading the output contract cannot silently lose the behavior it replaces.
 Likewise, a valid finding attached to an unusable score is retained as evidence, but an
-evidence-only response does not vote or raise the quorum threshold for any score.
+evidence-only response does not vote, but it remains a physical quorum gap and therefore
+stays in the denominator used to set the score quorum.
 
 Scoring rules, all of which exist to stop judge noise from destroying a good task:
 
@@ -272,7 +273,8 @@ an `adapter.py` if you need hooks, a `layers/` package, and `prompts/`. Run with
 
 ### Adapter hooks (`adapter.py`)
 Optional project hooks the engine calls if present:
-- `classify_source_type(task) -> str` selects which `sourcing/<type>.md` prompt to use.
+- `classify_source_type(task) -> str` identifies the anchor type for novelty checks and the
+  optional reviewer-only `sourcing/<type>.md` helper.
 - `mutate_solution(task_dir) -> Path` builds the degraded no-op variant for the bidirectional
   oracle (must score <= broken_max_reward, default 0.3; the golden bar is >= 0.9).
 
@@ -329,25 +331,29 @@ One workflow, named **Auto QC**, with these jobs:
 - **report**: downloads the three phase JSON artifacts, aggregates the top-level verdict
   into the run summary, and **exits 1 on a blocking verdict** (REJECT/ERROR). This is the
   gate; NEEDS_REVIEW is advisory. The sticky PR comment is owned by `qc-aggregate.yml`,
-  which re-renders after Auto QC, Eval Baseline, and Rubric Pipeline complete (folding in
-  eval rewards and rubric state from the PR head).
+  which re-renders after Auto QC and Eval Baseline complete (folding in eval rewards from
+  the PR head). The former Rubric Pipeline is disabled and is not part of this chain.
 
 Each phase job is `continue-on-error: true` (so one phase failing does not cancel the others);
 `report` is the single gate.
 
-Triggers: `pull_request_target` on `tasks/**` (excluding `_template` and bot `eval/`), plus
+Triggers: `pull_request_target` on `tasks/**` (excluding only `_template`), plus
 `workflow_dispatch`. Secrets: `AWS_ROLE_ARN` and the `code-envs-llm-api-keys` secret.
+Bot commits under a task's `eval/` directory therefore rerun Auto QC; immutable PR-head
+checks keep those reruns tied to the current revision.
 
 The workflow keeps the name **"Auto QC"** on purpose: `eval-baseline.yml` triggers on
 `workflow_run: workflows: ["Auto QC"]`. So the live chain is **Auto QC -> Eval Baseline**, with
 `qc-aggregate.yml` re-rendering the sticky comment after each. If you rename the workflow,
 update `eval-baseline.yml`'s `workflow_run.workflows` list to match.
 
-### The post stage does not run in CI
+### Standalone post-stage execution is disabled; aggregate calibration is live
 
-`rubric-pipeline.yml` and `post-qc.yml` are both `.disabled`, so **no workflow executes the
-post stage today** — including `calibration_band`, the difficulty gate. That is a known gap,
-not an oversight to paper over.
+`rubric-pipeline.yml` and `post-qc.yml` are both `.disabled`, so no workflow invokes the
+`qceval post` subcommand or its `calibration_band` layer. Difficulty calibration still runs
+in CI: `qc-aggregate.yml` calls `render_report.py`, which reads the committed eval matrix,
+classifies the task, and makes an incomplete, crashed, or above-ceiling matrix a blocking
+ERROR/REJECT in the canonical gate.
 
 `post-qc.yml` was disabled because its invocation was a no-op: it ran
 `qceval run --task <dir> --phase post`, but `run` is the **pre** stage (`cli.py` hardcodes
@@ -355,7 +361,8 @@ not an oversight to paper over.
 reported APPROVE and exited 0 while claiming to quarantine bad runs. (`aggregate([])` now
 returns ERROR, so that class of misconfiguration fails loudly instead.)
 
-To re-enable it, the post stage needs its own subcommand **and a run grid**, not a task dir:
+To re-enable the standalone layer as well, use its own subcommand **and a run grid**, not a
+task dir:
 
 ```sh
 python -m qceval post --project scicode --runs <evals_root>

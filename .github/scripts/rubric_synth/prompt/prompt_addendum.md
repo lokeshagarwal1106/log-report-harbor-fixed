@@ -5,11 +5,11 @@ Use this addendum for the first, non-adversarial rubric generation phase.
 ## Goal
 
 Generate exactly 10 useful SciCode rubric items for `tests/rubric.json`.
-The rubrics must complement `tests/check_programmatic.py` and
-`tests/check_structural.py`; they must not waste items on deterministic file
-existence, exact answer values, JSON schema checks, or other gates already
-handled by those scripts unless the rubric evaluates the scientific reasoning,
-validation behavior, or communication around the checked value.
+The rubrics must complement `tests/check_programmatic.py`: do not duplicate
+computable output values, invariants, or executable API behavior already checked
+there. The rubric itself owns required-file presence, declared schema/sections,
+figures, conceptual and methodological correctness, scientific interpretation,
+validation behavior, and communication.
 
 Use the supplied `instruction.md`, `golden_solution.md`, available reference
 solution artifacts, `data/`, and tests as grounding. Do not overfit to one
@@ -18,9 +18,9 @@ valid approaches could satisfy the task.
 
 If `tests/llm_judge.py` is present, inspect what final artifacts and process
 logs it actually sends to the judge. Do not create rubric criteria that require
-evidence the judge cannot see, unless that evidence is already enforced by
-`check_programmatic.py` or `check_structural.py` and the criterion evaluates
-the scientific explanation around it.
+evidence the judge cannot see. Attach every instruction-required artifact in
+`judge_config.json`; deterministic output checks cannot substitute for rubric
+coverage of required shape or scientific meaning.
 
 ## Required Output
 

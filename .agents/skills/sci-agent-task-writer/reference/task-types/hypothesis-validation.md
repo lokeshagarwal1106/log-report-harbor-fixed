@@ -34,13 +34,14 @@ tasks/<task_name>/
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
 │   ├── solve.py        required   deterministic oracle (runs the validation)
+│   ├── solve.sh        required   canonical self-locating oracle runner
 │   ├── design.md       required   golden pre-registration (Hypothesis Validation specific)
 │   ├── report.md       required   golden validation report
 │   ├── answer.json     required   written by solve.py
-│   └── *.png           required   1-3 evidence figures
+│   ├── code/           required   reproducible analysis/simulation declared in task.toml and Deliverables
+│   └── figures/*.png   required   1-3 evidence figures
 ├── tests/
 │   ├── check_programmatic.py  required   bespoke numeric checks vs golden values baked from solve.py
-│   ├── check_structural.py    required   bespoke file/shape checks (no science)
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria

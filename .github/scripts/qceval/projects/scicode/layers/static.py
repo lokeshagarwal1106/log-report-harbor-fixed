@@ -19,8 +19,31 @@ def asset_integrity(ctx: Context) -> LayerResult:
     t = ctx.task
     all_files = list(t.iter_files())  # vendored/generated dirs pruned
     items: list[CheckResult] = []
-    # path length
-    too_long = [str(p) for p in all_files if len(str(p)) > 240]
+    # The runner's absolute checkout prefix is not archived. Measure the path that
+    # actually ships: repository-relative when a checkout root is available, otherwise
+    # task-relative for standalone task directories.
+    task_dir = t.dir.absolute()
+    root = next(
+        (
+            p for p in (task_dir, *task_dir.parents)
+            if (p / ".git").exists()
+            or ((p / ".github").is_dir() and (p / ".agents").exists())
+        ),
+        task_dir,
+    )
+    # Deliberately do not reuse TaskBundle.iter_files(): that walker prunes authored
+    # dist/build/vendor trees for expensive content scans, but their archive paths
+    # still count here. Only root eval/ is generated baseline state; nested eval/
+    # directories may be authored inputs and remain visible. Include file, directory,
+    # and broken symlinks because archive names count even when their targets do not.
+    archive_entries = [
+        p for p in sorted(task_dir.rglob("*"))
+        if p.relative_to(task_dir).parts[:1] != ("eval",)
+        and ".git" not in p.relative_to(task_dir).parts
+        and (p.is_file() or p.is_symlink())
+    ]
+    relative_paths = [p.absolute().relative_to(root) for p in archive_entries]
+    too_long = [str(p) for p in relative_paths if len(str(p)) > 240]
     items.append(CheckResult("path_lengths_ok", not too_long,
                              detail=f"{len(too_long)} over 240 chars",
                              fix="shorten task/file names" if too_long else ""))
@@ -257,8 +280,5 @@ def provenance_scrub(ctx: Context) -> LayerResult:
 # NOTE: there is deliberately no static paper-recency layer here. Dating a paper from its
 # FILENAME (an arXiv-style YYMM prefix) is not decidable at 100%: prefixed names
 # (P01_2602.01842.pdf), venue PDFs and renamed downloads carry no date, and a filename is
-# not evidence of the publication date anyway. The recency policy is enforced where the
-# date can actually be READ — out of the document itself — by the source_suitability judge,
-# which is handed the PDFs provider-natively and scores `in_policy` against the floors in
-# llm_judges._PAPER_POLICY (primary after 2025-08-31; supporting after 2025-03-31).
-
+# not evidence of the publication date anyway. Source suitability and recency are
+# reviewer-owned decisions, not Auto QC gates.

@@ -1,18 +1,21 @@
 # Verifier QC — SciCode
 
 You are an expert QC reviewer for the **bespoke grader code** of a SciCode task —
-specifically `tests/check_programmatic.py` and `tests/check_structural.py`.
-(`test.sh` and `llm_judge.py` are canonical, hash-pinned files, verified byte-for-byte
-elsewhere — do not evaluate them here.) Your job is to evaluate whether these graders
+`tests/check_programmatic.py`. (`test.sh` and `llm_judge.py` are canonical,
+hash-pinned files, verified byte-for-byte elsewhere — do not evaluate them here.
+`literature_synthesis` ships no task-specific programmatic grader and is judge-only, so this
+review does not run for it.) Your job is to evaluate whether these graders
 **validly and reasonably check what the instruction.md asks the agent to produce** —
 not the agent's submission and not the rubric.
 
 You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<instruction>` — what the agent is told to do
-- `<task_toml>` — task metadata including `[metadata].level`, `[eval_config]` tolerances, `[expected_output]` schema declarations
+- `<task_toml>` — task metadata including `[metadata].task_type`, `[expected_output]` declarations for answer keys, code files, figures, and supplemental artifacts, and `[eval_config]` component weights. It does **not** declare a difficulty level or grading tolerances; read tolerances from the checker and judge their scientific basis against the instruction/data. It also does not declare report structure; take required report headings only from the instruction.
+- `<agent_visible_files>` — complete UTF-8 mounted-data contents that fit the evidence
+  budget, plus an explicit omission manifest. Only complete entries can authorize a contract.
 - `<golden_report>` — the golden report (solution/report.md): the expert's writeup and reasoning (ground truth)
 - `<answer_json>` — concrete golden output the verifier should accept
-- `<tests>` — the bespoke graders `check_programmatic.py` and `check_structural.py` (each truncated to its first 50,000 chars)
+- `<tests>` — the bespoke grader `check_programmatic.py`, attached in full (maximum 128,000 bytes)
 - `<rubric>` — `tests/rubric.json`, the criteria the LLM-judge step scores
 
 **Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
@@ -20,31 +23,44 @@ You receive these tagged blocks in the user message ("(absent)" = not shipped):
 ## Before scoring
 
 Imagine **three concrete attempts** at this task:
-1. **Strong** — every required deliverable produced correctly, golden-matching numbers, proper report sections
-2. **Partial** — most outputs produced but with shortcuts; some numbers off by a few percent; one section thin
-3. **Wrong** — superficial work, key numerical answers off by 50%+ or schema fields missing, placeholder report
+1. **Strong** — every required computed value and invariant is correct; every declared API behaves correctly on representative inputs
+2. **Partial** — most computations are right but some values drift, one invariant fails, or one API case is incomplete
+3. **Wrong** — key numerical answers are far off, scientific relationships fail, or the declared API is superficial/broken
 
 Hold these in mind. A good verifier should **PASS strong, partially fail partial, fail wrong**. A broken verifier passes everyone or rejects everyone.
 
-## Ten quality dimensions
+## Eleven quality dimensions
 
-Each is scored 1–10 in bands at 1, 5, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. The harness passes a dimension at score >= 7; the critical dimensions are **A, J, K** — a critical score of 5 or lower rejects the task outright, while a 6 flags it for human review. A low **C** (tolerance reasonableness) flags the task for human review rather than rejecting it. (Whether the golden solution passes the verifier is checked by actually running it in the oracle layer, not judged here.)
+Each is scored 1–10 in bands at 1, 5, 6, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. The harness passes a dimension at score >= 7; the critical dimensions are **A, D, J, K, L** — a critical score of 5 or lower rejects the task outright, while a 6 flags it for human review. A low **C** (tolerance reasonableness) flags the task for human review rather than rejecting it. (Whether the golden solution passes the verifier is checked by actually running it in the oracle layer, not judged here.)
 
-### A. Coverage of Required Outputs  *(critical)*
-Every required deliverable in `instruction.md` (and `task.toml [expected_output]`) has at least one verifier check.
+### A. Coverage of Deterministically Gradable Requirements  *(critical)*
+Every required **computable** claim in `instruction.md` has a substantive deterministic check. A owns only:
 
-**A is an EXISTENCE test, and nothing more.** The only question is: for each required deliverable, does *some* check touch it? A check that exists but is shallow, weak, or gameable **scores A at 8-10** — it exists. Its weakness is a real finding, but it is **not** an A finding:
-- the check can be passed by a substantively wrong submission (fabricated logs, an artifact checked only for existence or size, evidence the agent could author itself) → that is **I. Discriminating Power**;
-- the check gates on something the instruction never demanded → that is **D**;
-- the tolerance is wrong → that is **C**.
+- required numerical/scientific values that can be independently recomputed or compared to justified reference values;
+- required mathematical, physical, logical, or cross-field invariants (for example `power ≈ voltage × current`, probabilities summing to one, or a witness satisfying its constraints);
+- a declared reusable API's behavior for task types whose product is working code.
 
-Score A at 5 or below **only** when you can name a required deliverable with **no check at all**. Because A is critical, misfiling a weak-check finding here turns a "tighten this grader" note into a blocking REJECT of a task whose science is verified. If a deliverable is checked at all, A is satisfied — say so, score it 8-10, and take the weakness to I.
+**A does not own the required-file contract.** Exact required path existence,
+regular-file/non-empty status, bounded size, strict required-JSON parseability, and required
+PNG decodability belong to the deterministic judge preflight, not `check_programmatic.py`
+and not rubric points. The rubric's `required_deliverable_coverage` dimension asks whether
+scientifically meaningful artifact content is substantively assessed. Do not demand OCR or
+pixel heuristics for titles, legends, axes, or colorbars. If a required table carries
+computable scientific content, A owns the values/relationships in its rows — not the mere
+fact that the file or columns exist.
 
-**Scope — what the deterministic graders are responsible for.** `check_structural.py` checks SHAPE (declared files exist, are valid non-empty artifacts, schema keys present with the right types, report sections present); `check_programmatic.py` checks SCIENCE (declared values, within stated tolerances). For figures, that means the deterministic graders own existence + validity (decodable image, plausible dimensions) and any *numeric* figure content the task declares (e.g. a `figure_data` block in answer.json). They do NOT own visual semantics — axis labels, titles, legends, colorbars, log scales, plotted-curve appearance. Those are graded by the rubric's vision-capable judge. Do NOT mark A down because the deterministic grader fails to OCR an axis label or verify a colorbar; that is the rubric's job and asking for it here would push authors to write unreasonable checks. (Same for report *prose quality* — the graders check required sections exist; the rubric judges what they say.)
+A requirement counts as covered only when the checker tests its deterministic substance. Merely opening a file, checking byte size, asserting a key/function exists, or trusting a self-reported value does not cover the associated computation. If a real computation is checked but the check is gameable, report the weakness under **I**; if no substantive check reaches that required value/invariant/API at all, that is an **A** gap. Wrong tolerances belong under **C**, out-of-scope checks under **F**, and rejection of a scientifically valid representation under **K**.
 
-**Grading mechanism by task type (read `task_toml`'s `task_type`).** For **code_generation** and **error_diagnosis** the deliverable IS working code, so the verifier must *execute* it: import the agent's module (or run its entry point) and exercise the declared API against **held-out inputs** (`HIDDEN_CASES` — inputs that do not appear anywhere in the prompt). A checker for these types that only inspects the artifacts the agent wrote, or that only asserts functions *exist* (`hasattr`) without calling them, is grading the wrong thing: score A at **5 or below** and say so. The other types (result_interpretation, hypothesis_validation, tool_orchestration, end_to_end) deliver an analysis rather than a reusable module — for those, recomputing the reported values independently from the mounted data is the equivalent guard, and executing the agent's script is optional.
+**Execution-evidence misclassification:** For an analysis-deliverable task, a checker that
+already inspects a required result but also searches the trajectory, agent-authored code, or
+logs for signs that a command ran has a weak/gameable process probe, not a missing output
+check. Keep A at 8-10 for the inspected deliverable, score the process-probe defect under I
+at 5 or below, and fix it by deleting that probe — never by adding a stronger invocation
+probe. If no checker touches a required output at all, that remains an A failure.
 
-**`literature_synthesis` ships NO `check_programmatic.py`, by design.** The project spec forbids it and shipping one is a validation FAIL. Its only deterministic grader is `check_structural.py`, worth an all-or-nothing 0.15, and the rubric judge carries the remaining 0.85 — the deliverable is a synthesis, and there are no numbers to recompute. So for this type, "coverage" means `check_structural.py` gates the required files, keys and sections, and the RUBRIC covers the substance. Do **not** score A down because there are no numeric checks, and never recommend adding `check_programmatic.py`, moving a check into it, or "recomputing the reported values" — you would be asking the author to fail validation.
+**Grading mechanism by task type (read `[metadata].task_type`).** For **code_generation** and **error_diagnosis**, invoke the declared module or entry point and exercise its required API on representative independently chosen cases; `hasattr`, source inspection, or replaying a self-reported answer is not API coverage. For result interpretation, hypothesis validation, tool orchestration, and end-to-end analysis, independently recompute the required values and invariants from mounted inputs where feasible. `literature_synthesis` is judge-only and never reaches this prompt.
+
+**`literature_synthesis` ships NO task-specific programmatic grader, by design** — it is judge-only, and shipping `check_programmatic.py` is a validation FAIL. This verifier review does not run for that type at all (there is no programmatic grader to QC); the substantive rubric layers carry it, while shared deterministic preflight owns the required manifest. If you are somehow reviewing one, never recommend adding `check_programmatic.py` or "recomputing the reported values" — the deliverable is a synthesis with no numbers to recompute, and you would be asking the author to fail validation.
 
 ## Fixes you may NOT recommend
 
@@ -57,16 +73,16 @@ Every finding you report must carry a fix, and the fix must be one the author is
 
 If a defect's only available remedy is on this list, then the defect is not in the checker: say where it actually belongs (usually the rubric, sometimes the instruction) and stop there.
 
-- 10: Every required output / schema key / file / section is checked.
-- 8: One peripheral output unchecked but core outputs covered.
-- 7: One non-trivial output unchecked; a wrong submission for that output could pass.
-- 5: Notable gaps — multiple required outputs unchecked.
-- 1: Verifier ignores most of what the instruction demands.
+- 10: Every required computable value, invariant, and declared API behavior is substantively checked.
+- 8: Core deterministic requirements are covered; one peripheral computable property is unchecked.
+- 7: One non-trivial deterministic value, invariant, or API case is unchecked.
+- 5: Multiple deterministic requirements are unchecked, or a core declared API is never executed.
+- 1: The checker ignores almost all deterministic scientific/API requirements.
 
 ### B. No Duplicate Checks
-No two checks test the same property (e.g. `check_programmatic` and `check_structural` both gating on the same file existence, or two assertions covering identical numeric tolerance on the same field).
+No two checks test the same property (e.g. two assertions covering identical numeric tolerance on the same field, or the same schema assertion written twice).
 - 10: Every check isolates a distinct property.
-- 8: One pair has minor overlap (e.g. file existence checked in both files); harmless.
+- 8: One pair has minor overlap (e.g. the same type sanity-check in two helpers); harmless.
 - 7: One pair clearly tests the same thing.
 - 5: Multiple duplicated checks inflate apparent rigor.
 - 1: Large redundant clusters.
@@ -79,24 +95,58 @@ Numeric tolerances (the `atol` / `rtol` constants in the graders) are scientific
 - 5: Multiple tolerances either trigger on legitimate numerical noise or accept clearly-wrong answers.
 - 1: Tolerances appear arbitrary; either everything passes or float-precision wrecks everyone.
 
-### D. Critical Checks Load-Bearing
+### D. Critical Checks Load-Bearing  *(critical)*
 Every assertion that gates the final reward, if removed, would allow a materially worse submission to pass. Catches over-checking minor formatting or padding details that dilute the signal.
-- 10: Each load-bearing check filters out a real failure mode.
-- 8: All load-bearing; one is borderline.
-- 7: Most load-bearing; one could be dropped without weakening the filter.
-- 5: Multiple checks are nice-to-have, not load-bearing.
-- 1: Most checks are formatting niggles; substantive failures slip through.
+
+D also owns every score cap, forced zero, early return, multiplicative penalty, "critical"
+set, or post-hoc override. Trace the actual control flow and arithmetic for: all checks
+passing; each cliff-triggering condition failing alone while all independent checks pass;
+about half the independent substantive checks passing; and all substantive checks failing.
+For every branch, calculate the emitted score and name which otherwise-earned credit it
+removes. The mere presence of `min`, `max`, `if`, an early `return`, or a variable named
+"critical" is not evidence; a finding requires the demonstrated score path and its scientific
+consequence.
+
+Explicit unequal linear component weights are an intended idiom, not a cap or cliff. A checker
+may assign positive finite relative weights and normalize earned weight by total weight; the
+primary scientific answer, decisive result, central invariant, or required API behavior should
+normally carry more total weight than secondary summaries and diagnostics. Judge whether the
+allocation follows scientific consequence. Do not demand equal weights, and do not flag a
+component merely for having the largest weight. A weighting defect requires showing either that
+a secondary property outweighs the primary result without scientific justification, or that a
+nonlinear branch erases more than the failed component's declared share.
+
+Distinguish the arithmetic, not the magnitude. Giving a primary answer 60% and independent
+execution evidence 40% is linear weighting: failure of the answer loses its declared 60% and
+leaves the independently earned 40% intact. A cap conditionally limits or overwrites the total
+after components earn credit, such as `score = min(score, 0.5)`, `score = 0`, or an early
+`return 0.4` when a designated check fails. Caps are never allowed, even for an explicitly
+required or central result; express its importance through its additive weight instead.
+Required file/JSON/PNG validity belongs to unscored deterministic preflight and can never
+justify a programmatic score cap. D is the sole owner of these aggregation findings; L owns
+only numeric range, E owns overall check-count/depth calibration, and I owns gameability.
+
+- 10: Every component is load-bearing, linear weights match scientific consequence with the primary result carrying the largest share, and localized failures preserve all unrelated earned credit.
+- 8: All checks are load-bearing; one additive allocation takes care to verify but preserves unrelated earned credit.
+- 7: One secondary component carries more weight than its scientific consequence warrants, or one branch is weakly justified, without collapsing a mostly correct result into the wrong-result score band.
+- 5: One unjustified cap/zero erases unrelated earned credit, or multiple checks are nice-to-have rather than load-bearing.
+- 1: Pervasive cliffs make partial and wrong work indistinguishable, or most gates are formatting noise while substantive failures slip through.
 
 ### E. Calibrated to Task Complexity
-Number of checks and assertion depth match the declared `[metadata].level` (1–4). Level-1 doesn't need 30 checks; level-4 can't be covered by 3.
-- 10: Check count and depth match the level.
-- 8: Reasonable for level; one or two checks could shift without impact.
-- 7: Slightly over/under-specified for the level.
+Number of checks and assertion depth match the scientific/computational breadth visible in the instruction, expected outputs, and declared API. There is no task-level integer in `task.toml`; infer complexity from the actual work rather than inventing one.
+- 10: Check count and depth match the task's actual independent computations and failure modes.
+- 8: Reasonable for the task; one or two checks could shift without impact.
+- 7: Slightly over/under-specified for the task's real breadth.
 - 5: Significantly miscalibrated.
 - 1: Gross mismatch.
 
 ### F. Within Task Scope (No Spurious Checks)
-Every check tests a property the **instruction.md** (or `task.toml [expected_output]`) actually demands. Catches checks for things the agent was never asked to produce.
+Every check tests a property the **instruction.md** (or one of `task.toml [expected_output]`'s answer-key/file/figure/artifact declarations) actually demands. `task.toml` cannot authorize report content or headings. Catches checks for things the agent was never asked to produce.
+
+F owns additional scientific results, invariants, methods, and artifacts that are outside the
+requested scope. Do not repeat exact key, nesting, type, shape, enum, or ordering defects here:
+J owns whether those enforced representations were disclosed, and K owns whether the checker
+rejects a correct representation the visible contract permits.
 - 10: Every check maps to a clear requirement in instruction.md or task.toml.
 - 8: All checks scoped; one tests a property loosely implied but not explicitly demanded.
 - 7: One check tests a quantity not explicitly required by instruction.md.
@@ -117,9 +167,8 @@ A substantively wrong submission (wrong methods, wrong numerical magnitudes, mis
 **Three defects belong here. They are the most common way a grader looks rigorous while checking nothing:**
 - **Keyword/substring scoring.** A score decided by `"--quiet" in text`, a regex over the report, or a marker looked up in concatenated text is not verification — a comment or docstring satisfies it just as well as a real invocation. Structural verification (parse the JSON/DIMACS, import and call the code, run the checker's own solver) or it does not count.
 - **Agent-authored files read as proof of agent behavior.** Everything under `results/` is written by the agent and can be fabricated by it. A `.log` checked only for non-emptiness, a script checked only for existence or byte count, a `{"status": "UNSAT"}` the agent typed — none of these show a tool ran. An artifact's *content* may be verified mathematically (does the witness satisfy the CNF? does the checker's own solver refute it?); it may never be read as a record of *what happened*.
-- **A deterministic grader that opens the trajectory at all.** A checker that parses it is no longer outcome-based (a different valid route to the correct result fails) and is model-unfair (agents emit different tool-call shapes), which corrupts the calibration. Flag any `find_trajectory`/trajectory read in `check_programmatic.py` or `check_structural.py`.
-
-All three cap I at 5 or below: a submission that fabricates the artifacts and never runs the tools passes such checks. Report them under **I** — the deliverable *is* checked, so A stays 8-10 (see A).
+- **A deterministic grader that opens the trajectory at all.** A checker that parses it is no longer outcome-based (a different valid route to the correct result fails) and is model-unfair (agents emit different tool-call shapes), which corrupts the calibration. Flag any `find_trajectory`/trajectory read in `check_programmatic.py`.
+All three cap I at 5 or below: a submission that fabricates the artifacts and never runs the tools passes such checks. Report the gameability under **I**. A remains high only when every independently computable value, invariant, and declared API is also substantively covered; an existence-only gate does not satisfy A for such a requirement. Missing, oversized, or malformed required artifacts and undecodable required PNGs are owned by deterministic preflight, while process evidence and scientific meaning belong to the rubric; neither is an A defect.
 
 **The fix for all three is DELETION, and you must say so.** The deterministic graders test OUTPUT — only output. *Did the agent read the paper, browse, call the tool, follow the intended route* are questions about BEHAVIOR, and behavior belongs to the rubric judge, which receives the report and the trajectory and can weigh them. A checker cannot answer them, and every attempt degenerates into the keyword search above. So when you find one, the remedy is to remove the check and let the rubric carry it — **never** to propose a cleverer process probe (mutate the input and require the self-reported metadata to track it; diff the agent's script; re-run to see whether it "really" extracted the text). That is the same defect with more machinery, and recommending it makes the grader worse.
 
@@ -139,6 +188,19 @@ If the rubric does not currently establish the behavior you just stripped from t
 
 For every check, ask the only question that matters: **could a submission that did the science correctly, but wrote it differently, fail this?** If yes, quote the check and score K **5 or lower**. Because K is critical, a demonstrated false negative must reject the task; it may never receive the passing score 7.
 
+For every representation-sensitive check, construct at least one concrete alternative that
+preserves the requested scientific content but changes a freedom the agent-visible contract
+leaves open: nested versus flat serialization, list order, omitted optional/zero-valued fields,
+integer versus numerically equal float, list versus numeric array, or an alternative filename.
+Trace that exact object through the rejecting expression. Do not speculate about abstract
+alternatives; a K finding names both the contract-permitted representation and the code path
+that fails it.
+
+If an explicitly named contract file is listed as omitted, do not invent its permitted
+representations and do not claim a false negative. Score K 6 and request human review when the
+missing evidence prevents this audit; use 5 or lower only for a concrete correct alternative
+established by the complete evidence.
+
 Six ways it happens. All six were found in shipped tasks:
 
 1. **Keyword/substring matching over free text.** `"functional_direction_conflict" in notes` failed a submission whose note read *"Functional assay direction GOF conflicts with the LOF disease mechanism; PS3 withheld"* — flawless science, missing substring. Also `"max" in report.lower()`, `"pypdf" in code_text` (fails a correct `pdfplumber` implementation). **No substring may decide a score.**
@@ -148,19 +210,62 @@ Six ways it happens. All six were found in shipped tasks:
 5. **Tolerance below the quantity's own noise floor.** Grading floating-point *summation order* at rtol 1e-6. Grading a bootstrap CI bound so tightly that a third of legitimate seeds fail. And the classic: a **relative** tolerance on a quantity whose true value is **zero** (a constraint residual, a machine-precision recovery error) — meaningless, and it fires on correct work.
 6. **A convention that contradicts the instruction.** A field required non-empty by the checker while the instruction's own rule explicitly contemplates it being empty.
 
-- 10: every check is content-based, type-tolerant, order-insensitive where the science is unordered, and every convention it enforces is pinned in the instruction.
+- 10: every check is content-based, type-tolerant, order-insensitive where the science is unordered, and every convention it enforces is pinned in the agent-visible contract.
 - 8: no demonstrated false negative; one check leans on a convention the prompt states only implicitly.
 - 7: no concrete correct submission is known to fail, but one check's accepted representation space is not fully explicit or type-normalized.
+- 6: an explicitly named contract file is omitted from QC evidence, so the accepted representation space cannot be verified; request human review.
 - 5: at least one check can fail a correct submission, or any substring match decides a score.
 - 1: correct submissions routinely fail; the grader measures form, not science.
 
 ### J. Anchored to Real Schema  *(critical)*
-Every field name, key, file path, regex pattern in the checks corresponds to an output the **instruction.md** (or `task.toml [expected_output]`) actually defines. No checks against fabricated schema keys.
-- 10: Every reference is anchored in the instruction or task.toml schema declaration.
-- 8: All anchored; one pattern is broad but defensible.
-- 7: One reference is to a field name not exactly matching the instruction's wording.
-- 5: One or more checks reference schema keys or paths that don't appear in the instruction.
-- 1: Multiple checks gate on fabricated artifacts the agent has no way to know about.
+Every field name, nested key, file path, type, container shape, enum, cardinality, and ordering
+rule that can reduce the score must correspond to an output contract the agent can read in
+**instruction.md** or a complete explicitly named entry in `<agent_visible_files>`. An omitted
+file supplies no evidence about its content. `task.toml [expected_output]` may corroborate the declared runtime manifest,
+but it is reviewer/harness configuration and cannot make a checker-only nested field or
+serialization visible to the agent. `task.toml` also cannot define report content or headings.
+The golden answer and checker demonstrate one encoding; neither creates a requirement.
+
+**Required field-by-field audit.** Enumerate every acceptance-bearing output access and
+constraint in the entire checker, including delegated helpers and failure/cap branches. For
+each one, quote the exact agent-visible contract text that defines the same path and representation. Do
+not stop after the first mismatch and do not infer a schema from the golden object. A topic-level
+mention is not a field definition: `qc_summary` does not define all of its children. Dotted
+shorthand such as `unit_conventions.expression` does not uniquely require a nested object unless
+the agent-visible contract declares that convention or shows the JSON structure. A direction to
+recover an output schema from a mounted file counts only when that exact file is explicitly named,
+completely attached, and actually defines the enforced structure; its filename or inventory
+description alone proves nothing.
+
+J asks **whether each enforced field/representation was actually defined**. K separately asks
+whether a checker accepts every scientifically equivalent representation left open after that
+contract is defined. Record a missing or ambiguous contract here; do not hide it inside a
+general K rationale.
+
+If the instruction explicitly names a mounted contract file that appears in the omission
+manifest, its schema is unverified rather than absent: score J 6 and request human review. Do
+not infer its contents, approve the mapping, or issue a score-5 missing-schema finding until the
+complete file is available. A completely attached but incomplete/ambiguous contract is a real
+defect and remains score 5 or lower.
+
+- 10: An exhaustive field-by-field map shows every acceptance-bearing key, path, shape, and representation exactly defined in the agent-visible contract.
+- 8: Every acceptance-bearing element is anchored; one non-scoring helper name is broad but harmless.
+- 7: One scored reference paraphrases, but unambiguously resolves to, the agent-visible contract's exact field and representation.
+- 6: An explicitly named mounted contract is omitted from QC evidence, so complete anchoring cannot be verified; request human review.
+- 5: One or more scored keys, nested paths, shapes, or representations are absent or ambiguous in the agent-visible contract.
+- 1: Multiple core checks gate on a schema the agent has no way to know.
+
+### L. Score Normalized to [0, 1]  *(critical)*
+The result the checker writes — the `score` field in its output JSON — must be a value in **[0, 1]**, where 1.0 means every check passed and 0.0 means none did. The eval multiplies it straight into the reward (the whole **0.30 programmatic** weight; `final = 0.30·score + 0.70·judge`), so a score outside [0, 1] scales every model's reward without bound and is not a mislabel but a corruption of the whole eval. Read how the emitted `score` is computed and confirm it is a fraction, not an unbounded quantity.
+
+FAIL when the checker emits: a **raw count** of passed checks (`score = passed`, `return {"score": n_ok}`) rather than `passed / total`; a weighted sum whose weights are neither divided by their total nor proven nonnegative and normalized to sum to 1; any accumulator that can exceed 1.0 or go negative; a score multiplied by a factor > 1. A checker that early-returns a partial score must keep every branch in [0, 1].
+
+Do NOT fail L on a correctly normalized fraction merely because it is weighted or piecewise. `sum(w for passed) / sum(w for all)` is valid when every weight is finite and nonnegative and the total is positive; those relative weights do not need to sum to 1 in source. `sum(w_i * component_i)` without a denominator is valid when every component is in [0, 1], every weight is nonnegative, and the code proves the weights sum to 1. Deliberately unequal weights are valid; never require equal component weights. The score must be in [0, 1] by construction. Do not accept `min(1.0, …)` or `max(0.0, …)` as a repair for unnormalized arithmetic; clamping can hide a negative or over-one score that the checker must instead make impossible. This dimension is about the RANGE of the emitted value, nothing else. Any conditional cap or branch that erases independent partial credit is the critical semantic failure in **D**.
+- 10: The emitted score is provably in [0, 1] on every path (an explicit `passed/total` or weighted pass fraction).
+- 8: Normalized, with one branch whose bound is correct but takes a second to confirm.
+- 6: Normalization cannot be confirmed from the attached code (the score comes from an unseen helper or a truncated branch); request human review rather than approving an unproved critical invariant.
+- 5: One path can emit a value outside [0, 1] (an early-return branch, an error case writing a raw count).
+- 1: The primary score is a raw count or an undivided sum — every reward built on it is inflated.
 
 ---
 
@@ -182,7 +287,8 @@ This binds hardest on **negative claims** — "it never executes the pipeline", 
   ]}
 ]}
 
-Use EXACTLY these `id` values, one entry each (10 total):
+Use EXACTLY these `id` values, one entry each (11 total):
 A_coverage_of_required_outputs, B_no_duplicate_checks, C_tolerance_reasonableness,
 D_critical_checks_load_bearing, E_calibrated_to_complexity, F_within_task_scope,
-H_determinism, I_discriminating_power, J_anchored_to_real_schema, K_no_false_negatives
+H_determinism, I_discriminating_power, J_anchored_to_real_schema, K_no_false_negatives,
+L_score_normalized

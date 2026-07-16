@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import math
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from projects.scicode.layers import execution
+from qceval.context import TaskBundle
+
+
+class NormalizedScoreTests(unittest.TestCase):
+    def test_accepts_only_finite_json_numbers_in_unit_interval(self) -> None:
+        for value in (0, 1, 0.0, 0.25, 1.0):
+            with self.subTest(value=value):
+                self.assertEqual(float(value), execution._normalized_score(value))
+
+        invalid = (
+            None,
+            True,
+            False,
+            "0.5",
+            "1",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -0.01,
+            1.01,
+        )
+        for value in invalid:
+            with self.subTest(value=value):
+                self.assertIsNone(execution._normalized_score(value))
+
+    def test_grader_score_uses_the_same_closed_interval_contract(self) -> None:
+        self.assertEqual(0.4, execution._grader_score({"score": 0.4}))
+        self.assertEqual(0.6, execution._grader_score({"score_fraction": 0.6}))
+        for value in (True, "0.5", math.nan, math.inf, -100.0, 8.0):
+            with self.subTest(value=value):
+                self.assertIsNone(execution._grader_score({"score": value}))
+
+    def test_out_of_range_mutation_score_cannot_count_as_a_valid_drop(self) -> None:
+        golden_score = execution._grader_score({"score": 1.0})
+        mutated_score = execution._grader_score({"score": -100.0})
+        self.assertEqual(1.0, golden_score)
+        self.assertIsNone(mutated_score)
+
+
+class ProgrammaticComponentContractTests(unittest.TestCase):
+    def test_non_literature_missing_component_is_critical_failure(self) -> None:
+        result = execution._programmatic_score_check("code_generation", {})
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertFalse(result.passed)
+        self.assertEqual("critical", result.severity)
+        self.assertIn("missing components.programmatic.score", result.detail)
+
+    def test_non_literature_rejects_every_malformed_component_score(self) -> None:
+        for value in (True, "0.5", math.nan, math.inf, -0.1, 1.1):
+            with self.subTest(value=value):
+                result = execution._programmatic_score_check(
+                    "code_generation",
+                    {"components": {"programmatic": {"score": value}}},
+                )
+                self.assertIsNotNone(result)
+                assert result is not None
+                self.assertFalse(result.passed)
+                self.assertEqual("critical", result.severity)
+
+    def test_non_literature_requires_full_golden_component_score(self) -> None:
+        result = execution._programmatic_score_check(
+            "code_generation",
+            {"components": {"programmatic": {"score": 0.75}}},
+        )
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertFalse(result.passed)
+        self.assertIn("exactly 1.0", result.detail)
+
+        full = execution._programmatic_score_check(
+            "code_generation",
+            {"components": {"programmatic": {"score": 1.0}}},
+        )
+        self.assertIsNotNone(full)
+        assert full is not None
+        self.assertTrue(full.passed)
+
+    def test_literature_synthesis_does_not_require_programmatic_component(self) -> None:
+        self.assertIsNone(
+            execution._programmatic_score_check("literature_synthesis", {})
+        )
+
+
+class MissingProgrammaticGraderTests(unittest.TestCase):
+    def _run_without_grader(self, task_type: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "task.toml").write_text(
+                f'[metadata]\ntask_type = "{task_type}"\n', encoding="utf-8"
+            )
+            return execution.grader_robustness(
+                SimpleNamespace(task=TaskBundle(root))
+            )
+
+    def test_non_literature_missing_grader_rejects(self) -> None:
+        result = self._run_without_grader("code_generation")
+        self.assertEqual("REJECT", result.verdict)
+        self.assertEqual("programmatic_grader_present", result.checks[0].name)
+        self.assertEqual("critical", result.checks[0].severity)
+
+    def test_literature_missing_grader_skips_by_design(self) -> None:
+        result = self._run_without_grader("literature_synthesis")
+        self.assertEqual("SKIPPED", result.verdict)
+        self.assertIn("judge-only", result.notes)
+
+
+class OracleComponentAttributionTests(unittest.TestCase):
+    def _run_oracle(self, task_type: str, details: object, reward: float = 0.95):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "solution").mkdir()
+            (root / "task.toml").write_text(
+                f'[metadata]\ntask_type = "{task_type}"\n', encoding="utf-8"
+            )
+            ctx = SimpleNamespace(
+                task=TaskBundle(root),
+                manifest=SimpleNamespace(extra={}),
+                adapter=None,
+            )
+            with (
+                mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}),
+                mock.patch.object(execution, "_image", return_value="image"),
+                mock.patch.object(
+                    execution, "_run_verifier", return_value=(reward, details)
+                ),
+            ):
+                return execution.oracle_bidirectional(ctx)
+
+    def test_partial_programmatic_golden_rejects_despite_high_combined_reward(self) -> None:
+        result = self._run_oracle(
+            "code_generation",
+            {
+                "setup_errors": [],
+                "components": {
+                    "programmatic": {"score": 0.8},
+                    "llm_judge": {"score": 1.0},
+                },
+            },
+            reward=0.94,
+        )
+        checks = {item.name: item for item in result.checks}
+        self.assertTrue(checks["golden_passes"].passed)
+        self.assertFalse(checks["programmatic_golden_full_credit"].passed)
+        self.assertEqual("REJECT", result.verdict)
+
+    def test_programmatic_setup_error_is_not_reported_as_judge_failure(self) -> None:
+        result = self._run_oracle(
+            "code_generation",
+            {
+                "setup_errors": [
+                    "check_programmatic: score must be a JSON number in [0, 1]"
+                ],
+                "components": {
+                    "programmatic": {"score": 0.0},
+                    "llm_judge": {"score": 1.0},
+                },
+            },
+            reward=0.7,
+        )
+        names = {item.name for item in result.checks}
+        self.assertIn("check_programmatic_setup", names)
+        self.assertIn("programmatic_golden_full_credit", names)
+        self.assertNotIn("llm_judge_setup", names)
+        self.assertEqual("REJECT", result.verdict)
+
+    def test_unlabelled_setup_error_stays_generic(self) -> None:
+        result = self._run_oracle(
+            "code_generation",
+            {
+                "setup_errors": ["aggregation produced malformed diagnostics"],
+                "components": {"programmatic": {"score": 1.0}},
+            },
+        )
+        names = {item.name for item in result.checks}
+        self.assertIn("verifier_setup", names)
+        self.assertNotIn("llm_judge_setup", names)
+
+    def test_setup_error_does_not_hide_missing_programmatic_component(self) -> None:
+        result = self._run_oracle(
+            "code_generation",
+            {
+                "setup_errors": ["llm_judge: missing runtime dependency"],
+                "components": {"llm_judge": {"score": 0.0}},
+            },
+            reward=0.0,
+        )
+        checks = {item.name: item for item in result.checks}
+        self.assertIn("llm_judge_setup", checks)
+        self.assertIn("programmatic_golden_full_credit", checks)
+        self.assertIn(
+            "missing components.programmatic.score",
+            checks["programmatic_golden_full_credit"].detail,
+        )
+
+    def test_literature_remains_valid_without_programmatic_component(self) -> None:
+        result = self._run_oracle(
+            "literature_synthesis",
+            {
+                "setup_errors": [],
+                "components": {"llm_judge": {"score": 0.95}},
+            },
+        )
+        self.assertNotIn(
+            "programmatic_golden_full_credit", {item.name for item in result.checks}
+        )
+        self.assertNotEqual("REJECT", result.verdict)
+
+    def test_transient_judge_error_is_retryable_infrastructure_failure(self) -> None:
+        with self.assertRaises(execution._InfraFailure):
+            self._run_oracle(
+                "code_generation",
+                {
+                    "setup_errors": [
+                        "llm_judge: 429 rate limit: temporarily unavailable"
+                    ],
+                    "components": {
+                        "programmatic": {"score": 1.0},
+                        "llm_judge": {"score": 0.0},
+                    },
+                },
+                reward=0.3,
+            )
+
+    def test_permanent_judge_configuration_error_is_task_owned(self) -> None:
+        result = self._run_oracle(
+            "code_generation",
+            {
+                "setup_errors": ["llm_judge: missing judge_config.json"],
+                "components": {
+                    "programmatic": {"score": 1.0},
+                    "llm_judge": {"score": 0.0},
+                },
+            },
+            reward=0.3,
+        )
+        checks = {item.name: item for item in result.checks}
+        self.assertFalse(checks["llm_judge_setup"].passed)
+        self.assertEqual("critical", checks["llm_judge_setup"].severity)
+        self.assertEqual("REJECT", result.verdict)
+
+
+class GraderRobustnessGoldenTests(unittest.TestCase):
+    def test_partial_golden_score_is_critical_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/check_programmatic.py").write_text("# checker\n")
+            (root / "solution").mkdir()
+            (root / "solution/answer.json").write_text("{}\n")
+            (root / "task.toml").write_text(
+                '[metadata]\ntask_type = "code_generation"\n', encoding="utf-8"
+            )
+
+            def probe(*_args, output_dir: str, **_kwargs):
+                if output_dir in {"/tmp/qceval-empty", "/tmp/qceval-malformed"}:
+                    return 0, {"score": 0.0, "checks": {}}
+                return 0, {"score": 0.8, "checks": {}}
+
+            ctx = SimpleNamespace(task=TaskBundle(root))
+            with (
+                mock.patch.object(execution, "_image", return_value="image"),
+                mock.patch.object(execution, "_run_grader_probe", side_effect=probe),
+            ):
+                result = execution.grader_robustness(ctx)
+
+        checks = {item.name: item for item in result.checks}
+        self.assertTrue(checks["check_programmatic_score_normalized"].passed)
+        self.assertFalse(checks["check_programmatic_golden_full_credit"].passed)
+        self.assertEqual("critical", checks["check_programmatic_golden_full_credit"].severity)
+        self.assertEqual("REJECT", result.verdict)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

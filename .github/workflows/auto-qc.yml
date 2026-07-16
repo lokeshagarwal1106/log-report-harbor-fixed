@@ -9,7 +9,6 @@ on:
     paths:
       - 'tasks/**'
       - '!tasks/_template/**'
-      - '!tasks/**/eval/**'
   workflow_dispatch:
     inputs:
       task_path:
@@ -31,6 +30,130 @@ env:
   QCEVAL_LLM_FALLBACK: claude-sonnet-5
 
 jobs:
+  # workflow_run.head_sha is the default-branch SHA for pull_request_target
+  # runs.  Persist the immutable PR context from this trusted event so every
+  # downstream workflow can prove which revision Auto QC actually evaluated.
+  pr-context:
+    name: Record immutable PR context
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Mark this exact PR head as awaiting aggregate QC
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          EXISTING=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context=="QC Aggregate")][0] | {state,target_url}' \
+            2>/dev/null || true)
+          EXISTING_STATE=$(echo "$EXISTING" | jq -r '.state // empty' 2>/dev/null || true)
+          EXISTING_URL=$(echo "$EXISTING" | jq -r '.target_url // empty' 2>/dev/null || true)
+          EXISTING_RUN_ID=$(echo "$EXISTING_URL" | sed -n 's#.*/runs/\([0-9][0-9]*\).*#\1#p')
+          if [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -gt "$RUN_ID" ]; then
+            echo "newer run $EXISTING_RUN_ID already owns QC Aggregate; not downgrading it"
+            exit 0
+          fi
+          if { [ "$EXISTING_STATE" = "success" ] || [ "$EXISTING_STATE" = "failure" ] || [ "$EXISTING_STATE" = "error" ]; } \
+             && [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -ge "$RUN_ID" ]; then
+            echo "terminal status from this/newer run already exists"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="pending" \
+            -f context="QC Aggregate" \
+            -f description="Auto QC is evaluating this revision" \
+            -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            > /dev/null
+
+      - name: Write trusted pr-context.json
+        env:
+          PR_NUM: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUM" =~ ^[1-9][0-9]*$ ]]
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          mkdir -p /tmp/pr-context
+          jq -n \
+            --arg pr "$PR_NUM" \
+            --arg ref "$HEAD_REF" \
+            --arg sha "$HEAD_SHA" \
+            --arg head_repo "$HEAD_REPO" \
+            --arg base_sha "$BASE_SHA" \
+            --arg base_repo "$BASE_REPO" \
+            --arg run "${{ github.run_id }}" \
+            '{pr_number: $pr, head_ref: $ref, head_sha: $sha,
+              head_repository: $head_repo, base_sha: $base_sha,
+              base_repository: $base_repo, source_run_id: $run,
+              is_fork: ($head_repo != $base_repo)}' \
+            > /tmp/pr-context/pr-context.json
+
+      - name: Upload immutable PR context
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-context
+          path: /tmp/pr-context/pr-context.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Fail the exact PR-head status if context publication failed
+        if: (failure() || cancelled()) && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+          EXISTING_URL=$(gh api "repos/$REPO/commits/$HEAD_SHA/status" \
+            --jq '[.statuses[] | select(.context=="QC Aggregate")][0].target_url // empty' \
+            2>/dev/null || true)
+          EXISTING_RUN_ID=$(echo "$EXISTING_URL" | sed -n 's#.*/runs/\([0-9][0-9]*\).*#\1#p')
+          if [ -n "$EXISTING_RUN_ID" ] && [ "$EXISTING_RUN_ID" -gt "$RUN_ID" ]; then
+            echo "newer run $EXISTING_RUN_ID already owns QC Aggregate; not overwriting it"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="failure" \
+            -f context="QC Aggregate" \
+            -f description="Auto QC could not publish immutable PR context" \
+            -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            > /dev/null
+
+  fork-guard:
+    name: Reject untrusted fork execution
+    if: github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish terminal unsupported-fork status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state="failure" \
+            -f context="QC Aggregate" \
+            -f description="QC cannot execute untrusted fork code with privileged credentials" \
+            -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            > /dev/null
+
   # A qc-override was granted for a SPECIFIC state of the task. If a push changes
   # task files (excluding the eval cells the pipeline commits back), the overridden
   # verdict no longer describes what is in the PR — clear the label so the reviewer
@@ -41,6 +164,7 @@ jobs:
     if: github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
     runs-on: blacksmith-2vcpu-ubuntu-2404
     permissions:
+      contents: read
       pull-requests: write
     steps:
       - name: Clear qc-override when this push changed task files
@@ -61,6 +185,7 @@ jobs:
           echo "cleared qc-override (changed: $(echo "$CHANGED" | head -3 | tr '\n' ' '))"
 
   detect-task:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: blacksmith-2vcpu-ubuntu-2404
     outputs:
       task: ${{ steps.find.outputs.task }}
@@ -72,17 +197,34 @@ jobs:
           fetch-depth: 0
       - name: Select the primary changed task
         id: find
+        env:
+          MANUAL_TASK: ${{ github.event.inputs.task_path }}
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TASK="${{ github.event.inputs.task_path }}"
+            if [[ "$MANUAL_TASK" =~ ^tasks/[A-Za-z0-9._-]+$ ]] \
+               && [ "$MANUAL_TASK" != "tasks/_template" ] \
+               && [ -d "$MANUAL_TASK" ]; then
+              TASK="$MANUAL_TASK"
+            else
+              echo "::error::task_path must name one existing tasks/<task> directory"
+              echo "has_task=false" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
           else
             BASE="${{ github.event.pull_request.base.sha }}"
             HEAD="${{ github.event.pull_request.head.sha }}"
             git fetch --no-tags origin "$BASE" || true
-            TASK=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" \
+            TASKS=$(git diff --name-only --diff-filter=ACMRT "$BASE...$HEAD" \
               | grep '^tasks/' | grep -v '^tasks/_template/' \
-              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u | head -1 || true)
+              | sed 's|^\(tasks/[^/]*\)/.*|\1|' | sort -u || true)
+            COUNT=$(printf '%s\n' "$TASKS" | sed '/^$/d' | wc -l | tr -d ' ')
+            if [ "$COUNT" -gt 1 ]; then
+              echo "::error::one task per PR is required; changed tasks: $(echo "$TASKS" | tr '\n' ' ')"
+              echo "has_task=false" >> "$GITHUB_OUTPUT"
+              exit 1
+            fi
+            TASK=$(printf '%s\n' "$TASKS" | head -1)
           fi
           if [ -n "$TASK" ]; then
             echo "task=$TASK" >> "$GITHUB_OUTPUT"
@@ -94,7 +236,7 @@ jobs:
 
   static:
     needs: detect-task
-    if: needs.detect-task.outputs.has_task == 'true'
+    if: needs.detect-task.outputs.has_task == 'true' && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: blacksmith-2vcpu-ubuntu-2404
     continue-on-error: true
     steps:
@@ -121,7 +263,7 @@ jobs:
 
   llm:
     needs: detect-task
-    if: needs.detect-task.outputs.has_task == 'true'
+    if: needs.detect-task.outputs.has_task == 'true' && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: blacksmith-2vcpu-ubuntu-2404
     continue-on-error: true
     steps:
@@ -159,7 +301,7 @@ jobs:
 
   docker:
     needs: detect-task
-    if: needs.detect-task.outputs.has_task == 'true'
+    if: needs.detect-task.outputs.has_task == 'true' && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: blacksmith-2vcpu-ubuntu-2404
     continue-on-error: true
     steps:
@@ -198,14 +340,17 @@ jobs:
         with: { name: qceval-docker, path: /tmp/docker.json }
 
   report:
-    needs: [detect-task, static, llm, docker]
-    if: always() && needs.detect-task.outputs.has_task == 'true'
+    needs: [pr-context, detect-task, static, llm, docker]
+    if: always() && needs.detect-task.outputs.has_task == 'true' && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
         with: { ref: '${{ github.event.pull_request.head.sha || github.sha }}' }
       - uses: actions/download-artifact@v4
-        with: { path: /tmp/qc, pattern: 'qceval-*', merge-multiple: true }
+        with:
+          path: ${{ runner.temp }}/qceval-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: 'qceval-*'
+          merge-multiple: true
       - name: Gate on blocking verdicts
         # The sticky PR comment is owned by qc-aggregate.yml (it re-renders after each
         # downstream stage); this job only writes the run summary and gates the chain.
@@ -213,17 +358,13 @@ jobs:
         # instead of silently dropping out of the aggregation.
         env:
           TASK: ${{ needs.detect-task.outputs.task }}
+          QC_DIR: ${{ runner.temp }}/qceval-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/qceval/render_report.py /tmp/qc "$TASK" \
+          python3 .github/scripts/qceval/render_report.py "$QC_DIR" "$TASK" \
             --head-sha "${{ github.event.pull_request.head.sha || github.sha }}" \
-            --pending eval,rubric --expect static,llm,docker > /tmp/summary.md
+            --pending eval --expect static,llm,docker > /tmp/summary.md
           cat /tmp/summary.md >> "$GITHUB_STEP_SUMMARY"
-          WORST=$(sed -n 's/^<!-- worst:\(.*\) -->$/\1/p' /tmp/summary.md)
-          if [ -z "$WORST" ]; then
-            echo "::error::renderer produced no verdict marker"; exit 1
-          fi
-          # blocking failures gate the PR; NEEDS_REVIEW is advisory
-          if [ "$WORST" = "REJECT" ] || [ "$WORST" = "ERROR" ]; then
-            echo "::error::qceval QC found blocking issues ($WORST)"; exit 1
-          fi
+          # Exactly one recognized canonical verdict is required. APPROVE and
+          # NEEDS_REVIEW pass; REJECT, ERROR, missing, duplicate, and unknown fail.
+          python3 .github/scripts/qceval/render_report.py --check-gate /tmp/summary.md

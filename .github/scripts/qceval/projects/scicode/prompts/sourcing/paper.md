@@ -2,6 +2,11 @@ You are screening a source PAPER for suitability as an Agentic SciCode task anch
 the instruction, readme, the data inventory, and the source paper(s) themselves, attached as
 documents (a `skipped_documents` note lists any PDF the attachment caps dropped).
 
+`<evaluation_date>` is the sole current-date reference for this review. Compare every
+document date to it, not to your training cutoff or an inferred present date. A paper dated
+on or before `<evaluation_date>` is not future-dated; only a date after it may be described
+as future-dated.
+
 A suitable paper:
 - is recent. Single-paper: the paper is published (or first submitted) after 2025-08-31.
   Multi-paper: the PRIMARY anchor -- the one whose method or result the task reproduces --

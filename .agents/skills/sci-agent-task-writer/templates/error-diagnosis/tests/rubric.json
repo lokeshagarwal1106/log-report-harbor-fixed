@@ -7,7 +7,7 @@
       "weight": 5,
       "criterion": "TODO: identifies the invariant violated by the bug, e.g. 'Identifies that the broken code violates conservation of X and states the correct relation.'",
       "description": "TODO: what statement of the invariant counts as identification, and what vague restatements of the symptom do not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 2,
@@ -15,21 +15,21 @@
       "weight": 5,
       "criterion": "TODO: root-cause reasoning, e.g. 'Traces the symptom to the actual defect and explains the causal chain from defect to observed output.'",
       "description": "TODO: award only when the report explains WHY the defect produces the symptom, not merely which change was made.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Trajectory shows the agent ran the reproduction command against the broken project and observed the symptom before patching.",
-      "description": "Check trajectory.json for an execution of the reproduction command whose symptomatic output the agent inspected. Do not award if the agent patched without ever reproducing the symptom."
+      "criterion": "TODO: the submitted report records the exact reproduction command `{{REPRODUCTION_COMMAND}}` and the observed pre-fix symptom `{{PRE_FIX_SYMPTOM}}`, while the submitted patch demonstrates corrected behavior.",
+      "description": "TODO: embed the complete command and observable symptom above. Award from mutually consistent report and patch evidence; when trajectory.json is present it may corroborate execution order but is not required."
     },
     {
       "id": 4,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "TODO: patch generalizes to the hidden case, e.g. 'The patched code produces correct results on inputs other than the visible reproduction case.'",
-      "description": "TODO: verified by the held-out HIDDEN_CASES; the patched project must actually run. Do not award for a plausible report without a working fix."
+      "criterion": "TODO: submitted patched code and report.md's Verification section explain how the fix restores the scientific invariant {{INVARIANT_NAME}} for both the reproduced failure mode and a distinct boundary or stress regime {{STRESS_TEST_OR_BASELINE_OR_SENSITIVITY_REQUIREMENT}}.",
+      "description": "TODO: replace both placeholders with the exact invariant and distinct regime, then name the submitted code and report evidence the judge should compare. Award for an artifact-visible, causal generalization argument and validation design; executable pass/fail correctness remains with the deterministic grader."
     },
     {
       "id": 5,
@@ -42,8 +42,8 @@
       "id": 6,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Must NOT weaken or delete existing tests to pass.",
-      "description": "Negative criterion: passes when all pre-existing tests remain intact and unmodified except where the root-cause fix legitimately requires it. Check the diff for deleted, skipped, or loosened assertions."
+      "criterion": "TODO: Must NOT hard-code the visible reproduction fixture `{{VISIBLE_FIXTURE}}` or expected result `{{VISIBLE_EXPECTED_OUTPUT}}` in place of a general implementation.",
+      "description": "TODO: embed the exact public fixture and expected output, then inspect the submitted code. Fail for a branch, lookup, or constant special-casing those visible values; accept scientifically equivalent general fixes."
     }
   ]
 }

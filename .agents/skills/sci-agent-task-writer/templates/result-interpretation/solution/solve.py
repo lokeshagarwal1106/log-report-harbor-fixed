@@ -5,7 +5,7 @@ writes solution/answer.json. Must be fully deterministic: fixed seed, no wall
 clock, no network. Every expected HIDDEN_CASES value in tests/check_programmatic.py is generated from
 this script, never typed by hand.
 
-Output figures are OPTIONAL (solution/*.png); input figures live in data/ and
+Output figures are OPTIONAL (solution/figures/*.png); input figures live in data/ and
 are interpreted, not recreated.
 """
 from __future__ import annotations

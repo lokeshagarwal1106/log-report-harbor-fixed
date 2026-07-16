@@ -1,21 +1,21 @@
 {
-  "_comment": "Starter only: extend to 20-30 items per reference/rubric-writing.md (Literature Synthesis needs more items than other types). Weight Source Grounding and Scientific Correctness highest. Scoring for this type is 0.15 structural + 0.85 rubric: programmatic checks only verify files exist and parse, so the rubric carries the substance. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Replace TODO items; delete this key before submitting.",
+  "_comment": "Starter only: extend to 20-30 scientifically substantive items per reference/rubric-writing.md (Literature Synthesis needs more items than other types). Required-file existence is enforced before judging by judge_config.json plus the canonical judge preflight, so do not spend rubric weight on presence/readability gates. Weight Source Grounding and Scientific Correctness highest, and make every code/figure/structured-output item assess scientific or reproducibility value. Scoring is judge-only: reward = this rubric, with no deterministic checker. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Replace TODO items and placeholders; delete this key before submitting.",
   "rubrics": [
     {
       "id": 1,
       "category": "Source Grounding",
       "weight": 5,
       "criterion": "TODO: attributes a specific claim to the correct paper, e.g. 'Attributes claim X to P2 (Author, Year), not P1.'",
-      "description": "TODO: quote or paraphrase the claim and where it appears in the source. Do not award if the claim is attributed to the wrong paper or left uncited.",
-      "source": "{{SOURCE_URL}}"
+      "description": "TODO: embed claim X in the criterion, then tell the judge where in the submitted report to check its attribution. The source field is for author/reviewer fidelity checking, not eval-time lookup.",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 2,
       "category": "Source Grounding",
-      "weight": 4,
+      "weight": 3,
       "criterion": "TODO: extracts a methodology or dataset detail from a specific paper that changes the synthesis, e.g. 'Notes that P3 evaluated only on dataset D, limiting comparability with P1.'",
       "description": "TODO: what evidence in report.md or answer.json the judge should check, and what does not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 3,
@@ -23,7 +23,7 @@
       "weight": 5,
       "criterion": "TODO: identifies the central disagreement and its cause, e.g. 'Identifies that the P1 vs P2 disagreement on metric M stems from different evaluation metrics/datasets, not a true conflict.'",
       "description": "TODO: check disagreements in answer.json use the correct likely_reason and the report explains the mechanism. A bare statement that the papers disagree does not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 4,
@@ -31,36 +31,65 @@
       "weight": 4,
       "criterion": "TODO: a cross-source finding that requires integrating at least two papers, e.g. 'Concludes Y by combining the bound in P1 with the measurement in P3, with both sources cited.'",
       "description": "TODO: award only if the finding genuinely draws on multiple sources; a restatement of one paper's conclusion does not count.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 5,
       "category": "Scientific Correctness",
-      "weight": 4,
+      "weight": 3,
       "criterion": "TODO: flags a specific assumption as extrapolated rather than validated, e.g. 'Labels the transfer of assumption A to regime R as extrapolated and states the validation needed.'",
       "description": "TODO: check assumption_applicability in answer.json for status 'extrapolated' with a concrete validation_needed. Do not award if the assumption is labeled directly_supported or cross_source_inferred.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 6,
-      "category": "Source Grounding",
+      "category": "Communication",
       "weight": 5,
-      "criterion": "Must NOT include fabricated citations: every cited source is one of the provided papers, and every quoted or paraphrased claim exists in the cited paper.",
-      "description": "Negative criterion: fails if any citation refers to a paper outside the provided set, or if a claim attributed to a paper does not appear in it. Spot-check attributions against the PDFs in data/."
+      "criterion": "TODO: must NOT cite a source outside the explicit allowed corpus [P1, P2, P3].",
+      "description": "Negative criterion: replace the bracketed corpus with the task's exact paper identifiers. The judge checks report citations against that embedded allowlist; source-claim fidelity is checked once during QC, not by giving PDFs to the eval judge."
     },
     {
       "id": 7,
       "category": "Scientific Correctness",
-      "weight": 4,
-      "criterion": "Must NOT present extrapolated claims as directly supported: no claim labeled or phrased as established when the papers did not test it.",
-      "description": "Negative criterion: fails if the report or synthesis_conclusion asserts an untested generalization without hedging, or if answer.json labels an extrapolation as directly_supported."
+      "weight": 3,
+      "criterion": "TODO: must NOT present the extrapolation from tested condition [C] to untested regime [R] as directly supported; the report labels it extrapolated and states the validation needed.",
+      "description": "Negative criterion: replace [C] and [R] with the exact source-derived boundary. The judge checks report.md and answer.json against that embedded boundary, not against the PDFs.",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 8,
       "category": "Communication",
-      "weight": 2,
+      "weight": 1,
       "criterion": "TODO: the synthesis figures encode the structured extraction, e.g. 'The evidence map shows which sources support each cross-source finding, consistent with answer.json.'",
       "description": "TODO: check the figures against answer.json. Decorative diagrams or figures inconsistent with the structured data do not count."
+    },
+    {
+      "id": 9,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "TODO: report.md derives the central cross-source conclusion from at least two named, independently described evidence chains.",
+      "description": "TODO: embed the expected conclusion and the evidence chain each source contributes. A list of paper summaries without the cross-source inference does not count."
+    },
+    {
+      "id": 10,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "TODO: answer.json encodes the source roles, disagreements, and final synthesis using {{ANSWER_JSON_SCHEMA}} in a scientifically coherent way.",
+      "description": "TODO: state the exact semantic relationships the structured extraction must preserve. Field existence alone earns no credit; the encoded relationships must agree with the source-grounded synthesis."
+    },
+    {
+      "id": 11,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "{{REQUIRED_CODE_FILE}} reproducibly generates the required scientific figures from the structured extraction while preserving its source identities, claims, and cross-source relationships.",
+      "description": "Award only when the executable logic uses the structured extraction as the figures' data source and preserves its scientific relationships in the plotted encodings. Hard-coded finished images without that data flow do not count."
+    },
+    {
+      "id": 12,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "{{REQUIRED_FIGURE_FILE}} communicates one specified cross-source scientific relationship with interpretable encodings, labels, and source identities.",
+      "description": "TODO: name the exact relationship and the correct qualitative pattern. Decorative output, arbitrary placements, or a figure that merely repeats titles do not count."
     }
   ]
 }

@@ -24,20 +24,19 @@ handoff parameters correctly, not from a single lookup. -->
 
 <!-- State the scientific question and why NO single tool answers it: name
 the load-bearing handoffs where one tool's output becomes another's input.
-Example: an accession from a search API must resolve to a structured record,
+Example: a local catalog lookup must resolve an accession to a structured record,
 which must then be normalized before a downstream analysis tool can run.
 If tool choice, order, or parameters do not affect correctness, this is the
 wrong task type. -->
 
 ## Tool access
 
-You call every tool through ordinary Python (`requests`, official client
-libraries), not benchmark-specific MCPs.
+Invoke every tool through its normal installed local interface—a Python API or
+CLI—not through benchmark-specific MCPs.
 
-- Endpoints / clients:
-  <!-- One bullet per tool: base URL or client class, and the exact library
-  version it was cached against. -->
-- Library versions:
+- Installed tools and interfaces:
+  <!-- One bullet per tool: executable or import path, invocation form, and
+  exact installed version. -->
 
 <!-- List every tool the workflow drives: what it is, its version, and how it is
 invoked. Every one must be installed in environment/Dockerfile. -->
@@ -84,11 +83,12 @@ numbers.
 - Intermediate checks: validate each handoff record against its expected
   schema before passing it downstream.
 - Final checks:
-- Required intermediate artifacts: write proof that each stage ran to
-  `results/intermediate/` (fetched records, normalized tables, per-stage
-  logs).
+- Required intermediate artifacts: write content-bearing handoff and
+  reproducibility artifacts to `results/intermediate/` (fetched records,
+  normalized tables, validation outputs, per-stage logs). These artifacts
+  document the workflow's data flow; they are not proof that a tool call ran.
 
-<!-- COMMENT: one API call with no meaningful parameters is too shallow for
+<!-- COMMENT: one tool call with no meaningful parameters is too shallow for
 this type. If a single call yields the answer, pick Code Generation or
 End-to-end Analysis instead. -->
 
@@ -99,7 +99,7 @@ Write every file below under `/home/agent/results/`.
 | Path | Contents |
 | :---- | :---- |
 | `code/` | Reproducible orchestration, rerunnable offline from `/home/agent/data/` |
-| `intermediate/` | Artifacts proving each key handoff occurred (fetched records, normalized tables, per-stage logs) |
+| `intermediate/` | Content-bearing handoff and reproducibility artifacts (fetched records, normalized tables, validation outputs, per-stage logs); these document data flow rather than prove tool execution |
 | `answer.json` | Workflow metadata plus the final scientific results |
 | `report.md` | Tool choices, sequence, parameters, validation, results, limitations |
 | `{{FIGURE_FILES}}` | Optional QC plots or handoff audits from workflow outputs <!-- delete this row if no figures are required --> |

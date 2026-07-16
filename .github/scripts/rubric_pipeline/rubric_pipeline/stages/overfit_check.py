@@ -47,7 +47,6 @@ def _build_cached_prefix(task_dir: Path) -> str:
         task_dir,
         include_solution_code=True,
         include_verifier=False,           # already injected separately below
-        include_structural_check=False,
         include_browsing_sources=False,
     )
     return (PROMPT_TMPL

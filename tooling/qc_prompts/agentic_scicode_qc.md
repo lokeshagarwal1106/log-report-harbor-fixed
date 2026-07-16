@@ -16,7 +16,7 @@ Each task contains these deliverables that MUST align:
 | environment/Dockerfile      | Docker image the agent runs inside.                                                           | Yes                                                                                                                      |
 | data/                       | Input data files visible to the agent.                                                        | Conditional — required when the task has input data                                                                      |
 | tests/check_programmatic.py | Deterministic numerical checks (30% of final score when applicable).                          | Conditional — required when solution requires code                                                                       |
-| tests/check_structural.py   | File existence / format / schema gates.                                                     | Yes                                                                                                                      |
+| tests/check_structural.py   | Retired. File/format shape is a rubric criterion for every type; no task ships this file.    | No — removed                                                                                                             |
 | tests/llm_judge.py          | Invokes Claude Sonnet on rubric.json (70% of final score when using code validators as well). | Yes                                                                                                                      |
 | tests/rubric.json           | Rubric items in JSON                                                                          | Yes                                                                                                                      |
 | tests/test.sh               | Orchestrator that writes final reward.txt.                                                    | Yes                                                                                                                      |
@@ -56,7 +56,6 @@ Before reviewing content, verify all required files and directories exist. If an
 │   └── ...
 └── tests/
     ├── check_programmatic.py # Optional. Needed when the solution requires code
-    ├── check_structural.py   # Required
     ├── llm_judge.py          # Required
     ├── rubric.json           # Required
     └── test.sh               # Required
@@ -72,7 +71,6 @@ Before reviewing content, verify all required files and directories exist. If an
 - [ ] `solution/solve.sh` exists and is a valid Bash script.
 - [ ] `environment/Dockerfile` exists and is non-empty.
 - [ ] `tests/rubric.json` exists and contains at least one rubric entry.
-- [ ] `tests/check_structural.py` exists and is a valid Python script.
 - [ ] `tests/llm_judge.py` exists and is a valid Python script.
 - [ ] `tests/test.sh` exists and is a valid Bash script.
 
@@ -564,7 +562,6 @@ Your output must be valid JSON with this structure:
         "solve_sh_exists": true,
         "dockerfile_exists": true,
         "rubric_json_exists": true,
-        "check_structural_exists": true,
         "llm_judge_exists": true,
         "test_sh_exists": true
       }

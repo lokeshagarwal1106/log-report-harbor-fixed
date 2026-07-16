@@ -6,7 +6,9 @@ validator and renders its checks in the QC report.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -73,6 +75,59 @@ def _prompt(ctx: Context, *candidates: str) -> str | None:
     return None
 
 
+_MAX_PROGRAMMATIC_CHECKER_BYTES = 128_000
+
+
+def _checker_for_llm(task) -> str | None:
+    """Return the complete bespoke checker, or an explicit unavailable marker.
+
+    tasktype_verifier rejects an oversized checker. instruction_quality still needs to
+    know that enforcement evidence was unavailable rather than silently reviewing a prefix.
+    """
+    paths = task.files("tests/check_programmatic.py")
+    if not paths:
+        return None
+    checker = paths[0]
+    size = checker.stat().st_size
+    if size > _MAX_PROGRAMMATIC_CHECKER_BYTES:
+        return (
+            f"(unavailable: tests/check_programmatic.py is {size} bytes; full-review "
+            f"limit is {_MAX_PROGRAMMATIC_CHECKER_BYTES})"
+        )
+    try:
+        return checker.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError) as exc:
+        return (
+            "(unavailable: tests/check_programmatic.py could not be read as complete "
+            f"UTF-8 text: {type(exc).__name__})"
+        )
+
+
+def _evaluation_date_utc() -> str:
+    """One explicit clock value for every source-policy judge call in this run.
+
+    QCEVAL_EVALUATION_DATE can pin a run to an event timestamp; otherwise CI and local
+    runs use the current UTC date. All samples within one invocation receive the same
+    resolved value. An explicit malformed value is a configuration error, not something
+    a judge should silently guess around.
+    """
+    raw = os.environ.get("QCEVAL_EVALUATION_DATE", "").strip()
+    if not raw:
+        return dt.datetime.now(dt.timezone.utc).date().isoformat()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            return dt.date.fromisoformat(raw).isoformat()
+        parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise ValueError("timestamp has no UTC offset")
+        return parsed.astimezone(dt.timezone.utc).date().isoformat()
+    except ValueError as exc:
+        raise ValueError(
+            "QCEVAL_EVALUATION_DATE must be YYYY-MM-DD or an ISO-8601 timestamp "
+            "with a UTC offset"
+        ) from exc
+
+
 # The full instruction-QC rubric (19 SC dimensions) lives in prompts/instruction/default.md.
 # Critical here is a conservative blocking core: the rest score and surface as advisory
 # (the old standalone instruction-QC was advisory-only). figure_vs_image is excluded
@@ -87,7 +142,7 @@ _INSTRUCTION_DIMS = [
 ]
 _INSTRUCTION_CRITICAL = {
     "scientific_framing", "deliverable_specifications", "execution_feasibility",
-    "internal_consistency", "scope_vs_requirements",
+    "prompt_grader_alignment", "internal_consistency", "scope_vs_requirements",
 }
 
 
@@ -95,7 +150,8 @@ _INSTRUCTION_CRITICAL = {
 def instruction_quality(ctx: Context) -> LayerResult:
     """Full instruction QC: the 19-dimension SciCode rubric (data alignment, framing,
     deliverable contract, leakage, determinism, consistency, scope, novelty, ...),
-    grounded in instruction.md + task.toml + README.md + the data inventory + the rubric.
+    grounded in instruction.md + complete attached agent-visible text + task.toml + README.md
+    + the checker + the rubric.
 
     The rubric is here for SC12 (no_information_leakage), whose test was circular without
     it. SC12 exempts "a method the task PRESCRIBES" and says to flag only a mechanism the
@@ -117,15 +173,18 @@ def instruction_quality(ctx: Context) -> LayerResult:
             "task_toml": ctx.task.toml_text,
             "readme": ctx.task.text("README.md"),
             "data_inventory": ctx.task.data_inventory(),
+            "agent_visible_files": ctx.task.agent_visible_text_files(),
+            "check_programmatic": _checker_for_llm(ctx.task),
             "rubric": ctx.task.rubric,
         },
         dimensions=_INSTRUCTION_DIMS,
         critical=_INSTRUCTION_CRITICAL,
         pass_at=7,
+        text_limits={"check_programmatic": _MAX_PROGRAMMATIC_CHECKER_BYTES},
     )
 
 
-# ---- real-source content for the sourcing/novelty judges ------------------ #
+# ---- real-source content for reviewer/novelty judges --------------------- #
 
 # Every paper-reading judge asks a PER-SOURCE question -- does THIS paper say what the
 # criterion claims / is THIS paper in policy / does THIS paper carry the method the task
@@ -150,6 +209,8 @@ def _per_paper_judge(ctx: Context, *, prompt: str, targets: dict, dimensions: li
     if not pdfs:
         return skip("no source PDFs shipped")
     items: list[CheckResult] = []
+    child_errors: list[str] = []
+    skipped: list[str] = []
     for p in pdfs:
         doc = {"name": p.name, "media_type": "application/pdf", "data": p.read_bytes()}
         try:
@@ -165,10 +226,23 @@ def _per_paper_judge(ctx: Context, *, prompt: str, targets: dict, dimensions: li
                     "attachments are base64-encoded, so ~24 MB of raw PDF), or verify this "
                     "paper by hand"))
             continue
+        if res.verdict == "ERROR":
+            child_errors.append(f"{p.name}: {res.error or res.notes or 'judge error'}")
+        elif res.verdict == "SKIPPED":
+            skipped.append(f"{p.name}: {res.notes or 'judge skipped'}")
         for c in res.checks:
             items.append(CheckResult(name=f"{c.name}[{p.name}]", passed=c.passed,
                                      severity=c.severity, detail=c.detail, fix=c.fix,
                                      findings=c.findings))
+    if child_errors or (skipped and items):
+        reasons = child_errors + (["incomplete: " + "; ".join(skipped)] if skipped else [])
+        return LayerResult(
+            verdict="ERROR", checks=items,
+            error="one or more per-paper judgments were incomplete: " + "; ".join(reasons),
+            notes=f"{len(pdfs)} paper(s), one judge call each",
+        )
+    if skipped and not items:
+        return skip("all per-paper judgments skipped: " + "; ".join(skipped))
     return checks(items, notes=f"{len(pdfs)} paper(s), one judge call each")
 
 
@@ -247,13 +321,17 @@ def _document_rejected(exc: DocumentRejectedError) -> LayerResult:
     )])
 
 
-@layer(phase="llm", blocking=False)
+# Deliberately NOT registered with @layer. Source suitability is a reviewer-owned
+# decision: several policy values (including repository popularity and recency) are
+# preferences, and the automated judge cannot establish much of the required metadata
+# from the task bundle. Keep this callable helper and its prompts for an explicit review,
+# but do not schedule it in Auto QC or let it emit task findings.
 def source_suitability(ctx: Context) -> LayerResult:
-    """The source (paper/dataset/repo/expert) is suitable and in policy, judged from the REAL
-    source content: any shipped PDFs are attached provider-natively; github/dataset/expert add
-    text excerpts of the actual source.
+    """Reviewer-only source screening for paper/dataset/repo/expert anchors, judged from
+    real source content. Shipped PDFs are attached provider-natively; GitHub, dataset, and
+    expert sources add excerpts of the actual source.
 
-    ADVISORY, not blocking. The sourcing policy is four factual predicates (paper after
+    This is not an Auto QC layer. The sourcing policy is four factual predicates (paper after
     2025-08-31; dataset from 2020+; repo maintained; synthetic grounded and documented), and
     three of the four turn on facts that are not in anything we hand the judge: the dataset's
     publication year, a competition's close date, and the repo's star count / last release are
@@ -262,7 +340,8 @@ def source_suitability(ctx: Context) -> LayerResult:
     from the attached PDFs) and flags the rest for the reviewer, who can look it up in seconds.
     It no longer REJECTs.
 
-    Runs for ALL task types, but the ANCHOR decides which judge sees what. A paper-anchored
+    When invoked by a reviewer, it supports all task types, but the ANCHOR decides which judge
+    sees what. A paper-anchored
     task is judged one call per shipped PDF. A dataset/repo/expert task is judged from its own
     source (the repo's live README, the data files' text) -- fanning out over PDFs would do
     nothing for it, because its anchor is not a paper. Papers such a task also ships are
@@ -283,6 +362,7 @@ def source_suitability(ctx: Context) -> LayerResult:
         "instruction": ctx.task.instruction,
         "readme": ctx.task.text("README.md"),
         "data_inventory": ctx.task.data_inventory(),
+        "evaluation_date": _evaluation_date_utc(),
     }
     dims = ["suitability", "novelty", "in_policy"]
     pdfs = ctx.task.files("environment/data/**/*.pdf")
@@ -300,11 +380,13 @@ def source_suitability(ctx: Context) -> LayerResult:
                                 critical=set(), pass_at=6)
 
     items: list[CheckResult] = []
+    child_results: list[LayerResult] = []
     if pdfs:
         recency = _prompt(ctx, "sourcing/paper_recency.md")
         if recency is not None:
             res = _per_paper_judge(ctx, prompt=recency, targets=targets,
-                                   dimensions=["in_policy"], critical=set(), pass_at=6)
+                                   dimensions=["in_policy"], critical=set(), pass_at=7)
+            child_results.append(res)
             items.extend(res.checks)
 
     targets.update(_source_text_excerpts(ctx, stype))
@@ -313,18 +395,34 @@ def source_suitability(ctx: Context) -> LayerResult:
                         dimensions=dims, critical=set(), pass_at=6)
     except DocumentRejectedError as exc:
         return _document_rejected(exc)
+    child_results.append(src)
     items.extend(src.checks)
+    errors = [result for result in child_results if result.verdict == "ERROR"]
+    skips = [result for result in child_results if result.verdict == "SKIPPED"]
+    if errors or (skips and items):
+        reasons = [result.error or result.notes or "child judge error" for result in errors]
+        reasons.extend(
+            "incomplete child: " + (result.notes or "judge skipped") for result in skips
+        )
+        return LayerResult(
+            verdict="ERROR", checks=items,
+            error="source judgment incomplete: " + "; ".join(reasons),
+            notes=f"{stype} anchor; {len(pdfs)} supporting paper(s) date-checked",
+        )
+    if skips and not items:
+        return skip("all source judgments skipped: "
+                    + "; ".join(result.notes or "judge skipped" for result in skips))
     return checks(items, notes=f"{stype} anchor; {len(pdfs)} supporting paper(s) date-checked")
 
 
-# Full verifier-QC rubric (10 dimensions, A-K with G handled by execution) in
+# Full verifier-QC rubric (11 dimensions, A-L with G handled by execution) in
 # prompts/verifier/default.md. Critical dimensions (<= pass_at-2 rejects;
-# pass_at-1 is borderline -> NEEDS_REVIEW) are A, J, and K.
+# pass_at-1 is borderline -> NEEDS_REVIEW) are A, D, J, K, and L.
 _VERIFIER_DIMS = [
     "A_coverage_of_required_outputs", "B_no_duplicate_checks", "C_tolerance_reasonableness",
     "D_critical_checks_load_bearing", "E_calibrated_to_complexity", "F_within_task_scope",
     "H_determinism", "I_discriminating_power", "J_anchored_to_real_schema",
-    "K_no_false_negatives",
+    "K_no_false_negatives", "L_score_normalized",
 ]
 # G_golden_solution_passes dropped — the oracle_bidirectional layer runs the golden
 # through the verifier and gates on reward, which is authoritative.
@@ -333,6 +431,10 @@ _VERIFIER_DIMS = [
 # judgments are score-noisy and the oracle already proves the golden passes).
 _VERIFIER_CRITICAL = {
     "A_coverage_of_required_outputs",
+    # D owns semantic score cliffs and other load-bearing gates. These cannot be decided
+    # by static source-pattern rules: the judge must trace the actual score path and show
+    # which independent earned credit is erased.
+    "D_critical_checks_load_bearing",
     "J_anchored_to_real_schema",
     # K is critical because a check that fails a CORRECT submission does not merely mislabel
     # a task -- it moves a model's reward, and the difficulty gate cannot tell "the model got
@@ -343,31 +445,75 @@ _VERIFIER_CRITICAL = {
     # and that harmful cannot be advisory. (Same argument that made no_output_grading critical
     # for rubrics: crisp, frequent, consequential.)
     "K_no_false_negatives",
+    # L is critical for the same reason: check_programmatic.py's emitted score is multiplied
+    # straight into the reward (the whole 0.30 programmatic weight since check_structural was
+    # retired), so a score that is not normalized to [0, 1] -- a raw pass count, an undivided
+    # weighted sum -- scales every eval reward without bound. A crisp, mechanical property
+    # read straight off the return value, and catastrophic when wrong. oracle_bidirectional /
+    # grader_robustness enforce it at runtime on the golden; this reads the code so the author
+    # gets told at authoring time and every code path is covered, not just the golden's.
+    "L_score_normalized",
 }
-
 
 @layer(phase="llm", blocking=True)
 def tasktype_verifier(ctx: Context) -> LayerResult:
-    """Full verifier QC: the 10-dimension rubric (coverage, tolerances, load-bearing
-    critical checks, scope, determinism, discriminating power, schema anchoring, and
-    false-negative safety), grounded in the tests + rubric + instruction + golden
-    material. Golden execution is checked separately by oracle_bidirectional."""
+    """Full verifier QC: deterministic-value/API coverage, tolerances, load-bearing
+    checks, scope, determinism, discriminating power, schema anchoring, false-negative
+    safety, and score normalization. Exact required-file, bounded-size, required-JSON,
+    and required-PNG validity belong to deterministic preflight; rubric QC owns only
+    substantive deliverable-content coverage. Golden execution is checked separately by
+    oracle_bidirectional."""
+    # The verifier QCs the numerical grader (coverage, tolerances, discrimination).
+    # literature_synthesis is the ONE judge-only type. A missing checker for every other
+    # type is itself a critical verifier-contract failure; skipping it made a phase-local
+    # QC run falsely green and relied on another layer happening to catch the omission.
+    if ctx.task.task_type == "literature_synthesis":
+        return skip("literature_synthesis is judge-only by contract")
+    checkers = ctx.task.files("tests/check_programmatic.py")
+    if not checkers:
+        return check(
+            "check_programmatic_present", False, critical=True,
+            detail=(f"task_type={ctx.task.task_type or 'unknown'} has no "
+                    "tests/check_programmatic.py"),
+            fix="non-literature tasks must ship tests/check_programmatic.py",
+        )
     prompt = _prompt(ctx, "verifier/default.md")
     if prompt is None:
-        return skip("no verifier prompt")
-    # The verifier judges the task-authored checkers (coverage, tolerances,
-    # discrimination), so it needs them whole (real check_programmatic.py is
-    # 25-45 KB); the old 8 KB cut left it judging a fragment. Skip llm_judge.py:
-    # it is the canonical byte-identical judge, not something this layer assesses.
-    tests = {p.name: p.read_text(encoding="utf-8", errors="ignore")[:50000]
-             for p in ctx.task.files("tests/*.py", "tests/*.sh")
-             if p.name != "llm_judge.py"}
+        return check(
+            "verifier_prompt_present", False, critical=True,
+            detail="projects/scicode/prompts/verifier/default.md is unavailable",
+            fix="restore the verifier QC prompt; non-literature verifier QC may not skip",
+        )
+    # Attach exactly the one bespoke grader this prompt reviews.  tests/ is a closed
+    # interface enforced by validate_task.py; reading a broad glob here previously let a
+    # retired check_structural.py (or canonical test.sh) influence a blocking verdict even
+    # though neither file participated in the programmatic score.
+    checker = checkers[0]
+    if checker.stat().st_size > _MAX_PROGRAMMATIC_CHECKER_BYTES:
+        return check(
+            "check_programmatic_fully_visible", False, critical=True,
+            detail=(f"tests/check_programmatic.py is {checker.stat().st_size} bytes; "
+                    f"the full-review limit is {_MAX_PROGRAMMATIC_CHECKER_BYTES}"),
+            fix="keep the self-contained checker at or below 128,000 bytes so QC can review it whole",
+        )
+    # This raw string is at most 128,000 bytes, hence at most 128,000 decoded
+    # characters: _assemble includes it whole and cannot hide a late K/L defect.
+    try:
+        tests = checker.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError) as exc:
+        return check(
+            "check_programmatic_fully_visible", False, critical=True,
+            detail=("tests/check_programmatic.py cannot be reviewed as complete UTF-8 "
+                    f"text: {type(exc).__name__}"),
+            fix="store tests/check_programmatic.py as readable UTF-8 source",
+        )
     return llm_judge(
         ctx,
         prompt=prompt,
         targets={
             "instruction": ctx.task.instruction,
             "task_toml": ctx.task.toml_text,
+            "agent_visible_files": ctx.task.agent_visible_text_files(),
             "golden_report": (ctx.task.text("solution/report.md") or "")[:60000] or None,
             "answer_json": ctx.task.text("solution/answer.json"),
             "tests": tests,
@@ -376,16 +522,18 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
         dimensions=_VERIFIER_DIMS,
         critical=_VERIFIER_CRITICAL,
         pass_at=7,
+        text_limits={"tests": _MAX_PROGRAMMATIC_CHECKER_BYTES},
     )
 
 
 # Static rubric-quality dimensions in prompts/rubric/default.md. These fold the
 # rubric-pipeline's pre-eval stages (destack, validity, graderability, dedup,
-# overfit_check) in as detect-and-flag QC checks. Critical (<= pass_at-2 rejects;
-# pass_at-1 -> NEEDS_REVIEW): golden_passes, deterministic_gradability.
+# overfit_check) in as detect-and-flag QC checks. Critical dimensions are listed in
+# _RUBRIC_QUALITY_CRITICAL below (<= pass_at-2 rejects; pass_at-1 -> NEEDS_REVIEW).
 _RUBRIC_QUALITY_DIMS = [
     "atomicity", "golden_passes", "deterministic_gradability",
     "no_redundant_criteria", "no_overfit_criteria", "no_output_grading",
+    "required_deliverable_coverage",
     "no_checker_duplication", "source_grounding_requires_the_source",
     "criteria_evidence_attached", "no_dead_deliverables",
 ]
@@ -395,6 +543,11 @@ _RUBRIC_QUALITY_CRITICAL = {
     "golden_passes",
     "deterministic_gradability",
     "no_output_grading",
+    # Deterministic preflight already owns exact file/JSON/size/PNG validity. This dimension
+    # instead blocks a scientifically meaningful deliverable whose content reaches neither
+    # a substantive rubric criterion nor a programmatic computation: such an artifact can
+    # be hollow while the submission retains credit.
+    "required_deliverable_coverage",
     # Source Grounding is defined as content the instruction DELIBERATELY WITHHOLDS
     # (reference/rubric-writing.md). A criterion satisfiable from the paper's title,
     # the instruction, or ordinary domain knowledge does not test retrieval at all --
@@ -437,14 +590,15 @@ def rubric_quality(ctx: Context) -> LayerResult:
     # rubric-internal; the verifier's B is checker-internal). llm_judge.py is
     # canonical engine code, not a task-authored checker, so it is not attached.
     checkers = {
-        name.removesuffix(".py"): (ctx.task.text(f"tests/{name}") or "")[:50000] or None
-        for name in ("check_programmatic.py", "check_structural.py")
+        name.removesuffix(".py"): (ctx.task.text(f"tests/{name}") or "") or None
+        for name in ("check_programmatic.py",)
     }
     return llm_judge(
         ctx,
         prompt=prompt,
         targets={
             "instruction": ctx.task.instruction,
+            "task_toml": ctx.task.toml_text,
             "rubric": ctx.task.rubric,
             "golden_report": (ctx.task.text("solution/report.md") or "")[:60000] or None,
             "answer_json": ctx.task.text("solution/answer.json"),

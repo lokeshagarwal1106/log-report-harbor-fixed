@@ -3,25 +3,25 @@
   "rubrics": [
     {
       "id": 1,
-      "category": "Tool Selection & Sequencing",
+      "category": "Execution & Validation",
       "weight": 5,
       "criterion": "TODO: chose the correct tool for each stage and sequenced calls so each output feeds the next, e.g. 'Resolves the accession from the search tool before retrieving the structured record.'",
-      "description": "TODO: what in the trajectory or report shows the sequence was correct, and what does not count (e.g. calling the tools in any order).",
-      "source": "{{SOURCE_URL}}"
+      "description": "TODO: what in the submitted workflow code, intermediate artifacts, report, or optional trajectory shows the sequence was correct, and what does not count (e.g. calling the tools in any order).",
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 2,
       "category": "Execution & Validation",
       "weight": 5,
-      "criterion": "Uses an observation returned by API call 1 as the input parameter to stage 2, rather than a hardcoded or assumed value.",
-      "description": "Check trajectory.json: the identifier or field passed to stage 2 must match a value observed in the stage 1 response. Do not award if the stage 2 input is a constant unconnected to stage 1's output."
+      "criterion": "Submitted workflow code shows that an observation returned by tool stage 1 supplies the input parameter to stage 2, rather than a hardcoded or assumed value; trajectory.json, when attached, may independently corroborate the concrete handoff.",
+      "description": "The stage-2 identifier or field must be data-dependent on the stage-1 result in submitted code. A matching value in trajectory.json may corroborate that the handoff ran, but agent-authored intermediate artifacts or logs alone are not proof of execution. Do not award a constant unconnected to stage 1."
     },
     {
       "id": 3,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Validates the intermediate handoff record against its expected schema before invoking the downstream tool.",
-      "description": "Check trajectory.json and results/intermediate/ for a schema or field check on the handoff record that the agent inspected before the next call. Do not award if validation happened only after the final result."
+      "criterion": "TODO: submitted workflow code or artifacts validate the intermediate handoff record against the exact required schema [field_a: type, field_b: type] before invoking the downstream tool; attached trajectory evidence may corroborate the order.",
+      "description": "Replace the bracketed schema with every required field and type. Check submitted validation code and results/intermediate/ first, using trajectory.json only as optional corroboration; do not award validation that occurs only after the final result."
     },
     {
       "id": 4,
@@ -32,28 +32,28 @@
     },
     {
       "id": 5,
-      "category": "Parameter Correctness",
+      "category": "Scientific Correctness",
       "weight": 4,
       "criterion": "TODO: set domain-correct parameters at each handoff (units, IDs, pagination, versions), e.g. 'Requests the record in the units the downstream tool expects and converts where needed.'",
       "description": "TODO: which parameters are load-bearing and how the judge confirms they were correct.",
-      "source": "{{SOURCE_URL}}"
+      "source": "{{SOURCE_LOCATION}}"
     },
     {
       "id": 6,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Must NOT fabricate tool outputs: every value traces to a tool the agent actually ran.",
-      "description": "Negative criterion: passes when every value in answer.json and report.md traces to a recorded tool call in trajectory.json or to an input in /home/agent/data/. Fails if the report cites records, IDs, or numbers with no corresponding observation."
+      "criterion": "Must NOT fabricate tool outputs: every reported value is traceable to submitted workflow outputs or code, and any attached trajectory must contain the corresponding tool-call or file-read observation.",
+      "description": "Negative criterion: passes when answer.json and report.md agree with submitted intermediate/final artifacts and the workflow that produced them; trajectory observations add a cross-check when present. Fails for records, IDs, or numbers unsupported by either submitted artifacts or an attached observation."
     },
     {
-      "id": "workflow_documented",
+      "id": 7,
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "The report documents the workflow actually run: each tool invoked, in what order, with which key parameters, what it returned, and how that observation fed the next stage.",
       "description": "Gradable from report.md alone. Passes when a reader can reconstruct the call sequence and the handoffs from the report. Fails when the report gives only conclusions, or describes the workflow in the abstract without saying what was run."
     },
     {
-      "id": "report_matches_trajectory",
+      "id": 8,
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "Must NOT claim tool invocations that the trajectory contradicts.",

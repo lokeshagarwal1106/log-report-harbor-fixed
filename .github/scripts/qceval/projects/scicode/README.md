@@ -8,10 +8,11 @@ manifest.toml   project values (layer_modules, 5 categories, 7 task types, one-s
                 tolerance 0.05, secret_files, target_models, eval_run_subdirs=[""])
 adapter.py      classify_source_type, mutate_solution (oracle broken direction)
 layers/         the project's QC checks (the engine runs these):
-                  static, llm_judges, execution, post, corpus, scicode_checks, tasktype
-                  (per-task-type contracts). Registered via layers/__init__.py.
-prompts/        instruction/default.md (19-dim rubric), verifier/default.md (10-dim rubric),
-                sourcing/<type>.md (4 sources), novelty.md
+                  static, llm_judges, execution, post, corpus, scicode_checks
+                  (including per-task-type contracts). Registered via layers/__init__.py.
+prompts/        instruction/default.md (19-dim rubric), verifier/default.md (11 dimensions,
+                A-L excluding G),
+                novelty.md, and reviewer-only sourcing/<type>.md prompts
 ```
 
 ## Running

@@ -39,12 +39,14 @@ tasks/<task_name>/
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
 │   ├── solve.py        required   patched reference behavior
+│   ├── solve.sh        required   canonical self-locating oracle runner
 │   ├── report.md       required   golden diagnosis report
 │   ├── answer.json     required   written by solve.py
-│   └── *.png           optional   diagnostic figures only when valuable
+│   ├── code/           required   patched project/diff declared in task.toml and Deliverables
+│   ├── validation/     optional   required and non-empty when named in Deliverables
+│   └── figures/*.png   optional   diagnostic figures only when valuable
 ├── tests/
 │   ├── check_programmatic.py  required   bespoke numeric checks vs golden values baked from solve.py; includes held-out HIDDEN_CASES
-│   ├── check_structural.py    required   bespoke file/shape checks (no science)
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
@@ -93,12 +95,11 @@ Error Diagnosis is one of the categories where programmatic checks can and shoul
 
 Programmatic checks should verify behavior:
 
-* required files exist and parse
 * the patched package imports or the patched pipeline runs
 * visible regression tests pass after the fix
 * the broken symptom is reproduced or documented when the task requires broken-state logs
 * held-out fixtures, held-out parameter settings, or alternate data cases pass
-* output artifacts match expected schemas, tolerances, or scientific invariants
+* output values satisfy expected tolerances or scientific invariants
 * the solution does not hard-code visible fixture paths or values
 * the solution does not disable tests or replace validation with placeholders
 
@@ -111,7 +112,12 @@ Programmatic checks should avoid brittle proxies:
 * public-fixture-only numerical checks
 * rewarding a clean upstream replacement when the task requires diagnosing an injected fork
 
-There are exceptions. If the task explicitly asks for a canonical diff file, report section order, or a required artifact name, structural checks can enforce that. But scientific correctness must come from running the patched workflow on public and held-out cases.
+There are exceptions. If the task explicitly asks for a canonical diff, the programmatic
+checker may compare that deterministic artifact. Authored layout belongs to the static task
+validator, and required runtime filenames and non-emptiness belong to deterministic judge
+preflight; neither deserves programmatic or rubric points. Scientific correctness must come from running the
+patched workflow on public and held-out cases, while the rubric assesses the scientific
+diagnosis, validation argument, and meaning of the submitted evidence.
 
 For this task type, a structural-only programmatic verifier is usually inadequate: it would reward agents that submit plausible reports while leaving the project broken. Conversely, an overfit verifier that checks one exact source line can unfairly reject equivalent correct fixes. The right target is behavior plus generalization.
 

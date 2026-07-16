@@ -27,9 +27,9 @@ attempt trajectory.
 
 If `tests/llm_judge.py` is present, inspect what final artifacts and process
 logs it actually sends to the judge. Do not create rubric criteria that require
-evidence the judge cannot see, unless that evidence is already enforced by
-`check_programmatic.py` or `check_structural.py` and the criterion evaluates
-the scientific explanation around it.
+evidence the judge cannot see. Attach every instruction-required artifact in
+`judge_config.json`; programmatic checks do not replace rubric coverage of
+required shape or scientific meaning.
 
 ## Required Output
 
@@ -89,9 +89,9 @@ Each adversarial item must:
 - Be binary and objectively gradable.
 - Avoid duplicating any of the existing 10 standard rubrics.
 - Avoid being a positive/negative rephrasing of an existing standard rubric.
-- Avoid exact deterministic checks already covered by programmatic or structural
-  tests unless judging scientific interpretation, validation behavior, or
-  communication around those values.
+- Avoid exact computable output checks already covered by `check_programmatic.py`
+  unless judging scientific interpretation, validation behavior, or communication
+  around those values. Keep required artifact/schema coverage in the rubric.
 - Avoid requiring the hidden golden implementation strategy.
 - Do not include `GPT-5`, `eval/`, calibration artifact paths, or supplied-run
   wording in `criterion`, `description`, or `source`.

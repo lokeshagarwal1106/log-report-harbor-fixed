@@ -34,12 +34,15 @@ def aggregate(results: list[LayerResult]) -> GateDecision:
     claiming to quarantine bad runs had quarantined nothing. Mirrors
     result.compute_verdict([]), which already treats "no checks" as ERROR.
 
-    Note this is only the no-layer-ran case. Layers that ran and reported SKIPPED (a
-    docker layer with no daemon, a per-type layer for another task type) still aggregate
-    to APPROVE — that is deliberate, and unchanged.
+    An all-SKIPPED result set is the same fail-closed condition: layers were selected,
+    but none verified anything.  SKIPPED remains neutral when at least one substantive
+    layer result exists, so per-type and optional-capability layers do not downgrade an
+    otherwise valid run.
     """
     if not results:
         return GateDecision(verdict="ERROR", results=[])
+    if all(result.verdict == "SKIPPED" for result in results):
+        return GateDecision(verdict="ERROR", results=results)
 
     blocking = _blocking_map()
     worst: Verdict = "APPROVE"

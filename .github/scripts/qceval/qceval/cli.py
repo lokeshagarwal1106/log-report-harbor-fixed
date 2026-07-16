@@ -74,7 +74,9 @@ def _services(args, adapter):
 def _emit(results, as_json: bool) -> int:
     decision = report.aggregate(results)
     print(report.to_json(decision) if as_json else report.to_markdown(decision))
-    return 0 if decision.verdict == "APPROVE" else 1
+    # NEEDS_REVIEW is deliberately advisory/human-routed. Only terminal blocking
+    # rejection or infrastructure error fails the process contract.
+    return 1 if decision.verdict in ("REJECT", "ERROR") else 0
 
 
 def main(argv=None) -> int:

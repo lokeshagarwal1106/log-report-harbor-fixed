@@ -1,6 +1,6 @@
 # Tool Orchestration
 
-**The simple version:** You give the agent a scientific question that requires chaining 3+ tools or APIs in the right order with the right parameters. The **workflow** is the product, not one script and not one API call.
+**The simple version:** You give the agent a scientific question that requires chaining 3+ local tools in the right order with the right parameters. The **workflow** is the product, not one script and not one tool call.
 
 **Scoring for this type:** 0.30 programmatic + 0.70 rubric.
 
@@ -8,7 +8,7 @@
 
 A good Tool Orchestration task tests whether an agent can:
 
-* Choose appropriate scientific tools/APIs
+* Choose appropriate scientific tools
 * Sequence calls so each output feeds the next stage
 * Set domain-correct parameters at each handoff
 * Validate intermediate and final outputs
@@ -29,9 +29,9 @@ A good Tool Orchestration task includes:
 * Intermediate artifacts required as deliverables, and checked for consistency against the final answer
 * Validation at intermediate AND final stages
 
-**Good shapes:** DB lookup → parse → model → validate · API search → normalize IDs → retrieve → annotate · encode instance → solve → independently verify the certificate.
+**Good shapes:** local catalog lookup → parse → model → validate · sequence aligner → normalize IDs → annotate → summarize · encode instance → solve → independently verify the certificate.
 
-**Weak:** one API call + summarize JSON · "use numpy and call it orchestration" · a chain whose last stage would give the same answer without the first two.
+**Weak:** one tool call + summarize its output · "use numpy and call it orchestration" · a chain whose last stage would give the same answer without the first two.
 
 ## Files you need
 
@@ -44,18 +44,20 @@ tasks/<task_name>/
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
 │   ├── solve.py        required   runs the full reference workflow offline against data/
+│   ├── solve.sh        required   canonical self-locating oracle runner
 │   ├── report.md       required   golden report
 │   ├── answer.json     required   written by solve.py
-│   └── *.png           optional   diagnostic figures from workflow outputs
+│   ├── code/           required   reproducible orchestration declared in task.toml and Deliverables
+│   ├── intermediate/   required   non-empty handoff evidence declared in Deliverables
+│   └── figures/*.png   optional   diagnostic figures from workflow outputs
 ├── tests/
 │   ├── check_programmatic.py  required   bespoke numeric checks vs golden values baked from solve.py
-│   ├── check_structural.py    required   bespoke file/shape checks (no science)
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
 │   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
 └── environment/
-    ├── Dockerfile      required   client libraries/tools image; COPY data/ /home/agent/data/
+    ├── Dockerfile      required   libraries/tools image; COPY data/ /home/agent/data/
     └── data/           required   every input the workflow needs (grading runs with no network)
 ```
 
@@ -87,19 +89,19 @@ Inside `/home/agent/results/`:
 
 **Describe the tool SURFACE, never supply the workflow.** The prompt names the scientific objective and the tools available to reach it — what is installed, its version, how it is invoked, where its inputs are, and the schemas involved. It does not hand the agent a solution. The orchestration is the thing being tested, so anything that performs it for the agent voids the task:
 
-* **No benchmark-only tool that does the work.** Nothing in `environment/` may ship a helper that executes the workflow, or a stage of it, end to end — no `run_pipeline()`, no `fetch_and_annotate()`, no bespoke MCP or wrapper written for this task. The agent must reach the tools through ordinary code (`requests`, the official client) and compose the stages itself. A convenience the *author* wrote is a stage the *agent* did not orchestrate. (The same defect appears from the other side as the rejection "opaque helper does the whole workflow inside solve.py": if the golden's workflow collapses into one call, so does the agent's.)
+* **No benchmark-only tool that does the work.** Nothing in `environment/` may ship a helper that executes the workflow, or a stage of it, end to end — no `run_pipeline()`, no `fetch_and_annotate()`, no bespoke MCP or wrapper written for this task. The agent must invoke the installed tools through their normal local interfaces (Python imports, CLIs, `subprocess`) and compose the stages itself. A convenience the *author* wrote is a stage the *agent* did not orchestrate. (The same defect appears from the other side as the rejection "opaque helper does the whole workflow inside solve.py": if the golden's workflow collapses into one call, so does the agent's.)
 * **No prose solution.** Name the required stages and what must pass between them. Do not narrate the call sequence, the parameter values, or the order to try things in — that is the reasoning under test.
 
 **Do NOT put in the prompt:**
 
 * Any dependency on the network: solve.py runs with networking disabled, so the golden could not be regenerated — and a live source cannot be graded fairly (see The tools)
 * Withheld schemas/units needed to run the tools
-* One API call that yields the answer with no meaningful parameters
+* One tool call that yields the answer with no meaningful parameters
 * Negative warnings ("do not merely summarize the workflow"). State the required orchestration behavior positively; negative phrasing implies the shallow behavior is the default
 
 ## The tools — local only
 
-A **tool** is an external program or library the workflow drives, whose choice, parameters, and sequencing affect the answer: a SAT/SMT solver, a structure-prediction or docking binary, a sequence aligner, a chemistry toolkit, a simulator, a statistical engine. Install every one of them in `environment/Dockerfile`. The agent drives them through ordinary code (the official client, a CLI, `subprocess`), never through a benchmark-specific MCP or wrapper.
+A **tool** is an external program or library the workflow drives, whose choice, parameters, and sequencing affect the answer: a SAT/SMT solver, a structure-prediction or docking binary, a sequence aligner, a chemistry toolkit, a simulator, a statistical engine. Install every one of them in `environment/Dockerfile`. The agent drives them through their normal local interfaces (a Python import, CLI, or `subprocess`), never through a benchmark-specific MCP or wrapper.
 
 **No workflow may depend on the network. There are no live-API tasks.**
 
@@ -115,16 +117,16 @@ Making an API workflow safe needs a record/replay proxy that intercepts the agen
 
 Final numbers alone are not enough when sequence matters. But the two halves of the grade own strictly different questions, and mixing them is the single most common way this task type goes wrong:
 
-* **Deterministic graders — the RESULT.** `check_programmatic.py` / `check_structural.py` verify the artifacts the workflow produced, by computing on them: the final outputs match the golden within tolerance, the intermediate files are internally consistent, the submitted code reruns offline against `data/` and reproduces its own outputs. Every such check must be something the maths or the code settles.
+* **Deterministic grader — the RESULT.** `check_programmatic.py` verifies the artifacts the workflow produced, by computing on them: the final outputs match the golden within tolerance, the intermediate files are internally consistent, the submitted code reruns offline against `data/` and reproduces its own outputs. Every such check must be something the maths or the code settles.
 * **Rubric judge — the PROCESS.** Whether the agent called tools in a sensible order, used each observation downstream, chose defensible parameters, and handled errors is judged by the LLM from `trajectory.json`. Wire `/logs/agent/trajectory.json` into `judge_config.json`; the canonical judge recognizes that exact basename, validates its event structure, and compacts it automatically. That is the *only* place process is graded.
 
 **The deterministic graders must never read the trajectory,** and never treat an agent-authored artifact as evidence of what the agent *did*. A `.log` that is merely non-empty, a pipeline script that merely exists or exceeds a byte count, a `{"status": "UNSAT"}` the agent typed — none of these show a tool ran, and no pattern-match over them will. Grading process deterministically also stops being outcome-based (a different but valid tool order fails) and is unfair across agent harnesses, which emit different tool-call shapes — and that lands straight in the calibration number. See `reference/graders.md`.
 
 ### Operation completeness is a DESIGN property, not a check
 
-You cannot deterministically verify "the agent called tool T", and it is a mistake to try. Two reasons, and they hold for local tools and web APIs alike:
+You cannot deterministically verify "the agent called tool T", and it is a mistake to try. Two reasons apply regardless of which local interface the tool exposes:
 
-* **Every input is agent-visible.** `environment/data/` is copied into the image at `/home/agent/data/`, so whatever it holds — records, instances, cached responses — the agent can read directly. Evidence *derived from those inputs* is therefore evidence the agent could have written by hand, and any check reaching for the difference ("is there a log?", "does the code name the endpoint?") degenerates into keyword search and is passed by a `touch`ed file.
+* **Every input is agent-visible.** `environment/data/` is copied into the image at `/home/agent/data/`, so whatever it holds — records, instances, cached responses — the agent can read directly. Evidence *derived from those inputs* is therefore evidence the agent could have written by hand, and any check reaching for the difference ("is there a log?", "does the code name the executable?") degenerates into keyword search and is passed by a `touch`ed file.
 * **Identical results are identical.** Two legitimate tools that do the same job produce the same answer — that is what makes them interchangeable. A checker handed a correct result cannot recover which one produced it, and *should not care*: the science asks whether the answer is right, not which library computed it. Demanding a specific tool from the artifacts is not verification, it is a hidden expectation.
 
 **So do not check that a stage ran. Design the task so a correct answer is unreachable without it.** Make every stage *load-bearing*: its output must feed a later computation such that skipping it, mis-parameterizing it, or fabricating its result produces a demonstrably wrong final number. Then checking the final and intermediate values against the golden — plain output verification, the thing deterministic graders are good at — **is** the completeness check. The workflow is proven by the arithmetic, not by an audit trail.
@@ -222,7 +224,7 @@ Full rubric rules live in `reference/rubric-writing.md`.
 
 ## Dependency Rules
 
-Install every tool and client library in the Dockerfile. Vendor every input the workflow needs into `environment/data/`. Nothing may require the network.
+Install every tool and library in the Dockerfile. Vendor every input the workflow needs into `environment/data/`. Nothing may require the network.
 
 ## When is this the right task type
 
@@ -232,7 +234,7 @@ Install every tool and client library in the Dockerfile. Vendor every input the 
 
 * One standalone script solves it → **Code Generation** or **End-to-end Analysis**
 * Tool choices are incidental to a data analysis → **End-to-end Analysis**
-* One API call with no parameters → too shallow
+* One tool call with no parameters → too shallow
 * Raw FASTQ + multiple external tools → often Tool Orchestration; materialized matrices → often End-to-end
 
 ## Common reasons tasks get rejected
@@ -253,8 +255,8 @@ Install every tool and client library in the Dockerfile. Vendor every input the 
 - [ ] Handoff specs (schemas, units) documented in the prompt
 - [ ] Intermediate artifacts required, not just final values
 - [ ] Trajectory-aware rubric items for operation completeness, with `/logs/agent/trajectory.json` wired through `judge_config.json`
-- [ ] `check_programmatic.py` / `check_structural.py` never open the trajectory, and score nothing by substring/keyword — every check is settled by computing on an artifact
+- [ ] `check_programmatic.py` never opens the trajectory, and scores nothing by substring/keyword — every check is settled by computing on an artifact
 - [ ] Every artifact check would fail a `touch`ed file: content is verified, not existence, size, or non-emptiness
-- [ ] Approved tools only (or flagged in #scicode-faq)
+- [ ] Every named tool is installed and invocable in the task image at the version stated in the instruction
 - [ ] `solve.py` runs the full reference workflow offline against `data/`
-- [ ] Agent cannot pass by one API call or hardcoded finals
+- [ ] Agent cannot pass by one tool call or hardcoded finals

@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir \
     scipy==1.11.* \
     matplotlib==3.7.*
 
-# Add only allowlisted packages this task actually needs. Everything solve.py
+# Add only packages this task actually needs. Everything solve.py
 # and the expected agent workflow import must be installable here; the agent
 # and the grader share this image.
 

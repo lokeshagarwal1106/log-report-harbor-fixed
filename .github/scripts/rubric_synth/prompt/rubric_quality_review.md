@@ -47,9 +47,9 @@ weighted true/false criterion evaluated by the LLM judge against **both** the
 final artifacts and the agent trajectory. "Artifacts" = files the agent
 submitted (`report.md`, `answer.json`, code, tables, figures). "Trajectory" =
 recorded tool calls, commands, intermediate outputs, errors, retries, final
-submission steps. A deterministic verifier separately handles structural
-checks (`check_structural.py`) and programmatic numeric checks
-(`check_programmatic.py`).
+submission steps. A deterministic verifier separately handles computable output
+values, invariants, and executable API behavior (`check_programmatic.py`). The
+rubric owns required artifact/schema shape and scientific meaning.
 
 The SciCode scoring formula is:
 
@@ -156,8 +156,8 @@ Concrete enough that two independent graders would agree on verdicts. Vague item
 - 5: Golden may or may not satisfy depending on interpretation.
 - 1: Golden clearly fails this item.
 
-### L. No Overlap with Programmatic / Structural Checks
-Rubric item does NOT re-test exact numeric values, file existence, JSON schema, or other deterministic gates already in `check_programmatic.py` / `check_structural.py` — unless it's testing scientific *interpretation* of those values rather than the values themselves.
+### L. No Overlap with Programmatic Checks
+Rubric item does NOT re-test exact output values, invariants, or executable API behavior already in `check_programmatic.py` — unless it tests scientific *interpretation* of those values. File presence, JSON/schema shape, report sections, and figures belong in the rubric and are not overlap.
 - 10: Item complements deterministic checks; tests interpretation/validation/communication, not raw values.
 - 8: Item is mostly interpretive; touches one deterministic-check field but tests context, not value.
 - 5: Item duplicates a programmatic numeric check.

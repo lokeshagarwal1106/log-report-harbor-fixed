@@ -34,6 +34,11 @@ class Finding:
     fix: str = ""
     support: int = 1
     sample_count: int = 1
+    # Internal identity assigned only after a separate LLM has adjudicated that
+    # independently worded sample findings describe the same defect.  It is excluded
+    # from equality/repr and from the serialized QC artifact; model output can never
+    # set it through the tolerant parser.
+    _canonical_key: str = field(default="", repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -46,7 +51,10 @@ class CheckResult:
     findings: tuple[Finding, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        for finding in out["findings"]:
+            finding.pop("_canonical_key", None)
+        return out
 
 
 @dataclass
