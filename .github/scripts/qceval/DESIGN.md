@@ -180,9 +180,10 @@ samples independently reported each item. Partial findings without a stable ID o
 location-plus-defect identity remain separate rather than risking a false merge.
 
 Findings are evidence attached to the consensus score. They never alter pass/fail, criticality,
-the contested calculation, or the gate verdict. Findings attached to passing dimensions are
-rendered as non-blocking advisory items as well as retained in the JSON artifact, so aggregation
-does not hide a definite minor defect merely because the median still cleared the bar. Legacy
+the contested calculation, or the gate verdict. Findings attached to unanimously passing,
+complete dimensions are rendered as non-blocking advisory items as well as retained in the JSON
+artifact. A mixed pass/fail sample set is itself a disagreement and therefore NEEDS_REVIEW,
+independently of whether its median clears the bar. Legacy
 judge responses that omit the structured array retain distinct failing-sample rationales as
 fallback findings, so upgrading the output contract cannot silently lose the behavior it replaces.
 Likewise, a valid finding attached to an unusable score is retained as evidence, but an
@@ -191,7 +192,13 @@ stays in the denominator used to set the score quorum.
 
 Scoring rules, all of which exist to stop judge noise from destroying a good task:
 
-- A dimension scoring below `pass_at` **fails**.
+- A dimension APPROVEs only when **every scored sample** clears `pass_at` and every physical
+  sample scored that dimension. A split such as `[5, 10, 10]` or `[5, 5, 10]` is contested and
+  becomes `NEEDS_REVIEW`, regardless of which side has the median.
+- A physical sample that omits or malforms the dimension score remains a quorum gap. Even when
+  the remaining scores establish a median, the incomplete result becomes `NEEDS_REVIEW` rather
+  than APPROVE or REJECT.
+- A complete dimension whose samples all score below `pass_at` **fails**.
 - A **critical** dimension REJECTs only when it scores **`pass_at - 2` or lower** — a clear
   defect. Exactly one point below the bar is treated as **borderline**: the 3-sample median
   measurably flaps by a point run-to-run, so it downgrades to a non-critical fail

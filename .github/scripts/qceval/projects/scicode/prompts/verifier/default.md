@@ -209,6 +209,17 @@ representations and do not claim a false negative. Score K 6 and request human r
 missing evidence prevents this audit; use 5 or lower only for a concrete correct alternative
 established by the complete evidence.
 
+**Mounted-PDF scientific-convention exception.** The separate blocking
+`verifier_source_fidelity` layer reads each shipped PDF provider-natively, one paper per call,
+and compares it directly with the complete checker. Do not score K 6 merely because a PDF
+omitted from `<agent_visible_files>` prevents this text-only call from deciding whether the
+checker faithfully encoded a paper-derived scientific definition, equation, boundary, or
+allowed case. That source-truth question belongs exclusively to `verifier_source_fidelity`;
+K still owns every false negative that can be established from the complete visible contract.
+This exception does not let a PDF hide a mechanical output schema or serialization contract:
+J and K must still request review when an omitted file is the agent's only definition of an
+accepted representation.
+
 Six ways it happens. All six were found in shipped tasks:
 
 1. **Keyword/substring matching over free text.** `"functional_direction_conflict" in notes` failed a submission whose note read *"Functional assay direction GOF conflicts with the LOF disease mechanism; PS3 withheld"* — flawless science, missing substring. Also `"max" in report.lower()`, `"pypdf" in code_text` (fails a correct `pdfplumber` implementation). **No substring may decide a score.**

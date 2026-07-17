@@ -49,8 +49,9 @@ Each phase is a check group in the engine; the `report` job consumes all three.
   environment buildable, no answer leak, data mounted, solution sound, provenance,
   base image + judge dependency, and the per-task-type contract (one layer per type).
 - **llm** — gpt-5.6-terra judges by default: instruction QC (the 19-dimension rubric),
-  verifier QC (11 dimensions, A-L excluding G), reference-trajectory match, and novelty
-  (paper/repo-sourced tasks only). Source suitability is left to the reviewer.
+  verifier QC (11 dimensions, A-L excluding G), a one-PDF-at-a-time source-fidelity
+  check for paper-derived deterministic grader rules, reference-trajectory match, and
+  novelty (paper/repo-sourced tasks only). Source suitability is left to the reviewer.
 - **docker** — image builds, bidirectional oracle (golden >= 0.9 / no-op <= 0.3,
   via the canonical test.sh with the in-container judge keys), deterministic reruns.
 

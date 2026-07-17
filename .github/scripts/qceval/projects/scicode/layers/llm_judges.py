@@ -154,6 +154,10 @@ def instruction_quality(ctx: Context) -> LayerResult:
     grounded in instruction.md + complete attached agent-visible text + task.toml + README.md
     + the checker + the rubric.
 
+    Binary PDFs are intentionally not attached to this broad 19-dimension call. Dedicated
+    one-paper-per-call layers own their readability and content; this judge owns the prompt,
+    mount/path disclosure, output contract, feasibility, and other package-level properties.
+
     The rubric is here for SC12 (no_information_leakage), whose test was circular without
     it. SC12 exempts "a method the task PRESCRIBES" and says to flag only a mechanism the
     agent is "meant to derive blind" -- but the sole evidence of what the agent was meant
@@ -524,6 +528,71 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
         critical=_VERIFIER_CRITICAL,
         pass_at=7,
         text_limits={"tests": _MAX_PROGRAMMATIC_CHECKER_BYTES},
+    )
+
+
+@layer(phase="llm", blocking=True)
+def verifier_source_fidelity(ctx: Context) -> LayerResult:
+    """Flow edge source -> check_programmatic.py.
+
+    The ordinary verifier review is intentionally text-only, so a scientific
+    convention delegated to a mounted PDF appears in its omission manifest.  The
+    rubric/source and instruction/source layers do not cover this edge: neither one
+    checks whether the deterministic grader encoded the paper correctly.  Review that
+    narrow question here, one provider-native PDF attachment per call, without
+    needlessly re-running all eleven generic verifier dimensions for every paper.
+    """
+    if ctx.task.task_type == "literature_synthesis":
+        return skip("literature_synthesis is judge-only by contract")
+    if not ctx.task.files("environment/data/**/*.pdf"):
+        return skip("no source PDFs shipped")
+
+    # tasktype_verifier owns these checker-contract failures.  Avoid duplicating its
+    # finding; this layer runs only when it can compare the complete checker to a paper.
+    checkers = ctx.task.files("tests/check_programmatic.py")
+    if not checkers:
+        return skip("no check_programmatic.py; tasktype_verifier owns the missing checker")
+    checker = checkers[0]
+    if checker.stat().st_size > _MAX_PROGRAMMATIC_CHECKER_BYTES:
+        return skip("check_programmatic.py exceeds the complete-review limit")
+    try:
+        tests = checker.read_text(encoding="utf-8", errors="strict")
+    except (OSError, UnicodeDecodeError):
+        return skip("check_programmatic.py is not complete readable UTF-8")
+
+    # Expected trajectories and other scientific fixtures are often committed as
+    # opaque constants.  The checker alone may not reveal which source convention
+    # generated them, while the golden implementation does.  Attach the derivation
+    # code as evidence, but keep this layer's verdict scoped to checker behavior: a
+    # golden-only defect that the checker does not enforce belongs elsewhere.
+    support = {
+        f"solution/code/{p.name}":
+            p.read_text(encoding="utf-8", errors="ignore")[:50000]
+        for p in sorted(ctx.task.files("solution/code/*.py"))[:6]
+    }
+
+    prompt = _prompt(ctx, "verifier_source/default.md")
+    if prompt is None:
+        return check(
+            "verifier_source_prompt_present", False, critical=True,
+            detail="projects/scicode/prompts/verifier_source/default.md is unavailable",
+            fix="restore the verifier/source QC prompt; source-backed checker review may not skip",
+        )
+    return _per_paper_judge(
+        ctx,
+        prompt=prompt,
+        targets={
+            "instruction": ctx.task.instruction,
+            "task_toml": ctx.task.toml_text,
+            "data_inventory": ctx.task.data_inventory(),
+            "agent_visible_files": ctx.task.agent_visible_text_files(),
+            "solve_py": (ctx.task.text("solution/solve.py") or "")[:60000] or None,
+            **support,
+            "tests": tests,
+        },
+        dimensions=["checker_matches_source"],
+        critical={"checker_matches_source"},
+        pass_at=7,
     )
 
 

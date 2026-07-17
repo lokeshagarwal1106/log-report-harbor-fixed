@@ -9,6 +9,7 @@ from unittest import mock
 from projects.scicode.layers import llm_judges
 from qceval.context import TaskBundle
 from qceval.helpers import _assemble
+from qceval.result import CheckResult, LayerResult
 
 
 PROMPT = (
@@ -91,11 +92,104 @@ class TaskTypeVerifierApplicabilityTests(unittest.TestCase):
         )
 
 
+class VerifierSourceFidelityTests(unittest.TestCase):
+    def test_skips_without_a_mounted_pdf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/check_programmatic.py").write_text(
+                "# checker\n", encoding="utf-8"
+            )
+            (root / "task.toml").write_text(
+                '[metadata]\ntask_type = "code_generation"\n', encoding="utf-8"
+            )
+            ctx = SimpleNamespace(task=TaskBundle(root))
+            result = llm_judges.verifier_source_fidelity(ctx)
+
+        self.assertEqual("SKIPPED", result.verdict)
+        self.assertIn("no source PDFs", result.notes)
+
+    def test_attaches_each_pdf_once_with_the_complete_checker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "environment/data"
+            data.mkdir(parents=True)
+            (data / "a.pdf").write_bytes(b"%PDF-a")
+            (data / "b.pdf").write_bytes(b"%PDF-b")
+            (root / "tests").mkdir()
+            checker = "# complete checker\nEND_OF_CHECKER = True\n"
+            (root / "tests/check_programmatic.py").write_text(
+                checker, encoding="utf-8"
+            )
+            (root / "solution/code").mkdir(parents=True)
+            solve = "# fixture generator\n"
+            golden = "def expected_value():\n    return 17\n"
+            (root / "solution/solve.py").write_text(solve, encoding="utf-8")
+            (root / "solution/code/model.py").write_text(golden, encoding="utf-8")
+            (root / "task.toml").write_text(
+                '[metadata]\ntask_type = "result_interpretation"\n',
+                encoding="utf-8",
+            )
+            child = LayerResult(
+                verdict="APPROVE",
+                checks=[CheckResult("checker_matches_source", True)],
+            )
+            ctx = SimpleNamespace(
+                task=TaskBundle(root),
+                prompt=lambda rel: f"prompt:{rel}",
+            )
+            with mock.patch.object(
+                llm_judges, "llm_judge", return_value=child
+            ) as judge:
+                result = llm_judges.verifier_source_fidelity(ctx)
+
+        self.assertEqual(2, judge.call_count)
+        seen = set()
+        for call in judge.call_args_list:
+            documents = call.kwargs["documents"]
+            self.assertEqual(1, len(documents))
+            seen.add(documents[0]["name"])
+            self.assertEqual(checker, call.kwargs["targets"]["tests"])
+            self.assertEqual(solve, call.kwargs["targets"]["solve_py"])
+            self.assertEqual(
+                golden, call.kwargs["targets"]["solution/code/model.py"]
+            )
+            self.assertEqual(
+                documents[0]["name"],
+                call.kwargs["targets"]["paper_under_review"],
+            )
+        self.assertEqual({"a.pdf", "b.pdf"}, seen)
+        self.assertEqual(
+            {"checker_matches_source[a.pdf]", "checker_matches_source[b.pdf]"},
+            {item.name for item in result.checks},
+        )
+
+    def test_prompt_uses_golden_only_to_trace_opaque_checker_constants(self) -> None:
+        prompt = (
+            Path(__file__).parents[1]
+            / "projects/scicode/prompts/verifier_source/default.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("derivation evidence for opaque expected constants", prompt)
+        self.assertIn("do not assume a numeric fixture is faithful", prompt)
+        self.assertIn("Do not fail a mismatch found only in the golden", prompt)
+
+
 class VerifierPromptOwnershipTests(unittest.TestCase):
     def test_prompt_says_the_checker_is_attached_in_full(self) -> None:
         prompt = PROMPT.read_text(encoding="utf-8")
         self.assertIn("attached in full (maximum 128,000 bytes)", prompt)
         self.assertNotIn("truncated to its first 50,000 chars", prompt)
+
+    def test_verifier_k_delegates_pdf_source_truth_without_hiding_schemas(self) -> None:
+        prompt = PROMPT.read_text(encoding="utf-8")
+        dimension_k = prompt.split("### K.", 1)[1].split("### J.", 1)[0]
+        normalized = " ".join(dimension_k.split())
+
+        self.assertIn("Mounted-PDF scientific-convention exception", dimension_k)
+        self.assertIn("`verifier_source_fidelity` layer reads each shipped PDF", normalized)
+        self.assertIn("one paper per call", normalized)
+        self.assertIn("Do not score K 6 merely because a PDF", normalized)
+        self.assertIn("does not let a PDF hide a mechanical output schema", normalized)
 
     def test_checker_limit_fits_targeted_plain_text_budget(self) -> None:
         limit = llm_judges._MAX_PROGRAMMATIC_CHECKER_BYTES
@@ -233,8 +327,27 @@ class VerifierPromptOwnershipTests(unittest.TestCase):
         self.assertIn("prompt_grader_alignment", llm_judges._INSTRUCTION_CRITICAL)
 
         global_rules = prompt.split("# Scoring model", 1)[0]
-        self.assertIn("sole exception is SC9's", global_rules)
+        normalized_global_rules = " ".join(global_rules.split())
+        self.assertIn("Binary PDFs are intentionally absent", global_rules)
+        self.assertIn(
+            "Never emit a finding or lower SC2, SC3, or SC17",
+            normalized_global_rules,
+        )
         self.assertIn("`rubric_source_fidelity` gate owns criterion-vs-PDF truth", global_rules)
+
+    def test_instruction_qc_defers_binary_pdf_evidence_to_pdf_aware_layers(self) -> None:
+        prompt = INSTRUCTION_PROMPT.read_text(encoding="utf-8")
+        normalized = " ".join(prompt.split())
+
+        self.assertIn(
+            "Never emit a finding or lower SC2, SC3, or SC17 merely because this call cannot see a PDF's binary contents",
+            normalized,
+        )
+        self.assertIn("PDF evidence boundary", prompt)
+        self.assertIn("QC-view versus agent access", prompt)
+        self.assertIn("Dedicated per-paper native checks fail", normalized)
+        self.assertIn("Provider-native source checks own whether", normalized)
+        self.assertIn("not whether this generic judge call received the binary", normalized)
 
     def test_instruction_qc_does_not_require_rubric_checklist_in_prompt(self) -> None:
         prompt = INSTRUCTION_PROMPT.read_text(encoding="utf-8")

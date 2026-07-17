@@ -257,6 +257,40 @@ def build_reproducible(ctx: Context) -> LayerResult:
 
 
 @layer(phase="docker", blocking=True)
+def pdf_runtime_available(ctx: Context) -> LayerResult:
+    """Every PDF-bearing task exposes one harness-independent reading stack.
+
+    Provider CLIs differ: Gemini can forward a binary read natively, Claude Code
+    shells out to pdftoppm, and Codex relies on local extraction.  Probe the built
+    task image itself so a Dockerfile comment or misspelled package cannot pass.
+    """
+    t = ctx.task
+    if not t.files("environment/data/**/*.pdf"):
+        return skip("no mounted PDFs")
+    tag = _image(ctx, t)
+    if tag is None:
+        return skip("image did not build")
+    command = (
+        "command -v pdftotext >/dev/null && "
+        "command -v pdftoppm >/dev/null && "
+        "command -v pdfinfo >/dev/null && "
+        "python -c 'import pdfplumber, pypdf'"
+    )
+    res = ctx.docker.run(tag, command)
+    return check(
+        "pdf_reading_stack", res.ok, critical=True,
+        detail=(
+            "pdftotext, pdftoppm, pdfinfo, pypdf, and pdfplumber are available"
+            if res.ok else (res.stderr or res.stdout or "PDF runtime probe failed")[-400:]
+        ),
+        fix=(
+            "retain the common task-image PDF stack: install poppler-utils with apt "
+            "and pypdf plus pdfplumber with pip"
+        ),
+    )
+
+
+@layer(phase="docker", blocking=True)
 def solution_docker(ctx: Context) -> LayerResult:
     """The reference solution's top-level imports succeed inside the built image."""
     t = ctx.task
