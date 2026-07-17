@@ -8,6 +8,10 @@ review does not run for it.) Your job is to evaluate whether these graders
 **validly and reasonably check what the instruction.md asks the agent to produce** —
 not the agent's submission and not the rubric.
 
+Apply this repair order throughout: delete checks with no material scientific value; keep
+`answer.json` to difficult final answers; disclose only necessary mechanical acceptance rules;
+and never turn a checker defect into extra intermediate fields or prompt recipe.
+
 You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<instruction>` — what the agent is told to do
 - `<task_toml>` — task metadata including `[metadata].task_type`, `[expected_output]` declarations for answer keys, code files, figures, and supplemental artifacts, and `[eval_config]` component weights. It does **not** declare a difficulty level or grading tolerances; read tolerances from the checker and judge their scientific basis against the instruction/data. It also does not declare report structure; take required report headings only from the instruction.
@@ -50,6 +54,10 @@ computable scientific content, A owns the values/relationships in its rows — n
 fact that the file or columns exist.
 
 A requirement counts as covered only when the checker tests its deterministic substance. Merely opening a file, checking byte size, asserting a key/function exists, or trusting a self-reported value does not cover the associated computation. If a real computation is checked but the check is gameable, report the weakness under **I**; if no substantive check reaches that required value/invariant/API at all, that is an **A** gap. Wrong tolerances belong under **C**, out-of-scope checks under **F**, and rejection of a scientifically valid representation under **K**.
+
+Do not demand deterministic coverage for intermediate values that should not be graded. If an
+intermediate field or check has no independent scientific consequence, remove both rather than
+adding it to the output contract.
 
 **Execution-evidence misclassification:** For an analysis-deliverable task, a checker that
 already inspects a required result but also searches the trajectory, agent-authored code, or
@@ -241,6 +249,10 @@ J asks **whether each enforced field/representation was actually defined**. K se
 whether a checker accepts every scientifically equivalent representation left open after that
 contract is defined. Record a missing or ambiguous contract here; do not hide it inside a
 general K rationale.
+
+J is not an instruction to expand the schema. First remove unnecessary intermediate fields and
+representational preferences from the checker and `answer.json`; disclose the remaining small
+final-answer contract exactly.
 
 If the instruction explicitly names a mounted contract file that appears in the omission
 manifest, its schema is unverified rather than absent: score J 6 and request human review. Do

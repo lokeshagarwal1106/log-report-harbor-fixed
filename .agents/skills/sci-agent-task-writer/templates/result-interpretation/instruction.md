@@ -1,7 +1,4 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no pseudocode that gives away the solution, no leaked answers.
 Difficulty must come from the science.
@@ -10,17 +7,6 @@ End-to-end Analysis. Do NOT ask for generic "discuss limitations". No
 literature search or multi-paper synthesis. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Study context
 
@@ -77,38 +63,22 @@ Write every file below under `/home/agent/results/`.
 
 | Path | Contents |
 | :---- | :---- |
-| `report.md` | Study context, Evidence, Effect size, Uncertainty, Interpretation, Limitations, Follow-up |
-| `answer.json` | Verdict, key effects, uncertainty checks, alternative explanations, follow-up |
+| `report.md` | Evidence-grounded interpretation, uncertainty, limitations, and follow-up |
+| `answer.json` | Difficult final verdict only |
 | `code/` | Small scripts for the bounded calculations |
-| `{{FIGURE_FILES}}` | 1 to 3 evidence figures: interpreted input figures or new output figures (effect plot, forest plot); do not recreate input-only figures |
+| `{{FIGURE_FILES}}` | 1 to 3 evidence figures: interpreted input figures or useful new output figures; do not recreate input-only figures |
 
 `answer.json` must follow this schema:
 
-<!-- Replace effect_name with the concrete effect names from the bounded
-calculations. Keep the controlled vocabulary for claim_verdict. -->
-
 ```json
 {
-  "primary_conclusion": "string",
-  "claim_verdict": "supported|partially_supported|not_supported|inconclusive",
-  "key_effects": { "{{EFFECT_NAME}}": { "estimate": 0.0, "interval_low": 0.0, "interval_high": 0.0,
-    "units": "string", "practical_interpretation": "string" } },
-  "strongest_evidence": [ { "source_artifact": "string", "computed_value": "string",
-    "interpretation": "string" } ],
-  "uncertainty_checks": { "statistical_uncertainty": "string", "sensitivity_or_robustness": "string",
-    "scope_limit": "string" },
-  "alternative_explanations": ["string"],
-  "main_limitation": "string",
-  "recommended_follow_up": ["string"]
+  "claim_verdict": "supported|partially_supported|not_supported|inconclusive"
 }
 ```
 
-`report.md` requirements:
-
-- Sections: Study context, Evidence, Effect size, Uncertainty,
-  Interpretation, Limitations, Follow-up
-- Distinguish practical from statistical significance and state what the
-  results do NOT establish.
+The report must connect the submitted evidence and bounded calculations to the interpretation,
+distinguish practical from statistical significance, and state uncertainty, limitations, and
+what the results do not establish. Organize it as needed.
 
 Self-check before submitting:
 
@@ -116,4 +86,4 @@ Self-check before submitting:
 - [ ] The verdict uses the controlled vocabulary and is supported by the computed evidence
 - [ ] Limitations are tied to specific evidence, not generic caveats
 - [ ] `results/answer.json` parses and follows the schema above
-- [ ] `results/report.md` covers all required sections; 1 to 3 evidence figures are addressed
+- [ ] `results/report.md` exposes the evidence and reasoning needed to assess the verdict

@@ -20,7 +20,7 @@ Leave design freedom to the agent. Don't write the whole recipe in the prompt.
 
 * Provided hypothesis (or small fixed set of competing claims)
 * Local data / simulation context sufficient to test it
-* Agent produces: `design.md`, `code/`, `report.md`, `answer.json`, 1 to 3 figures
+* Agent produces: `design.md`, `code/`, `report.md`, `answer.json`, and 1 to 3 evidence figures
 * Direct reproduction alone is not enough. Include a stress test, baseline, or sensitivity check.
 
 ## Files you need
@@ -29,7 +29,7 @@ Required and optional files for this type:
 
 ```
 tasks/<task_name>/
-├── instruction.md      required   standard preamble + scientific prompt + Deliverables (agent-facing)
+├── instruction.md      required   scientific prompt + Deliverables (agent-facing)
 ├── task.toml           required   metadata + config; domain/task_type from the claim; labels in [metadata].tags
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
@@ -39,7 +39,7 @@ tasks/<task_name>/
 │   ├── report.md       required   golden validation report
 │   ├── answer.json     required   written by solve.py
 │   ├── code/           required   reproducible analysis/simulation declared in task.toml and Deliverables
-│   └── figures/*.png   required   1-3 evidence figures
+│   └── figures/*.png   required   1-3 evidence figures with distinct scientific roles
 ├── tests/
 │   ├── check_programmatic.py  required   bespoke numeric checks vs golden values baked from solve.py
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
@@ -63,9 +63,9 @@ Inside `/home/agent/results/`:
 | :---- | :---- |
 | `design.md` | Pre-registration: hypothesis, variables, method, metric, decision rule, uncertainty plan |
 | `code/` | Reproducible analysis or simulation that produces evidence |
-| `report.md` | Hypothesis → Design → Results → Verdict → Limitations → Follow-up |
-| `answer.json` | Metrics, verdict, uncertainty, controls/baselines |
-| 1 to 3 figures | Evidence figures (effect + CI, sensitivity curve, baseline comparison). Required. |
+| `report.md` | Design, executed evidence, verdict reasoning, uncertainty, and limitations |
+| `answer.json` | Difficult final verdicts only; intermediate evidence belongs in reproducible artifacts |
+| 1 to 3 figures | Figures that communicate distinct evidence (for example, effect + CI, sensitivity, or baseline comparison). Required. |
 
 ## What you must specify in the prompt
 
@@ -86,43 +86,39 @@ Inside `/home/agent/results/`:
 
 ## design.md — the pre-registration
 
-Agent-facing lightweight plan written **before** treating results as evidence. Sections: Hypothesis · Variables and Controls · Validation Method · Primary Metric and Decision Rule · Uncertainty/Sensitivity Plan · Known Limitations.
+Agent-facing lightweight plan written **before** treating results as evidence. It must cover the
+hypothesis, variables/controls, validation method, primary metric/decision rule, uncertainty or
+sensitivity plan, and known limitations; do not require a particular heading layout.
 
 Your golden `solution/design.md` is the reviewer reference.
 
-## answer.json — keep it small
+## answer.json — final answers only
 
-Use controlled vocabularies for verdicts and sensitivity impacts. Do not build enormous schemas.
+Keep only difficult final verdicts whose correctness the deterministic checker can assess from
+the submitted evidence. Put metrics, uncertainty calculations, controls, sensitivities,
+limitations, and follow-ups in `evidence` artifacts and `report.md`; do not duplicate them as
+easy machine-readable answer fields.
 
-**Recommended shape:**
+**Typical shape:**
 
 ```json
 {
-  "task_hypothesis": "string",
-  "hypothesis_verdict": "supported|partially_supported|not_supported|inconclusive",
-  "decision_rule": "string",
-  "primary_metric": { "name": "string", "value": 0.0,
-    "threshold_or_reference": 0.0,
-    "units": "string", "passes_decision_rule": true },
-  "subclaim_verdicts": [ { "subclaim_id": "H1",
-    "verdict": "supported|partially_supported|not_supported|inconclusive",
-    "key_value": 0.0, "evidence_summary": "string" } ],
-  "uncertainty": { "interval_type": "ci|bootstrap_ci|credible_interval|decision_margin|sensitivity_range|not_applicable",
-    "lower": 0.0, "upper": 0.0, "interpretation": "string" },
-  "controls_or_baselines": [ { "name": "string", "result": 0.0,
-    "comparison_to_primary": "string" } ],
-  "sensitivity_checks": [ { "check": "string", "result": "string",
-    "verdict_impact": "unchanged|weakened|reversed|inconclusive" } ],
-  "main_limitation": "string",
-  "recommended_follow_up": ["string"]
+  "verdict": {
+    "overall": "supported|partially_supported|not_supported|inconclusive",
+    "subclaims": {
+      "H1": "supported|partially_supported|not_supported|inconclusive"
+    }
+  }
 }
 ```
 
 ## Report & figures
 
-**Report:** Frame hypothesis → design rationale → execution → verdict tied to decision rule → limitations.
+**Report:** Connect the design and executed evidence to the verdict under the decision rule,
+including uncertainty and limitations. Do not prescribe headings.
 
-**Figures:** 1 to 3 required. Effect estimate with uncertainty, baseline comparison, sensitivity curve. No decorative plots.
+**Figures:** Require 1 to 3, each with a distinct scientific role. Grade whether they faithfully
+communicate the executed evidence and support the interpretation, not a preferred layout.
 
 ## Reviewer notes (README.md)
 
@@ -144,7 +140,9 @@ solution/report.md is the golden exemplar of the agent's deliverable, and the re
 
 Grade whether the agent operationalized the hypothesis, chose appropriate controls, executed reproducibly, tied the verdict to evidence and the decision rule, and avoided overclaiming. Design soundness belongs in the rubric, not programmatic checks.
 
-**Good items:** "Decision rule stated before seeing results" · "Verdict distinguishes inconclusive from not_supported" · "Sensitivity check could change the verdict"
+**Good items:** "The executed primary analysis applies the predeclared decision rule" · "The
+verdict distinguishes inconclusive evidence from evidence against the claim" · "An executed
+material sensitivity is propagated into the verdict"
 
 **Bad items:** "p-value equals 0.03" (programmatic) · "Design is thorough" (vague)
 
@@ -176,7 +174,7 @@ Full rubric rules live in `reference/rubric-writing.md`.
 - [ ] Agent must write `design.md` + run code + produce figures
 - [ ] Prompt leaves bounded design freedom (not a full recipe)
 - [ ] Verdict uses controlled vocabulary
-- [ ] 1 to 3 evidence figures required
+- [ ] 1 to 3 evidence figures, each with a distinct scientific role; no decorative duplicate
 - [ ] Includes stress test, baseline, or sensitivity, not just reproduction
 - [ ] `solve.py` deterministic; reward = 1.0
 - [ ] Golden `design.md` + `report.md` in `solution/`

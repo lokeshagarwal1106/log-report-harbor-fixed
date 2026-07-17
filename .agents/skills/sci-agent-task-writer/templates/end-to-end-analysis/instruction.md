@@ -1,24 +1,10 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: a concrete scientific question, full schema documentation, name method
 families not every command, no step-by-step recipe that solves the task, no
 leaked answers. Difficulty comes from the analysis, not from missing metadata
 or confusing instructions. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Background
 
@@ -76,16 +62,8 @@ appropriate to the method and question:
 
 ## Pipeline evidence
 
-`answer.json` must include 2 to 5 audit fields proving the pipeline actually
-ran rather than reporting hardcoded finals:
-
-<!-- Keep the ones that fit this task; delete the rest. These are checked
-programmatically. -->
-
-- Record / sample counts before and after QC
-- Split sizes and the random seed used
-- Baseline metric vs final metric
-- Feature counts before and after selection
+Make the executed pipeline and the evidence supporting its final result inspectable in the
+submitted code, report, tables, and figures. Do not use self-reported audit fields as proof.
 
 <!-- Optional; delete if the grader does not rerun the code. -->
 ## Code entry point
@@ -103,46 +81,26 @@ Write every file below under `/home/agent/results/`.
 | Path | Contents |
 | :---- | :---- |
 | `code/` | Reproducible pipeline that regenerates the results from `/home/agent/data/` |
-| `report.md` | Scientific write-up: Context, Data/QC, Methods, Results, Validation, Limitations, Conclusion |
-| `answer.json` | Structured summary of key metrics, QC counts, validation results, and the conclusion |
-| `{{FIGURE_FILES}}` | 0 to 2 evidence figures, only those named above; no decorative plots <!-- delete this row if no figures are required --> |
+| `report.md` | Scientific analysis and justification of the final result |
+| `answer.json` | Difficult final result or verdict only |
+| `{{FIGURE_FILES}}` | Up to 2 figures that communicate evidence used in the analysis <!-- delete this row if no figures are required --> |
 
 `answer.json` must follow this schema:
 
-<!-- Replace the placeholder keys with concrete task-specific names
-(adjusted_p_value, roc_auc, fold_change), and keep the pipeline-evidence
-fields required above. -->
-
 ```json
 {
-  "dataset_summary": { "n_input_records": 0, "n_input_samples": 0, "n_features_initial": 0,
-    "primary_groups": ["string"], "unit_conventions": { "time": "string", "measurement": "string" } },
-  "qc_summary": { "n_records_after_qc": 0, "n_samples_after_qc": 0, "n_features_after_qc": 0,
-    "excluded_sample_ids": ["string"],
-    "excluded_record_count_by_reason": { "missing_value": 0, "outlier": 0, "failed_threshold": 0 } },
-  "analysis_summary": { "method_family": "string", "primary_metric_name": "string",
-    "primary_metric_value": 0.0, "baseline_metric_value": 0.0, "effect_size": 0.0,
-    "uncertainty_interval": [0.0, 0.0] },
-  "top_results": [ { "rank": 1, "id": "string", "label": "string", "estimate": 0.0,
-    "uncertainty": 0.0, "adjusted_p_value": 0.0 } ],
-  "validation_summary": { "validation_type": "holdout|bootstrap|cross_validation|negative_control|sensitivity|residual_check|domain_invariant",
-    "passed": true, "key_validation_metric": 0.0, "sensitivity_result": "string" },
-  "figures": [ { "filename": "string.png", "purpose": "QC|primary_result|validation|diagnostic",
-    "plotted_quantity": "string" } ],
-  "conclusion": { "primary_finding": "string", "confidence": "high|medium|low",
-    "main_limitation": "string", "recommended_next_check": "string" }
+  "primary_result": 0.0,
+  "verdict": "string"
 }
 ```
 
-`report.md` requirements:
-
-- Sections: Context, Data/QC, Methods, Results, Validation, Limitations, Conclusion
-- Present results as evidence for the research question, not a number dump.
+`report.md` must make the executed method, evidence, validation, limitations, and inference
+inspectable. Organize it as needed for this analysis.
 
 Self-check before submitting:
 
 - [ ] The pipeline in `results/code/` reruns end to end from `/home/agent/data/`
 - [ ] The validation check uses data or structure not used to fit the result
-- [ ] `results/answer.json` parses, follows the schema, and includes the pipeline-evidence fields
+- [ ] `results/answer.json` parses and contains only the requested difficult final answers
 - [ ] `results/report.md` covers all required sections and answers the research question
-- [ ] Every figure listed in `answer.json` exists on disk
+- [ ] Every named figure exists on disk and communicates distinct scientific evidence

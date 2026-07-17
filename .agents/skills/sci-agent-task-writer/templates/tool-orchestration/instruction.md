@@ -1,24 +1,10 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no pseudocode that gives away the solution, no leaked answers.
 Difficulty must come from choosing tools, sequencing calls, and setting
 handoff parameters correctly, not from a single lookup. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Scientific objective
 
@@ -100,35 +86,20 @@ Write every file below under `/home/agent/results/`.
 | :---- | :---- |
 | `code/` | Reproducible orchestration, rerunnable offline from `/home/agent/data/` |
 | `intermediate/` | Content-bearing handoff and reproducibility artifacts (fetched records, normalized tables, validation outputs, per-stage logs); these document data flow rather than prove tool execution |
-| `answer.json` | Workflow metadata plus the final scientific results |
-| `report.md` | Tool choices, sequence, parameters, validation, results, limitations |
-| `{{FIGURE_FILES}}` | Optional QC plots or handoff audits from workflow outputs <!-- delete this row if no figures are required --> |
+| `answer.json` | Difficult final scientific result only |
+| `report.md` | Evidence-grounded orchestration, validation, results, and limitations |
+| `{{FIGURE_FILES}}` | Up to 3 optional QC plots or handoff audits from workflow outputs <!-- delete this row if no figures are required --> |
 
 `answer.json` must follow this schema:
 
-<!-- Put the task-specific scientific answer in primary_results with concrete
-numeric keys. Keep the controlled vocabularies for role and workflow_status. -->
-
 ```json
 {
-  "workflow_status": "completed|partial|failed",
-  "tools_used": [ { "name": "string", "version": "string|null",
-    "role": "input_fetch|preprocess|analysis|postprocess|validation|visualization",
-    "fallback_used": false } ],
-  "workflow_steps": [ { "step_id": "S1", "tool": "string", "inputs": ["string"],
-    "outputs": ["string"], "key_parameters": {}, "validation": "string" } ],
-  "primary_results": {},
-  "intermediate_checks": {},
-  "quality_controls": {},
-  "limitations": ["string"]
+  "primary_result": {}
 }
 ```
 
-`report.md` requirements:
-
-- Sections: Why orchestration is needed, Tool selection, Stage sequence,
-  Parameters, Intermediate validation, Results, Limitations
-- Justify tool choices and the parameters set at each handoff.
+The report must make the executed orchestration, scientifically consequential choices,
+handoff validation, results, and limitations inspectable. Organize it as needed.
 
 Self-check before submitting:
 

@@ -29,14 +29,16 @@ remain distinguishable from regressions.
 Read `references/audit-checklist.md` in full. Then read these sibling task-writer
 references in full before auditing graders:
 
+- `../sci-agent-task-writer/reference/task-writing-policy.md`
 - `../sci-agent-task-writer/reference/graders.md`
 - `../sci-agent-task-writer/reference/rubric-writing.md`
 - `../sci-agent-task-writer/reference/local-testing.md`
 - the matching `../sci-agent-task-writer/reference/task-types/<type>.md`
 
 Derive `<type>` from `task.toml [metadata].task_type`, replacing underscores with
-hyphens for the reference filename. Project instructions remain the source of truth if
-they conflict with a skill reference.
+hyphens for the reference filename. Project instructions and explicit user policy remain
+authoritative. Flag any QC fix that would leak an answer or method, erase a genuine ambiguity,
+restore intermediate answer fields, or add scientifically empty criteria.
 
 ## 3. Reconstruct the contract
 
@@ -81,10 +83,10 @@ evidence, not fluent descriptions or internal agreement among fabricated artifac
 
 ## 5. Repair without changing engine machinery
 
-When authorized to fix, prefer the smallest prompt-aligned repair that restores both
-coverage and fairness. If an important expectation is scientifically necessary but
-unpinned, clarify the task contract rather than hiding it in a checker. Keep alternative
-scientifically valid approaches admissible.
+When authorized to fix, apply the policy's repair order. First delete a requirement whose
+removal does not admit materially worse science. Disclose an expectation only when it is both
+necessary and mechanically acceptance-bearing. Keep scientific reasoning outcome-level in the
+prompt, precise in the rubric, and open to every defensible method or interpretation.
 
 Never hand-edit the canonical `tests/llm_judge.py`, `tests/test.sh`, or
 `solution/solve.sh`; they are hash-pinned engine files. Author or repair only the bespoke

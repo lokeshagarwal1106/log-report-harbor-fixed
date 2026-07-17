@@ -20,7 +20,7 @@
       "label": "answer.json (data)",
       "tag": "agent_answer",
       "path": "answer.json",
-      "note": "Evaluate the structured extraction's scientific interpretation, source fidelity, internal consistency, and consistency with the report and figures. Preflight owns JSON parseability."
+      "note": "Use final verdicts as context for judging source-grounded reasoning and consistency with the report and figures. Do not award intermediate extraction or JSON shape; preflight owns parseability."
     },
     {
       "label": "trajectory excerpt (data, when provided)",

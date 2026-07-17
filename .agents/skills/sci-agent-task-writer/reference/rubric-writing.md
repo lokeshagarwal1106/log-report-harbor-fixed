@@ -1,5 +1,8 @@
 # Writing rubric.json
 
+Read `task-writing-policy.md` first. Its disclosure, final-answer, evidence, atomicity, and
+ambiguity rules control this reference.
+
 The rubric is the LLM-judge portion of the score: 70% of the reward for most task types and 100% for judge-only Literature Synthesis. It is a set of weighted true/false criteria the judge evaluates against the agent's report, code and figures, and its trajectory (`/logs/agent/trajectory.json`, wired through `judge_config.json`).
 
 **Write the rubric after the golden solution**, so it reflects what expert quality actually looks like. The golden report.md must score above 90% on it, preferably 100%. When the golden fails a criterion, first decide whether the criterion is scientifically valid, prompt-aligned, and load-bearing. Fix the golden only when it is genuinely incomplete; otherwise rewrite or remove the defective criterion.
@@ -56,8 +59,8 @@ Reasoning and judgment the deterministic checks cannot:
   implementation the task asked it to carry
 - whether the agent reasoned through the right scientific approach
 - whether citations are real, relevant, and used faithfully
-- whether figures meet observable quality criteria
-- whether the report is structured and internally consistent
+- whether figures faithfully communicate the executed scientific evidence
+- whether the report is internally consistent and scientifically interpretable
 - whether the agent covered prompt-requested limitations, confounders, or extensions
 - whether submitted artifacts show the work was run, with optional trajectory corroboration or contradiction evidence
 
@@ -93,20 +96,23 @@ validation where required.
 
 ## Categories
 
-Use only these five, and span at least three:
+Use only these five. Include a category only when it protects scientific value in this task:
 
 | Category | Covers |
 | --- | --- |
 | Scientific Correctness | Concepts, derivations, assumptions, equations, algorithms, experimental design, causal reasoning, interpretation |
-| Source Grounding | Specific content recovered *from* a named source location — a value, convention, table entry, or equation form that the instruction deliberately withholds. The criterion embeds the expected content so the judge can verify the report contains it; `source` names where it came from (section/table/equation, or the corpus for corpus-level criteria) so a reviewer can verify the criterion is faithful to the source. For multi-source types, correct claim-to-paper attribution and no evidence from outside the corpus |
+| Source Grounding | A source-specific fact, method, or ambiguity the instruction deliberately leaves to the source. Embed enough content for the judge to distinguish faithful from invented work, but do not force one resolution when the source is genuinely ambiguous. |
 | Execution & Validation | Workflow, tool/parameter choice, error recovery, reproducibility, validation evidence (often cites trajectory) |
 | Communication | Report structure, figures, tables, notation, units, and cross-consistency needed to make scientific evidence interpretable |
 | Completeness | Coverage of deliverables, limitations, validation discussion, edge cases, follow-up |
 
 ## Count and weights
 
-- **At least 15 criteria** (20 for Literature Synthesis); typically at most 25 (30 for Literature Synthesis). The floor is a hard check; going above the ceiling is allowed but needs a reason — check for stacked or redundant criteria first.
-- Each weight is an **integer 1–5**, and the weights must vary:
+- Use **15–25 criteria** for most task types and **20–30 for Literature Synthesis**. The floor
+  is required and the ceiling is the normal upper bound. Fill the range with distinct,
+  load-bearing scientific propositions; never split an evidentiary chain or invent cosmetic
+  checks merely to reach the floor. There is no category-span quota.
+- Each weight is an **integer 1–5**:
   - **5** — central derivations, load-bearing theorem/tool/parameter choices, final validation logic
   - **3–4** — secondary reasoning, execution evidence, figure/report interpretability
   - **1–2** — minor but scientifically consequential evidence-usability or notation checks
@@ -119,18 +125,18 @@ polish receives no weight. Never reprice criteria from model
 pass/fail rates. If calibration exposes an easy task, add or strengthen a prompt-aligned,
 load-bearing discriminator instead.
 
-## Grade correct conclusions, not plausible activity
+## Grade evidence-linked reasoning, not plausible activity
 
-A fluent derivation, a described workflow, or agreement between report and figure is not
-enough when it ends at the wrong scientific conclusion. Tie reasoning criteria to the
-correct conclusion and to evidence that the relevant execution occurred. Self-consistency
-is necessary, not sufficient: several artifacts can repeat the same fabricated value.
+A described workflow or mutually consistent prose is not proof that analysis ran. Require
+traceable code, evidence, or figures and judge whether the reasoning validly connects them to
+the conclusion. The deterministic checker owns difficult final-answer correctness; the rubric
+owns the load-bearing scientific reasoning. When evidence permits multiple conclusions or the
+source is ambiguous, grade whether uncertainty and alternatives are handled correctly rather
+than forcing the golden wording.
 
-Keep the `criterion` a short, verb-led, atomic assertion. Put the application detail in
-`description`: the evidence the judge must inspect, the correct interpretation, and the
-specific plausible-but-wrong reading that must fail. Formulas, paths, theorem labels, or
-thresholds may remain in the criterion when they are required to make it self-contained;
-do not ban useful specificity merely to shorten the line.
+Keep `criterion` short and verb-led. Use `description` to name the scientific proposition,
+the evidence to inspect, and a concrete failure mode. Add formulas or boundaries only when
+they distinguish correct from incorrect science; do not embed the expected final answer.
 
 ## rubric.json shape
 
@@ -156,17 +162,22 @@ do not ban useful specificity merely to shorten the line.
 
 - **Scientifically valuable** — passes the deletion test: removing the criterion would let materially worse science earn more reward. Apply this to every item, including weight-1 Communication and Completeness items.
 - **Binary** — answerable yes/no ("Derives identity X from Y", not "explains the method well").
-- **Self-contained standard** — embed the exact fact, relationship, formula, interpretation,
-  boundary, or other property that decides pass/fail, and name the submitted artifact the judge
-  should inspect. A paper/section citation is provenance, not a grading standard: the eval-time
-  judge never receives source PDFs, fixtures, datasets, or other task inputs. “Accurate
-  paper-specific account” and open-ended “any correct detail from paper X” criteria are invalid;
-  state the expected content instead. Never add source inputs to `judge_config.json` to repair a
-  criterion.
-- **Atomic — no stacking.** One check per item. "Cites the paper, derives the identity, and labels the figure" must be split into three, so a response can pass one part and fail another. This is the most common rubric defect reviewers flag.
-- **Conclusion-anchored** — reward reasoning only when it supports the scientifically correct conclusion. Describe the wrong-but-plausible interpretation that must fail.
+- **Self-contained standard** — state the scientific relationship, evidentiary boundary, or
+  ambiguity handling that decides pass/fail, and name the submitted evidence. The eval-time judge
+  does not receive source inputs, so a Source Grounding criterion must embed the source-specific
+  fact or ambiguity it tests; it must not silently choose among defensible readings.
+  Never add source inputs to `judge_config.json`.
+- **Atomic scientific proposition** — one independently correct scientific conclusion per item.
+  Linked method → evidence → interpretation requirements may remain together when they establish
+  that one proposition. Split conclusions that can be independently right or wrong. Example:
+  split cross-horizon direction from regime-specific margin status; do not split one executed
+  equivalence argument merely because its evidence appears in code, an array, and a report.
+- **Evidence-anchored** — reward valid reasoning supported by executed evidence. Do not duplicate
+  the final-answer check or require the golden conclusion when another conclusion is scientifically
+  defensible.
 - **Discriminating** — a polished fake, fabricated citation, described-but-unexecuted workflow, or hard-coded result must fail at least one load-bearing item.
-- **Prompt-aligned** — reward only behavior the prompt asked for or the deliverables require; no hidden expectations.
+- **Prompt-aligned** — stay within the requested scientific question and artifacts. The prompt
+  need not disclose the rubric's decomposition, expected inference, or failure examples.
 - **Verifiable** — grade what appears in the artifacts and trajectory, not intent or claims the artifacts contradict.
 - **Evidence-routed** — declare every artifact needed to decide the item in `grader_inputs`.
   Preflight uses this dependency list only to localize missing or invalid evidence; it never
@@ -176,11 +187,8 @@ do not ban useful specificity merely to shorten the line.
   the deterministic required-artifact preflight.
 - **Timeless** — no "the latest paper" or "last month" references.
 - **Objective** — a competent domain reviewer would reach the same verdict. Avoid "insightful", "elegant", "convincing" unless tied to observable evidence.
-- **At least one negative criterion** for a common failure mode — a criterion that prohibits a
-  self-contained, observable behavior ("Must not cite any source outside the embedded allowlist
-  [P1, P2, P3]"; "No credit if the implementation hard-codes the embedded reference outputs
-  [O1, O2]"). A negative item passes when the prohibited behavior is absent. Any natural negative
-  phrasing works; the validator flags a rubric where it detects none, as a review comment.
+- **Negative criteria only when load-bearing** — use one for a concrete observable failure such
+  as hard-coding when no positive criterion already catches it. There is no negative-item quota.
 
 ## Trajectory-aware criteria
 
@@ -194,25 +202,23 @@ Never require a failure or recovery event that the golden cannot exhibit, and ne
 ## Final checklist before accepting rubric.json
 
 - [ ] Valid JSON with a top-level `rubrics` array
-- [ ] At least 15 items (20 for Literature Synthesis; typically at most 25/30), sequential ids
+- [ ] Criterion count is 15–25, or 20–30 for Literature Synthesis; no filler or count-driven splitting; sequential ids
 - [ ] Every item has category / weight / criterion / description / `grader_inputs`
 - [ ] Every `grader_inputs` entry names evidence exposed by `judge_config.json`; use the
       narrowest accurate file path so one missing artifact does not fail unrelated criteria
-- [ ] Every item embeds its complete pass/fail standard; no item requires the grading judge to
-      consult a paper, fixture, dataset, URL, or other task input
+- [ ] Every item embeds a decidable scientific standard without disclosing or duplicating the final answer
 - [ ] Every item, at every weight, passes the scientific-value deletion test; no item rewards cosmetic formatting, bookkeeping, or an arbitrary implementation preference
-- [ ] Categories from the five, spanning at least three
+- [ ] Categories come from the five and reflect the science; no category quota creates filler
 - [ ] Weights are integers 1–5 and vary
 - [ ] Source Grounding items carry a `source`
 - [ ] `source` names WHERE the content came from — paper + section/table/equation, or
       `corpus` for a criterion spanning the set. Never a URL or DOI: the agent reads the
       mounted paper, so a link is not a place anyone can check the criterion against.
       `validate_task.py` fails this.
-- [ ] Every Source Grounding item pins content **only the source supplies** — not the
-      paper's title, not something `instruction.md` already states, not general domain
-      knowledge, and not a contentless "grounds X in paper Y". A criterion a model can
-      satisfy without opening the source tests nothing while still carrying weight
-      (QC: `source_grounding_requires_the_source`).
+- [ ] Every Source Grounding item tests content **only the source supplies** — a fact, method,
+      or material ambiguity, not the title, prompt text, general knowledge, or a contentless
+      “grounds X in paper Y”. For ambiguous content, pin what is unresolved and grade its
+      handling; do not pin one unstated resolution.
 - [ ] Every Source Grounding claim is **what the paper actually says**. The grading judge
       never opens the paper — it checks the report against your criterion, so your
       criterion IS the ground truth. Assert a value the paper does not have and you
@@ -220,7 +226,7 @@ Never require a failure or recovery event that the golden cannot exhibit, and ne
       passes (QC: `rubric_source_fidelity`, which reads the corpus and checks you).
 - [ ] Every Source Grounding criterion would FAIL for an agent that never opened the source — citation formatting, author-year etiquette, and "cites an additional reference" test nothing retrieved and are not Source Grounding
 - [ ] Execution & Validation items name the artifact or trajectory evidence
-- [ ] At least one negative (anti-gaming) criterion
+- [ ] Any negative criterion protects a concrete scientific failure; none exists solely to meet a quota
 - [ ] Every required runtime artifact is in the deterministic preflight manifest; bounded
       size, strict JSON parsing, and required PNG decoding are contract findings routed to
       dependent criteria, not rubric items or global score caps
@@ -230,7 +236,7 @@ Never require a failure or recovery event that the golden cannot exhibit, and ne
 - [ ] No item duplicates a deterministic scientific check
 - [ ] No item grades the scientific correctness of an `answer.json` value; scientific
       interpretation and cross-artifact consistency are allowed, but bare shape is not scored
-- [ ] For every non-Literature task, each required scientific/numeric `answer.json` value is covered by `check_programmatic.py`. Judge-only Literature Synthesis instead grades its structured extraction for source-grounded meaning and cross-artifact consistency; it does not promise exact numerical comparison.
+- [ ] For every non-Literature task, each required scientific/numeric `answer.json` value is covered by `check_programmatic.py`. Judge-only Literature Synthesis uses only difficult final verdicts in `answer.json`; its rubric grades the source-grounded reasoning and cross-artifact consistency behind them.
 - [ ] Every major prompt requirement is covered by a rubric or programmatic check
 - [ ] No item rewards unrequested behavior or forces the golden implementation
 - [ ] Golden report.md scores above 90%, preferably 100%

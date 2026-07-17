@@ -1,7 +1,4 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no pseudocode that gives away the solution, no leaked answers.
 NEVER reveal the root cause. Never say "the bug is in file X" when X is the
@@ -9,17 +6,6 @@ answer. Never permit deleting tests, hardcoding outputs, or replacing the
 project with a clean upstream copy. Difficulty must come from the science. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Scientific context
 
@@ -73,39 +59,21 @@ Write every file below under `/home/agent/results/`.
 | Path | Contents |
 | :---- | :---- |
 | `code/` | The patched copy of the project (or a minimal diff plus instructions to apply it) |
-| `report.md` | Diagnosis: Symptom, Investigation, Root cause, Patch, Verification, Scientific impact |
-| `answer.json` | Structured audit trail of the diagnosis and fix |
+| `report.md` | Evidence-grounded diagnosis, patch justification, verification, and scientific impact |
+| `answer.json` | Difficult final diagnosis and fix status only |
 | `validation/` | Logs showing the broken-state and fixed-state runs <!-- delete this row if not required for this task --> |
 
 `answer.json` must follow this schema:
 
-<!-- Keep the controlled vocabulary for bug_type. Fill string fields with the
-actual diagnosis; do not leave placeholders in the submission. -->
-
 ```json
 {
-  "bug_file": "string",
-  "bug_location": "string",
-  "root_cause_summary": "string",
-  "affected_functions": ["string"],
   "bug_type": "indexing|orientation|unit_conversion|statistical_formula|parser|sparse_access|numerical_stability|data_alignment|other",
-  "symptom_reproduced": true,
-  "broken_reproduction_command": "string",
-  "patch_summary": "string",
-  "changed_files": ["string"],
-  "visible_tests_before": "pass|fail|mixed|not_run",
-  "visible_tests_after": "pass|fail|mixed|not_run",
-  "hidden_generalization_claim": "string",
-  "scientific_impact": "string",
   "fixed": true
 }
 ```
 
-`report.md` requirements:
-
-- Sections: Symptom, Investigation, Root cause, Patch, Verification, Scientific impact
-- Explain what was ruled out during the investigation and why the fix
-  generalizes beyond the visible reproduction case.
+The report must expose the evidence for the root cause, why the patch addresses it, how the
+fixed behavior was verified, and why the fix generalizes. Organize it as needed.
 
 Self-check before submitting:
 

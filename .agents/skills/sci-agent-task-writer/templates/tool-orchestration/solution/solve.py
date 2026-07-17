@@ -51,29 +51,7 @@ def build_answer() -> dict:
     s2 = stage_2_normalize(s1)
     s3 = stage_3_analyze(s2)
     return {
-        "workflow_status": "completed",
-        "tools_used": [
-            {
-                "name": "<tool>",
-                "version": None,
-                "role": "input_fetch",
-                "fallback_used": False,
-            }
-        ],
-        "workflow_steps": [
-            {
-                "step_id": "S1",
-                "tool": "<tool>",
-                "inputs": [],
-                "outputs": [],
-                "key_parameters": {},
-                "validation": "",
-            }
-        ],
-        "primary_results": {},
-        "intermediate_checks": {},
-        "quality_controls": {},
-        "limitations": [],
+        "primary_result": s3["primary_result"],
     }
 
 

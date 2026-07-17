@@ -34,7 +34,7 @@ Required and optional files for this type:
 
 ```
 tasks/<task_name>/
-├── instruction.md      required   standard preamble + scientific prompt + Deliverables (agent-facing)
+├── instruction.md      required   scientific prompt + Deliverables (agent-facing)
 ├── task.toml           required   metadata + config; domain/task_type from the claim; labels in [metadata].tags
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
@@ -220,6 +220,6 @@ Example: scientific-agent-env (python 3.11, numpy 1.24, pandas 2.0, scipy 1.11, 
 - [ ] HIDDEN_CASES use different inputs than the prompt (anti-cheat)
 - [ ] solve.py runs cleanly and scores reward = 1.0
 - [ ] answer.json is compact, not a substitute for testing code
-- [ ] Standard preamble kept intact in instruction.md; no extra harness boilerplate
+- [ ] Prompt contains the scientific task and fair output contract, without harness boilerplate
 - [ ] You could build the golden solution yourself in a few hours
 - [ ] Difficulty comes from the **science**, not confusing instructions

@@ -1,5 +1,8 @@
 # Post-authoring grader audit checklist
 
+Apply `../../sci-agent-task-writer/reference/task-writing-policy.md` throughout. In particular,
+delete unnecessary grading before adding disclosure, fields, or criteria.
+
 - [Inventory the completed contract](#1-inventory-the-completed-contract)
 - [Assign exactly one substantive owner](#2-assign-exactly-one-substantive-owner)
 - [Audit coverage and discrimination](#3-audit-coverage-and-discrimination)
@@ -76,9 +79,10 @@ Remove such requirements from the task contract instead of retaining them at low
 ### Optional design lenses (advisory only)
 
 These lenses can help diagnose calibration, but they are not audit requirements or QC pass
-conditions. Do not reject a task merely because it lacks a strict pairing or a particular
-number of criteria; report a defect only when the lens reveals a concrete scientific coverage,
-fairness, duplication, or discrimination problem.
+conditions. Enforce the 15–25 criterion range, or 20–30 for Literature Synthesis, but do not
+invent a strict implementation-to-reasoning pairing, category quota, or negative-item quota.
+Beyond the count contract, report a defect only when the lens reveals a concrete scientific
+coverage, fairness, duplication, or discrimination problem.
 
 - For a central calculation, optionally pair the deterministic implementation check with
   distinct rubric reasoning about the same scientific object: method or derivation,
@@ -98,7 +102,8 @@ fairness, duplication, or discrimination problem.
 
 For every row, verify:
 
-- the check traces to an explicit prompt or schema requirement;
+- mechanical checks trace to an explicit prompt or schema requirement; scientific rubric
+  checks stay within the requested question without requiring one-to-one disclosure;
 - no second grader scores the same property;
 - the mechanism can distinguish correct from wrong work;
 - removing each rubric criterion would admit a submission with materially worse science;
@@ -110,12 +115,12 @@ For every row, verify:
 - programmatic components use positive finite relative weights normalized by their total,
   with the primary scientific answer/result carrying more total weight than secondary
   diagnostics and no nonlinear cap or override erasing unrelated earned credit;
-- rubric criteria are atomic, binary, observable, and tied to the correct conclusion;
-- every rubric criterion remains decidable after hiding its `source` metadata and all task
-  inputs: its own text embeds the complete standard, while `judge_config.json` exposes the
-  submitted artifact being graded. Open a PDF only afterward to verify an embedded fact is
-  faithful to its source; never use the PDF to make an incomplete criterion gradable and never
-  attach source inputs to the eval-time judge;
+- rubric criteria are binary, observable, and atomic at the level of one scientific
+  proposition; a linked reasoning chain may span multiple artifacts;
+- every rubric criterion remains decidable after hiding its `source` metadata and all task inputs:
+  its text embeds the scientific relationship or ambiguity being tested, while
+  `judge_config.json` exposes the submission evidence. It need not embed the final answer or
+  force one resolution of a genuine ambiguity; never attach source inputs to the eval-time judge;
 - trajectory criteria can also pass the golden through artifact evidence, because the
   golden has no trajectory.
 

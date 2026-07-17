@@ -32,32 +32,7 @@ def compute_bounded_stats() -> dict:
 def build_answer() -> dict:
     stats = compute_bounded_stats()
     return {
-        "primary_conclusion": "{{ONE_SENTENCE_CONCLUSION}}",
-        "claim_verdict": "supported",
-        "key_effects": {
-            "{{EFFECT_NAME}}": {
-                "estimate": 0.0,
-                "interval_low": 0.0,
-                "interval_high": 0.0,
-                "units": "{{UNITS}}",
-                "practical_interpretation": "{{WHAT_THE_EFFECT_MEANS_IN_PRACTICE}}",
-            }
-        },
-        "strongest_evidence": [
-            {
-                "source_artifact": "data/{{FILE}}",
-                "computed_value": "{{STATISTIC_AND_VALUE}}",
-                "interpretation": "{{WHY_THIS_SUPPORTS_THE_VERDICT}}",
-            }
-        ],
-        "uncertainty_checks": {
-            "statistical_uncertainty": "{{CI_OR_VARIABILITY_STATEMENT}}",
-            "sensitivity_or_robustness": "{{ROBUSTNESS_CHECK_RESULT}}",
-            "scope_limit": "{{CONDITIONS_THE_RESULTS_DO_NOT_COVER}}",
-        },
-        "alternative_explanations": ["{{CONFOUNDER_OR_ALTERNATIVE}}"],
-        "main_limitation": "{{EVIDENCE_TIED_LIMITATION}}",
-        "recommended_follow_up": ["{{CONCRETE_NEXT_CHECK}}"],
+        "claim_verdict": stats["claim_verdict"],
     }
 
 

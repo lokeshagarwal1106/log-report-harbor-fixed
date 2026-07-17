@@ -3,7 +3,7 @@
 Runs the golden validation and writes solution/answer.json. Must be fully
 deterministic: fixed seed, no wall clock, no network. Every verdict, metric,
 and interval in the answer is computed by this script, never typed by hand.
-This script should also write the 1-3 evidence figures into results/figures/
+This script should also write the 1-3 required evidence figures into results/figures/
 (effect estimate with uncertainty, baseline comparison, sensitivity curve),
 where `results` is the output dir passed as argv[1] (see main()).
 """
@@ -25,8 +25,8 @@ def run_validation() -> dict:
     """Execute the pre-registered validation from solution/design.md.
 
     Loads the data, computes the primary metric, the uncertainty interval,
-    the controls or baselines, and the sensitivity checks. Returns everything
-    build_answer needs and saves the evidence figures under results/figures/.
+    the controls or baselines, and the sensitivity checks. Preserve intermediate
+    evidence for the report and figures; return the final verdicts for answer.json.
     """
     rng = np.random.default_rng(SEED)
     raise NotImplementedError
@@ -35,38 +35,8 @@ def run_validation() -> dict:
 def build_answer() -> dict:
     results = run_validation()
     return {
-        "task_hypothesis": "{{HYPOTHESIS_STATEMENT}}",
-        "hypothesis_verdict": "supported",
-        "decision_rule": "",
-        "primary_metric": {
-            "name": "",
-            "value": 0.0,
-            "threshold_or_reference": 0.0,
-            "units": "",
-            "passes_decision_rule": True,
-        },
-        "subclaim_verdicts": [
-            {
-                "subclaim_id": "H1",
-                "verdict": "supported",
-                "key_value": 0.0,
-                "evidence_summary": "",
-            }
-        ],
-        "uncertainty": {
-            "interval_type": "bootstrap_ci",
-            "lower": 0.0,
-            "upper": 0.0,
-            "interpretation": "",
-        },
-        "controls_or_baselines": [
-            {"name": "", "result": 0.0, "comparison_to_primary": ""}
-        ],
-        "sensitivity_checks": [
-            {"check": "", "result": "", "verdict_impact": "unchanged"}
-        ],
-        "main_limitation": "",
-        "recommended_follow_up": [""],
+        "hypothesis_verdict": results["hypothesis_verdict"],
+        "subclaim_verdicts": results["subclaim_verdicts"],
     }
 
 

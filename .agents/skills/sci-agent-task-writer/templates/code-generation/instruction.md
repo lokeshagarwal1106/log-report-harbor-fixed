@@ -1,23 +1,9 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no pseudocode that gives away the solution, no leaked answers.
 Difficulty must come from the science. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Background
 
@@ -102,11 +88,8 @@ answer.json is a receipt, not the product. -->
 }
 ```
 
-`report.md` requirements:
-
-- Sections: {{REPORT_SECTIONS}} <!-- e.g. Implementation, Source mapping, Validation, Assumptions, Limitations -->
-- State what was implemented, how it maps to the source, what was tested,
-  and what assumptions were made.
+`report.md` must make the implementation, source mapping, validation, assumptions, and
+limitations inspectable. Organize it as needed.
 
 Self-check before submitting:
 

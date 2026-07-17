@@ -1,5 +1,5 @@
 {
-  "_comment": "Starter only: extend to 15-25 items per reference/rubric-writing.md. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Grade pipeline reasoning, method appropriateness, validation quality, interpretation, and evidence consistency; do not duplicate numeric programmatic checks. Replace TODO items; delete this key before submitting.",
+  "_comment": "Starter only. Complete this to 15-25 distinct, load-bearing scientific criteria. Grade linked pipeline reasoning, method appropriateness, validation, interpretation, and evidence consistency without duplicating numeric checks or adding filler. Golden report must score >90%, preferably 100%. Replace TODO items and delete this key before submitting.",
   "rubrics": [
     {
       "id": 1,
@@ -46,8 +46,8 @@
       "id": 6,
       "category": "Communication",
       "weight": 2,
-      "criterion": "Must NOT report final metrics as fixed constants without the pipeline evidence that produced them; the report and answer.json must agree on post-QC counts, split sizes, and baseline-vs-final metrics.",
-      "description": "Negative criterion: fails when finals appear with no supporting audit fields, or when report numbers contradict answer.json. Passes when the reported result is traceable to the pipeline evidence.",
+      "criterion": "Must NOT present the final result as supported when the submitted code and scientific artifacts do not establish the evidence chain that produced it.",
+      "description": "Fail when the result is hard-coded, described but not executed, or contradicted by submitted evidence. Pass when code, evidence artifacts, and interpretation form a coherent executed analysis; do not require audit fields in answer.json.",
       "grader_inputs": ["report.md", "answer.json", "code/"]
     }
   ]

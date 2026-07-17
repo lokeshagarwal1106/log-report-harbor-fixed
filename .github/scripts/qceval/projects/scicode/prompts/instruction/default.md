@@ -112,17 +112,35 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
    5 — One referenced source is missing OR a prominent referenced source is mounted but the specific section / table the prompt asks for lies outside the bundled page range OR an appendix the prompt requires isn't included.
    1 — Multiple referenced sources are absent OR the crux source (the one the task primarily reasons over) is missing or incomplete.
 
-## SC4 task_type_fit  (ground in: instruction.md + task.toml)
+## SC4 task_type_fit  [CRITICAL]  (ground in: instruction.md + task.toml)
 
-**Rubric:** The instruction clearly corresponds to exactly one SciCode task type — End-to-end Analysis, Tool Orchestration, Hypothesis Validation, Literature Synthesis, Code Generation, Result Interpretation, or Error Diagnosis — and the actual structure of the prompt matches the declared `task_type` in `task.toml`.
+**Rubric:** The instruction has one primary SciCode task type, and its dominant scientific capability and hard part match the declared `task_type` in `task.toml`.
 
-**Rationale:** The task type determines what the prompt must contain. A "Literature Synthesis" labelled as "End-to-end Analysis" will get graded against the wrong rubric shape downstream. Whether each required prompt element (scientific context, inputs, method, deliverables) is present in sufficient detail is judged elsewhere (SC5 framing, SC6 inputs, SC8 deliverable contract, SC16 deliverables block) — this rubric is solely about type identification.
+**Rationale:** A wrong type applies the wrong downstream task shape and grading expectations. SC4 classifies the primary ask; other dimensions judge whether its inputs, method, and deliverables are complete.
 
-  10 — `task.toml` task_type matches one SciCode type exactly; the instruction's shape unambiguously realizes that type; no straddling.
-   8 — `task.toml` task_type matches one SciCode type; the instruction's shape clearly realizes that type with only cosmetic gaps.
-   7 — Type matches; one shape detail makes a different type a plausible reading but the primary type is still clear.
-   5 — The prompt straddles two types with one being primary but the other meaningfully present; OR `task.toml` task_type is correct but the instruction's structure looks more like a different type.
-   1 — `task.toml` task_type doesn't match the actual ask (e.g. declared "Hypothesis Validation" but instruction only requires text extraction); OR the prompt straddles two types with no clear primary.
+### Canonical distinctions
+
+- **End-to-end Analysis:** starts from raw or semi-raw scientific data; the hard part is executing a broad analysis that creates the primary results and conclusions.
+- **Tool Orchestration:** the hard part is choosing, sequencing, parameterizing, and validating multiple independent scientific tool interfaces whose outputs form load-bearing cross-tool handoffs. Several steps or ordinary library operations inside one program do not by themselves make orchestration.
+- **Hypothesis Validation:** starts from a stated claim or fixed hypotheses; the hard part is designing and executing a test and reaching an evidence-based verdict.
+- **Literature Synthesis:** starts from multiple scientific sources; the hard part is faithful cross-source integration of agreements, disagreements, scope, assumptions, limitations, or gaps.
+- **Code Generation:** reusable executable scientific code implementing a specified method or behavior is the primary product.
+- **Result Interpretation:** starts from existing primary results; the hard part is explaining what they establish, their practical meaning and uncertainty, and what they do not establish.
+- **Error Diagnosis:** starts from a broken scientific implementation or workflow with a visible symptom; the hard part is reproducing, isolating, patching, and verifying the defect.
+
+### Classification and blocking rule
+
+Use only `instruction.md` and the declared label in `task.toml`. Identify the starting evidence, dominant capability and hard part, primary product, and observable success condition. Choose the primary type by those features, not by labels, filenames, or the mere presence of code, papers, tools, results, hypotheses, or debugging.
+
+A missing type-specific deliverable is a completeness issue, not a task-type mismatch, unless the instruction's actual primary ask realizes a different type.
+
+Because SC4 is blocking, scores 1–6 require an unambiguous mismatch. A score below 7 must cite instruction evidence for the primary ask, identify the different canonical type that clearly dominates, and explain why the declared type is not reasonably defensible. If the task genuinely overlaps types, the declared type remains reasonably defensible, or the evidence is ambiguous, score 7 or higher.
+
+  10 — The declared type unambiguously matches the primary scientific capability and hard part.
+   8 — The declared type clearly dominates; features of neighboring types are incidental.
+   7 — The declared type is reasonably defensible despite genuine overlap or ambiguity.
+   5 — A different canonical type clearly dominates and the declared type is not reasonably defensible.
+   1 — The instruction categorically realizes a different type and contradicts the declared type's defining distinction.
 
 ## SC5 scientific_framing  [CRITICAL]  (ground in: instruction.md)
 
@@ -162,9 +180,16 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 
 ## SC8 deliverable_specifications  [CRITICAL]  (ground in: instruction.md + agent_visible_files)
 
-**Rubric:** The instruction defines observable, machine-checkable structural outputs: result paths under `/home/agent/results/`, per-artifact schemas (named keys, file structure, required sections), value types (int / float / str / array shape), units of numeric values, figure filenames and required visual content, and report sections (named, ordered or unordered).
+**Rubric:** The instruction discloses the complete **mechanical acceptance contract**: required
+paths under `/home/agent/results/`, every scored structured-output field and representation,
+units, and any specifically required file or section. It states a figure's scientific purpose
+when figure content is graded, but does not prescribe axes, panels, colours, reference lines, or
+other presentation choices unless that encoding is scientifically essential and graded.
 
-This rubric does NOT grade numeric tolerances. Numeric tolerance enforcement is handled outside instruction_qc (by the constants in `tests/check_programmatic.py`); the agent does not need to be told the tolerance, only that one applies.
+If a requested numerical final answer is checked against a tolerance that determines whether a
+scientifically valid result passes, disclose that acceptance boundary. Before requesting more
+disclosure, ask whether the field or check is necessary; delete unnecessary intermediate fields,
+format checks, and presentation rules instead of publishing their grading recipe.
 
 **Structured-output audit (required).** For every required JSON, CSV, or other structured
 artifact, reconstruct the complete output contract from `instruction.md` and any complete
@@ -185,18 +210,20 @@ to an omitted file, do not approve completeness: score 6 and request human revie
 contract could not be verified. If the visible instruction/file combination is intrinsically
 incomplete or ambiguous, score 5 or lower.
 
-**Rationale:** Structural checks, programmatic checks, and LLM-judge graders need the contract for what to look for. "Produce a summary of the findings" is ungradable; "write `report.md` containing sections Scope/Methods/Findings/Discussion, plus `answer.json` with keys X/Y/Z (all floats)" is.
+**Rationale:** A correct submission must not fail a hidden mechanical rule. Scientific reasoning
+criteria are different: once the task asks for a justified answer, the rubric may evaluate the
+necessary reasoning without listing its decomposition or expected result in the prompt.
 
-  10 — Every structural element is explicit in the instruction plus any completely attached named contract file: paths, complete nested schemas, types/shapes, units, figure filenames + required content, and ordered/named sections.
-   8 — The complete contract is explicit; one or two cosmetic details that cannot change acceptance are implicit but standard.
-   7 — The complete acceptance-bearing contract is explicit; one genuinely optional presentation detail is left to an obvious convention.
-   5 — One material acceptance-bearing element is missing or ambiguous (a nested JSON field/tree or type is omitted; dotted notation permits two encodings; figure content is unspecified; report sections are unclear).
-   1 — Multiple material schema elements are missing/ambiguous, or deliverables are described only in prose without paths, complete schemas, or checkable artifacts.
+  10 — Every necessary mechanical rule is visible; scientific and presentation choices remain open.
+   8 — The contract is complete; one harmless cosmetic detail is implicit.
+   7 — All acceptance-bearing mechanics are visible; an optional convention is left open.
+   5 — One necessary path, schema item, representation, unit, tolerance, or externalized artifact is hidden or ambiguous.
+   1 — Multiple material mechanical rules are hidden, or the required artifacts are not identifiable.
 
 ## SC9 prompt_grader_alignment  [CRITICAL]  (ground in: instruction.md + agent_visible_files + task.toml + check_programmatic + rubric)
 
-**Rubric:** Every acceptance-bearing output, presentation, and externalization requirement is
-present in the user-visible prompt package. The prompt must tell the agent WHAT it must produce
+**Rubric:** Every acceptance-bearing output and externalization requirement is present in the
+user-visible prompt package. The prompt must tell the agent WHAT it must produce
 and WHAT reasoning or evidence it must make observable; it does not have to reproduce the
 grader's diagnostic decomposition of whether that answer or reasoning is scientifically sound.
 This rubric is about *hidden obligations*, not about requiring the prompt to contain the rubric,
@@ -228,8 +255,10 @@ supply this contract.
 
 Specific externalized-content obligations also require disclosure. If reward depends on the
 presence of a particular report section, topic unrelated to the stated scientific question,
-quotation or verbatim paragraph from a particular source location, citation count or location,
-figure panel, or other presentation choice, the prompt package must request it. Likewise, if the rubric assesses
+quotation or verbatim paragraph from a particular source location, or citation count or location,
+the prompt package must request it. A figure layout or other presentation choice should not earn
+reward unless the encoding is scientifically essential; remove the grade when it is not, and
+disclose the encoding when it is. Likewise, if the rubric assesses
 the agent's written reasoning, the prompt must require an explanatory artifact that asks the
 agent to show, explain, justify, interpret, or otherwise externalize that reasoning. A prompt that
 asks only for a bare answer or number cannot silently grade an absent derivation in `report.md`.
@@ -255,7 +284,7 @@ name the expected inference, enumerate every necessary reasoning step or failure
 the correct conclusion, or reproduce rubric pass/fail examples. That would leak the work the task
 is meant to measure and turn an outcome-based scientific prompt into a checklist. A criterion is
 hidden only when a scientifically correct, rigorously justified response to the visible task can
-still lose reward solely for omitting an undisclosed output, presentation, coverage, or
+still lose reward solely for omitting an undisclosed output, coverage, or
 externalization obligation. It is not hidden when reward is lost because the submitted answer or
 requested justification is scientifically incorrect, incomplete, unsupported, or overclaimed.
 
@@ -263,8 +292,8 @@ requested justification is scientifically incorrect, incomplete, unsupported, or
 code files, and supplemental artifacts are declared, but none of that reviewer configuration
 reaches the agent. Every enforced mechanical contract item must therefore also appear in
 `instruction.md` or a complete, explicitly named mounted contract file. Report structure is not
-declared in `task.toml`; any specifically required report sections or presentation elements must
-be stated in the agent-visible instruction.
+declared in `task.toml`; any specifically required report content must be stated in the
+agent-visible instruction. Do not turn heading or presentation preferences into requirements.
 
 A requirement may be stated as a **template** rather than a literal, and that counts as visible so long as the agent can expand it from what it sees: `"<prefix>_h1_mean_difference"` plus "write each `<prefix>_` field once as `visible_` and once as `alternate_`" is visible; `"{instance}_lower_n{n}.cnf"` is visible when the instance labels come from a mounted fixture. Do not flag a template the agent can resolve.
 
@@ -274,7 +303,8 @@ every exact `answer.json` path, type, shape, enum, ordering rule, and value mean
 one-to-one contract in `<instruction>` or a complete `<agent_visible_files>.files` entry. Then
 inspect `<rubric>` for obligations to expose reasoning or include specific content. Verify that
 the visible task requests an appropriate explanatory artifact and discloses every specific
-presentation or coverage demand. Do NOT require one prompt sentence per scientific reasoning
+coverage demand. For a presentation-only demand, recommend deleting the grade before adding
+prompt detail. Do NOT require one prompt sentence per scientific reasoning
 criterion: decide whether each criterion evaluates the quality of reasoning necessary to answer
 and justify the stated task, or instead invents a new thing the agent had to say or produce. Use
 grader files only to prove enforcement and agent-visible files only to prove disclosure. Name
@@ -310,12 +340,12 @@ If the agent was asked to provide and justify a scientific answer, grading wheth
 reasoning is correct and sufficient measures capability; disclosing every diagnostic criterion
 would disclose the solution strategy.
 
-  10 — Every mechanical contract and specific output/presentation obligation is explicit; all reasoning criteria assess scientific quality necessary to the visible question and requested explanation.
-   8 — The full contract and externalization obligation are visible; one or two cosmetic presentation details are implicit but cannot change substantive acceptance.
-   7 — All material contract and externalization requirements are visible; one minor presentation convention is implicit and unambiguously inferable.
+  10 — Every necessary mechanical contract and externalization obligation is explicit; presentation-only preferences are ungraded; all reasoning criteria assess scientific quality necessary to the visible question and requested explanation.
+   8 — The full contract and externalization obligation are visible; one harmless ungraded cosmetic detail is implicit.
+   7 — All material contract and externalization requirements are visible; one minor non-scoring convention is implicit.
    6 — A potentially material criterion may be disclosed by an explicitly named mounted file, but that file is listed as omitted from QC evidence; request human review.
    5 — One material obligation is hidden — for example an exact schema item, artifact, quotation, citation, report section, or requirement to show reasoning that appears in neither instruction.md nor a complete agent-visible file.
-   1 — Multiple material output/presentation/externalization obligations are hidden; OR reasoning dominates reward but the prompt requests only bare answers and no artifact that exposes reasoning.
+   1 — Multiple material output or externalization obligations are hidden; OR reasoning dominates reward but the prompt requests only bare answers and no artifact that exposes reasoning.
 
 ## SC10 determinism  [CRITICAL]  (ground in: instruction.md + task.toml)
 
@@ -462,10 +492,15 @@ This rubric does NOT cover figure-vs-image content (that is SC20), scope-vs-requ
 
 Heuristic: count the prompt's mandatory rules. If most of them are exact-count / exact-order / exact-format / one-to-one bookkeeping, and the substantive scientific work is in the minority of stated requirements, the task is compliance-dominated.
 
+The canonical task-type figure ranges are legitimate output constraints, not compliance
+domination by themselves: End-to-end Analysis uses 0–2; Hypothesis Validation and Literature
+Synthesis use 1–3; Result Interpretation uses 1–3 interpreted or generated evidence figures;
+Tool Orchestration uses 0–3; Code Generation and Error Diagnosis figures are optional.
+
 **Task-type carve-out (raise the threshold by 2 anchors).** Some task types are intrinsically structure-dominated by design — the deliverable shape IS the assessment, not a wrapper around it. For these, what looks like "compliance burden" is the actual scientific task. Check `task.toml [metadata].task_type` (or `[task]` keywords) — if it matches any of the following, score the compliance load against a higher bar:
 
   - `literature_synthesis` — structured citation tables, evidence records, and exact section orderings are how synthesis quality is assessed.
-  - `result_interpretation` — structured `answer.json` schemas with many fields are *the* mechanism for grading reproducibility of result reading.
+  - `result_interpretation` — concise final interpretations may be structured, but intermediate evidence still belongs in artifacts rather than a large `answer.json` schema.
   - `error_diagnosis` — bug-localization tasks require specific schema fields naming the diagnosis category, which look like leakage but are the assessment.
   - `tool_orchestration` — exact ordering of tool calls and exact output formats are the orchestration test.
 
@@ -479,15 +514,20 @@ For tasks matching one of those types, "compliance-dominated" should score 7 ins
 
 ## SC20 figure_vs_image_consistency  [CRITICAL]  (ground in: instruction.md + attached `solution/` images)  (split from old SC13)
 
-**Rubric:** When `solution/` images are attached as vision input, the visible content of each image is consistent with what the instruction says that figure must show.
+**Rubric:** When `solution/` images are attached as vision input, each image serves the
+scientific purpose stated in the instruction and does not contradict it. Compare the evidence
+and inference communicated, not unrequested visual styling.
 
-**Rationale:** The agent will produce a figure to match the instruction's description. If the instruction states a specific required visual property (a minimum count of marked elements, a required layout, a particular type of annotation) but the attached `solution/<figure>.png` doesn't satisfy that property, the agent's output will be docked either for matching the prose (and diverging from the golden reference) or for matching the reference (and diverging from the prose) — both correct readings are penalised. If no image is attached for a referenced figure, score 10 (rubric cannot fail in absence of evidence; SC1 and SC3 already cover the missing-content case).
+**Rationale:** A figure can be graded for scientifically faithful communication without making
+one layout the answer. If the prompt genuinely requires a scientifically essential encoding,
+the golden must honor it. If no relevant image is attached, score 10; other dimensions cover
+missing deliverables.
 
-  10 — No instruction-referenced figure is contradicted by its attached `solution/` image; every visible image matches its description; OR no relevant images are attached.
-   8 — Every attached image matches the instruction's description on every material element; one cosmetic detail (a colour, a label placement) differs harmlessly.
-   7 — Attached images match the instruction's description on every material element; one optional element described in prose is missing from the image but not required.
-   5 — One attached image contradicts the instruction on a material element the agent must reproduce (a required visual cue, a stated minimum count of elements, a required layout dimension).
-   1 — An attached image directly contradicts the instruction's required figure content, OR multiple attached images contradict their descriptions in ways the agent cannot reconcile.
+  10 — Every attached image faithfully communicates the requested scientific evidence; OR no relevant image is attached.
+   8 — The scientific content matches; one cosmetic choice differs harmlessly.
+   7 — The scientific purpose is met; one optional element is absent.
+   5 — One image contradicts a required scientific relationship or inference.
+   1 — Multiple images contradict the task's scientific purpose or evidence.
 
 ## SC21 scope_vs_requirements  [CRITICAL]  (ground in: instruction.md)  (split from old SC13)
 
