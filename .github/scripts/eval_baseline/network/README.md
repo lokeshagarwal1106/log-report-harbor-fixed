@@ -16,9 +16,10 @@ Cookbook-pattern web-search blocker. Adapted from [harbor-cookbook's dns-blackli
 `blocklist.txt` lists web-search engines, academic-search aggregators, code-search portals, code/model/data hosting, and preprint repositories — the routes an agent would plausibly use to look up or retrieve an existing solution. Domains NOT on the list resolve normally. Specifically NOT blocked:
 
 - `pypi.org`, `files.pythonhosted.org` (so `pip install` works)
+- `raw.githubusercontent.com` (Harbor's Codex and Gemini adapters fetch the NVM bootstrap script from this host before starting the agent)
 - model-provider APIs such as `api.openai.com`, `api.anthropic.com`, and `generativelanguage.googleapis.com`
 
-GitHub's primary web, API, clone/archive, raw-content, release-asset, image, static-asset, and container-registry hosts are blocked. Hugging Face's Hub, dataset API, Xet storage, CDN, and legacy LFS hosts are also blocked. Preprint coverage includes arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, SSRN, Preprints.org, OSF and its disciplinary services, OpenReview, IACR ePrint, Authorea, HAL, SciELO Preprints, and Zenodo.
+GitHub's primary web, API, clone/archive, release-asset, image, static-asset, and container-registry hosts are blocked; raw content is the narrow bootstrap exception above. Hugging Face's Hub, dataset API, Xet storage, CDN, and legacy LFS hosts are also blocked. Preprint coverage includes arXiv, bioRxiv, medRxiv, ChemRxiv, TechRxiv, Research Square, SSRN, Preprints.org, OSF and its disciplinary services, OpenReview, IACR ePrint, Authorea, HAL, SciELO Preprints, and Zenodo.
 
 The entries are deliberately exact because `/etc/hosts` cannot enforce a wildcard over arbitrary subdomains.
 
