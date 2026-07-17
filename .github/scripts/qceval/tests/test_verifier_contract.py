@@ -154,6 +154,50 @@ class VerifierPromptOwnershipTests(unittest.TestCase):
         self.assertIn("complete contents appear in `<agent_visible_files>`", normalized)
         self.assertIn("score 6 and request human review", normalized)
 
+    def test_instruction_qc_task_type_fit_is_conservative_blocking_gate(self) -> None:
+        prompt = INSTRUCTION_PROMPT.read_text(encoding="utf-8")
+        sc4 = prompt.split("## SC4 task_type_fit", 1)[1].split(
+            "## SC5 scientific_framing", 1
+        )[0]
+        normalized = " ".join(sc4.split())
+
+        self.assertIn("task_type_fit", llm_judges._INSTRUCTION_CRITICAL)
+        self.assertIn("[CRITICAL]", sc4)
+        for task_type in (
+            "End-to-end Analysis",
+            "Tool Orchestration",
+            "Hypothesis Validation",
+            "Literature Synthesis",
+            "Code Generation",
+            "Result Interpretation",
+            "Error Diagnosis",
+        ):
+            with self.subTest(task_type=task_type):
+                self.assertIn(f"**{task_type}:**", sc4)
+
+        for classification_feature in (
+            "starting evidence",
+            "dominant capability and hard part",
+            "primary product",
+            "observable success condition",
+        ):
+            with self.subTest(classification_feature=classification_feature):
+                self.assertIn(classification_feature, normalized)
+
+        self.assertIn("completeness issue, not a task-type mismatch", normalized)
+        self.assertIn("scores 1–6 require an unambiguous mismatch", normalized)
+        self.assertIn("not reasonably defensible", normalized)
+        self.assertIn("score 7 or higher", normalized)
+        for completeness_detail in (
+            "design.md",
+            "answer.json",
+            "hidden execution tests",
+            "three to ten",
+            "held-out cases",
+        ):
+            with self.subTest(completeness_detail=completeness_detail):
+                self.assertNotIn(completeness_detail, sc4)
+
     def test_instruction_qc_owns_hidden_checker_schema_requirements(self) -> None:
         prompt = INSTRUCTION_PROMPT.read_text(encoding="utf-8")
         sc9 = prompt.split("## SC9 prompt_grader_alignment", 1)[1].split(
@@ -339,8 +383,9 @@ class VerifierPromptOwnershipTests(unittest.TestCase):
         normalized = " ".join(atomicity.split())
 
         self.assertIn("atomicity  *(critical)*", rubric_prompt)
-        self.assertIn("Count override (mandatory)", atomicity)
-        self.assertIn("unique rubric criteria", normalized)
+        self.assertIn("one independently correct **scientific proposition**", atomicity)
+        self.assertIn("Count unique criteria with a real independent-conclusion defect", atomicity)
+        self.assertIn("linked method → evidence → interpretation chain", atomicity)
         self.assertIn("1–3 stacked criteria — NEEDS_REVIEW", normalized)
         self.assertIn("4–6 stacked criteria — REJECT", normalized)
         self.assertIn("7–9 stacked criteria — REJECT", normalized)

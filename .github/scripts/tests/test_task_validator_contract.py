@@ -997,6 +997,38 @@ class RequiredContentContractTests(unittest.TestCase):
         self.assertEqual(1, len(figure_results))
         self.assertEqual("FAIL", figure_results[0]["status"])
 
+    def test_task_specific_figure_ranges(self) -> None:
+        def figure_status(task_type: str, count: int) -> list[str]:
+            task = Path(self._tmp.name) / f"{task_type}_{count}"
+            figures = task / "solution/figures"
+            figures.mkdir(parents=True)
+            for i in range(count):
+                (figures / f"evidence_{i}.png").write_bytes(b"png")
+            report = self.validator.Report()
+            self.validator.check_required_files(
+                task, self.validator.TYPE_SPECS[task_type], task_type, report
+            )
+            return [
+                result["status"] for result in report.results
+                if "solution figures" in result["message"]
+            ]
+
+        cases = (
+            ("code_generation", 4, []),
+            ("error_diagnosis", 4, []),
+            ("end_to_end", 3, ["WARN"]),
+            ("hypothesis_validation", 0, ["FAIL"]),
+            ("hypothesis_validation", 3, ["PASS"]),
+            ("hypothesis_validation", 4, ["WARN"]),
+            ("literature_synthesis", 0, ["FAIL"]),
+            ("literature_synthesis", 4, ["WARN"]),
+            ("result_interpretation", 4, ["WARN"]),
+            ("tool_orchestration", 4, ["WARN"]),
+        )
+        for task_type, count, expected in cases:
+            with self.subTest(task_type=task_type, count=count):
+                self.assertEqual(expected, figure_status(task_type, count))
+
     def test_schema_lists_require_nonempty_string_entries_and_core_shape(self) -> None:
         report = self.validator.Report()
         toml_data = {
@@ -1535,6 +1567,39 @@ class JudgeConfigContractTests(unittest.TestCase):
             for result in report.results
         ))
 
+    def test_rubric_count_ranges_follow_task_type_contract(self) -> None:
+        rubric_path = self.task / "tests/rubric.json"
+
+        def count_status(task_type: str, count: int) -> str:
+            items = [{
+                "id": i,
+                "category": "Scientific Correctness",
+                "weight": 5,
+                "criterion": f"Establishes scientific proposition {i}.",
+                "description": "Inspect the submitted evidence.",
+                "grader_inputs": ["report.md"],
+            } for i in range(1, count + 1)]
+            report = self.validator.Report()
+            self.validator.check_rubric(
+                self.task, self.validator.TYPE_SPECS[task_type],
+                {rubric_path: {"rubrics": items}}, report, task_type,
+            )
+            matches = [
+                result for result in report.results
+                if any(marker in result["message"] for marker in (
+                    "fewer than the required", "required range", "above the normal maximum"
+                ))
+            ]
+            self.assertEqual(1, len(matches))
+            return matches[0]["status"]
+
+        for count, expected in ((14, "FAIL"), (15, "PASS"), (25, "PASS"), (26, "WARN")):
+            with self.subTest(task_type="code_generation", count=count):
+                self.assertEqual(expected, count_status("code_generation", count))
+        for count, expected in ((19, "FAIL"), (20, "PASS"), (30, "PASS"), (31, "WARN")):
+            with self.subTest(task_type="literature_synthesis", count=count):
+                self.assertEqual(expected, count_status("literature_synthesis", count))
+
     def test_unprefixed_exact_code_file_populates_required_manifest(self) -> None:
         self.toml["expected_output"]["schema"]["code_files"] = ["model.py"]
         self.assertFalse(self._report(self.config).has_fail)
@@ -1562,7 +1627,7 @@ class JudgeConfigContractTests(unittest.TestCase):
         code_item = next(item for item in rubric["rubrics"] if item["id"] == 11)
         contract = f"{code_item['criterion']} {code_item['description']}".lower()
 
-        self.assertIn("structured extraction", contract)
+        self.assertIn("source-grounded evidence", contract)
         self.assertIn("scientific figures", contract)
         self.assertNotIn("report", contract)
         self.assertNotIn("answer.json", contract)

@@ -31,21 +31,9 @@ def patched_run() -> dict:
 
 
 def build_answer() -> dict:
-    results = patched_run()
+    patched_run()
     return {
-        "bug_file": "{{BUG_FILE}}",
-        "bug_location": "{{BUG_LOCATION}}",
-        "root_cause_summary": "{{ROOT_CAUSE_SUMMARY}}",
-        "affected_functions": ["{{AFFECTED_FUNCTION}}"],
         "bug_type": "indexing|orientation|unit_conversion|statistical_formula|parser|sparse_access|numerical_stability|data_alignment|other",
-        "symptom_reproduced": True,
-        "broken_reproduction_command": "{{REPRODUCTION_COMMAND}}",
-        "patch_summary": "{{PATCH_SUMMARY}}",
-        "changed_files": ["{{CHANGED_FILE}}"],
-        "visible_tests_before": "fail",
-        "visible_tests_after": "pass",
-        "hidden_generalization_claim": "{{HIDDEN_GENERALIZATION_CLAIM}}",
-        "scientific_impact": "{{SCIENTIFIC_IMPACT}}",
         "fixed": True,
     }
 

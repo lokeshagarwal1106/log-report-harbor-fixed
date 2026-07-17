@@ -39,7 +39,7 @@ Required and optional files for this type:
 
 ```
 tasks/<task_name>/
-├── instruction.md      required   standard preamble + scientific prompt + Deliverables (agent-facing)
+├── instruction.md      required   scientific prompt + Deliverables (agent-facing)
 ├── task.toml           required   metadata + config; domain/task_type from the claim; labels in [metadata].tags
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
@@ -49,7 +49,7 @@ tasks/<task_name>/
 │   ├── answer.json     required   written by solve.py
 │   ├── code/           required   reproducible orchestration declared in task.toml and Deliverables
 │   ├── intermediate/   required   non-empty handoff evidence declared in Deliverables
-│   └── figures/*.png   optional   diagnostic figures from workflow outputs
+│   └── figures/*.png   optional   up to 3 diagnostic figures from workflow outputs
 ├── tests/
 │   ├── check_programmatic.py  required   bespoke numeric checks vs golden values baked from solve.py
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
@@ -73,9 +73,9 @@ Inside `/home/agent/results/`:
 | :---- | :---- |
 | `code/` | Reproducible orchestration, rerunnable offline from `data/` |
 | `intermediate/` | Handoff artifacts, checked for consistency against the final answer |
-| `answer.json` | Workflow metadata + final scientific results |
+| `answer.json` | Difficult final scientific result only; orchestration evidence stays in code, intermediates, report, and trajectory |
 | `report.md` | Tool choices, sequence, parameters, validation, results, limitations |
-| Figures | Optional QC plots, handoff audits, convergence from workflow outputs |
+| 0 to 3 figures | Optional QC plots, handoff audits, convergence from workflow outputs |
 
 ## What you must specify in the prompt
 
@@ -129,7 +129,7 @@ You cannot deterministically verify "the agent called tool T", and it is a mista
 * **Every input is agent-visible.** `environment/data/` is copied into the image at `/home/agent/data/`, so whatever it holds — records, instances, cached responses — the agent can read directly. Evidence *derived from those inputs* is therefore evidence the agent could have written by hand, and any check reaching for the difference ("is there a log?", "does the code name the executable?") degenerates into keyword search and is passed by a `touch`ed file.
 * **Identical results are identical.** Two legitimate tools that do the same job produce the same answer — that is what makes them interchangeable. A checker handed a correct result cannot recover which one produced it, and *should not care*: the science asks whether the answer is right, not which library computed it. Demanding a specific tool from the artifacts is not verification, it is a hidden expectation.
 
-**So do not check that a stage ran. Design the task so a correct answer is unreachable without it.** Make every stage *load-bearing*: its output must feed a later computation such that skipping it, mis-parameterizing it, or fabricating its result produces a demonstrably wrong final number. Then checking the final and intermediate values against the golden — plain output verification, the thing deterministic graders are good at — **is** the completeness check. The workflow is proven by the arithmetic, not by an audit trail.
+**So do not check that a stage ran. Design the task so a correct answer is unreachable without it.** Make every stage *load-bearing*: its output must feed a later computation such that skipping it, mis-parameterizing it, or fabricating its result produces a demonstrably wrong final answer or violated scientific invariant. Check those outcomes and invariants, not a process log. The workflow is proven by the arithmetic, not by an audit trail.
 
 That is what makes the required records, identifiers, and entries provably "queried, transformed, and validated":
 
@@ -147,28 +147,21 @@ To check the tools were *orchestrated well* — sensible order, defensible param
 
 ## answer.json — keep it small
 
-Workflow metadata audits the orchestration. Use task-specific numeric fields for the scientific answer in `primary_results`.
+Record only the difficult final scientific answer. The rubric judges orchestration from executed
+code, intermediates, report, and trajectory; self-reported workflow metadata does not prove work.
 
 **Recommended shape:**
 
 ```json
 {
-  "workflow_status": "completed|partial|failed",
-  "tools_used": [ { "name": "string", "version": "string|null",
-    "role": "input_fetch|preprocess|analysis|postprocess|validation|visualization",
-    "fallback_used": false } ],
-  "workflow_steps": [ { "step_id": "S1", "tool": "string", "inputs": ["string"],
-    "outputs": ["string"], "key_parameters": {}, "validation": "string" } ],
-  "primary_results": {},
-  "intermediate_checks": {},
-  "quality_controls": {},
-  "limitations": ["string"]
+  "primary_result": {}
 }
 ```
 
 ## Report & figures
 
-**Report:** Why orchestration is needed → tool selection → **the workflow the agent actually ran** → parameters → intermediate validation → results.
+**Report:** Make the executed orchestration, consequential choices, handoff validation, and
+results inspectable. Do not prescribe headings.
 
 **The report must state what the agent did**, concretely: which tools it invoked, in what order, with which parameters, what each returned, and how each observation fed the next stage — including the calls that failed and what it did about them. This is a required section of the deliverable, not a courtesy.
 
@@ -183,7 +176,7 @@ Write the rubric accordingly, as a pair:
 * a **positive** criterion, gradable from `report.md` alone: *does the report document the tool sequence, parameters, and observations?*
 * a **negative** criterion for the cross-check: *does the report claim any call the trajectory contradicts?* Phrase it negatively so it passes when there is nothing to contradict — the golden has **no trajectory** (no agent ran; QC grades `solution/`), so a positively-phrased "claims match the trajectory" would fail the golden on absent evidence and sink it below the 90% gate. See `reference/rubric-writing.md`.
 
-**Figures:** Optional. Stage QC, tool-output summaries, handoff audits. No decorative plots.
+**Figures:** 0 to 3. Stage QC, tool-output summaries, handoff audits. No decorative plots.
 
 ## Reviewer notes (README.md)
 

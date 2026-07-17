@@ -32,7 +32,7 @@ Required and optional files for this type:
 
 ```
 tasks/<task_name>/
-├── instruction.md      required   standard preamble + scientific prompt + Deliverables (agent-facing)
+├── instruction.md      required   scientific prompt + Deliverables (agent-facing)
 ├── task.toml           required   metadata + config; domain/task_type from the claim; labels in [metadata].tags
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
@@ -63,10 +63,10 @@ Inside `/home/agent/results/`:
 
 | Output | What it is |
 | :---- | :---- |
-| `report.md` | Study Context → Evidence → Effect Size → Uncertainty → Interpretation → Limitations → Follow-up |
-| `answer.json` | Verdict, key effects, uncertainty checks, alternative explanations, follow-up |
+| `report.md` | Evidence-grounded interpretation, uncertainty, limitations, and follow-up |
+| `answer.json` | Difficult final verdict only; evidence and caveats stay in the report |
 | `code/` | Small scripts for bounded calculations |
-| 1 to 3 figures | Input figures interpreted OR new output figures (effect plot, forest plot). Don't recreate input-only figures |
+| 1 to 3 evidence figures | Interpret input figures or create only figures that add scientific evidence. Do not recreate input-only figures. |
 
 ## What you must specify in the prompt
 
@@ -87,23 +87,14 @@ Inside `/home/agent/results/`:
 
 ## answer.json — keep it small
 
-Use controlled vocabularies for verdicts. Give numeric values clear units and tolerances.
+Use a controlled vocabulary only for the difficult final verdict. Keep effects, intervals,
+uncertainty checks, alternative explanations, limitations, and follow-up in the report.
 
 **Recommended shape:**
 
 ```json
 {
-  "primary_conclusion": "string",
-  "claim_verdict": "supported|partially_supported|not_supported|inconclusive",
-  "key_effects": { "effect_name": { "estimate": 0.0, "interval_low": 0.0, "interval_high": 0.0,
-    "units": "string", "practical_interpretation": "string" } },
-  "strongest_evidence": [ { "source_artifact": "string", "computed_value": "string",
-    "interpretation": "string" } ],
-  "uncertainty_checks": { "statistical_uncertainty": "string", "sensitivity_or_robustness": "string",
-    "scope_limit": "string" },
-  "alternative_explanations": ["string"],
-  "main_limitation": "string",
-  "recommended_follow_up": ["string"]
+  "claim_verdict": "supported|partially_supported|not_supported|inconclusive"
 }
 ```
 
@@ -111,7 +102,7 @@ Use controlled vocabularies for verdicts. Give numeric values clear units and to
 
 **Report:** What the results establish · practical vs statistical significance · what they fail to prove · alternatives · follow-up.
 
-**Figures:** 1 to 3 evidentiary. Interpret provided figures OR generate effect/CI/forest plots. No decorative duplicates.
+**Figures:** 1 to 3 evidentiary figures. Interpret provided figures or generate only plots with a distinct evidentiary role. No decorative duplicates.
 
 ## Reviewer notes (README.md)
 
@@ -165,7 +156,7 @@ Full rubric rules live in `reference/rubric-writing.md`.
 - [ ] Starts from provided result artifacts, not raw data
 - [ ] Bounded calculations named and interpretation-relevant
 - [ ] Primary deliverable is the interpretation report
-- [ ] 1 to 3 evidence figures (input interpreted or output generated)
+- [ ] 1 to 3 evidence figures, each with a distinct role (input interpreted or output generated)
 - [ ] Uncertainty, practical significance, limitations, follow-up required
 - [ ] No literature synthesis or raw-data pipeline
 - [ ] solve.py deterministic; reward = 1.0

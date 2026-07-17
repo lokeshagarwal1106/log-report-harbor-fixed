@@ -141,8 +141,9 @@ _INSTRUCTION_DIMS = [
     "source_accessibility", "science_dominates_compliance", "scope_vs_requirements",
 ]
 _INSTRUCTION_CRITICAL = {
-    "scientific_framing", "deliverable_specifications", "execution_feasibility",
-    "prompt_grader_alignment", "internal_consistency", "scope_vs_requirements",
+    "task_type_fit", "scientific_framing", "deliverable_specifications",
+    "execution_feasibility", "prompt_grader_alignment", "internal_consistency",
+    "scope_vs_requirements",
 }
 
 

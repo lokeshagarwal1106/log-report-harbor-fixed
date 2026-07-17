@@ -1,5 +1,5 @@
 {
-  "_comment": "Starter only: extend to 15-25 items per reference/rubric-writing.md. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. This type is graded 0.30 programmatic + 0.70 rubric; operation completeness (trajectory-aware Execution & Validation) is central, so keep MULTIPLE such items. Replace TODO items; delete this key before submitting.",
+  "_comment": "Starter only. Complete this to 15-25 distinct, load-bearing scientific criteria. Prioritize operation completeness and executed validation; do not split one reasoning chain or add filler merely to reach the floor. Golden report must score >90%, preferably 100%. Replace TODO items and delete this key before submitting.",
   "rubrics": [
     {
       "id": 1,

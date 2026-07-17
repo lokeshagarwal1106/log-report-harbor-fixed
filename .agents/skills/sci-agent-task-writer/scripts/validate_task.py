@@ -4,7 +4,7 @@
 Task layout (spec/ is eliminated; instruction.md and task.toml are authored):
 
     tasks/<name>/
-    +-- instruction.md   standard preamble + science + Deliverables section
+    +-- instruction.md   science + Deliverables section
     +-- task.toml        top-level artifacts, [task] name/description,
     |                    [metadata] domain/task_type/tags, [input_data],
     |                    [expected_output.schema], [eval_config],
@@ -28,7 +28,7 @@ those two sweeps skip it), rubric.json schema rules, task.toml (the approved ric
 taxonomy; [task]/[input_data]/[expected_output.schema]/[eval_config]/
 [reference_solution] sections; eval weights matching the task type), non-empty
 HIDDEN_CASES in tests/check_programmatic.py for code_generation and
-error_diagnosis, Dockerfile data COPY wiring, instruction.md preamble and
+error_diagnosis, Dockerfile data COPY wiring, instruction.md deliverables and
 Deliverables heading, leftover template placeholders, tests/test.sh content
 (the configured checker/judge run, reward.txt is always written, graders are guarded against a
 crash), solution/solve.sh content (self-locating solve.py invocation,
@@ -107,16 +107,6 @@ _PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
 # runtime artifact preflight. The manual scan also avoids depending on the host
 # Python recursion limit for classification.
 MAX_JSON_NESTING = 256
-
-# A negative criterion prohibits a behavior (an anti-gaming / anti-hardcoding
-# gate). Every rubric should carry at least one (see reference/rubric-writing.md),
-# in any natural negative phrasing — the old mandated "Must not" marker was
-# compliance ritual, not substance. A rubric with none is a review flag (WARN),
-# not a structural error.
-NEGATIVE_RE = re.compile(
-    r"must\s+not|must\s+never|no\s+credit|fails?\s+if|penali[sz]e",
-    re.IGNORECASE,
-)
 
 BINARY_SUFFIXES: frozenset[str] = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".pyc", ".npz", ".npy",
@@ -251,32 +241,24 @@ def approved_task_toml_keys() -> set[str]:
 # the live templates are THE definition; this list only covers a validator copied out on
 # its own).
 _FALLBACK_PLACEHOLDER_TOKENS: frozenset[str] = frozenset({
-    "{{AFFECTED_FUNCTION}}", "{{ANSWER_JSON_SCHEMA}}", "{{APPLICABILITY}}", "{{ASSUMPTION}}", "{{BUG_FILE}}",
-    "{{BUG_LOCATION}}", "{{CHANGED_FILE}}", "{{CI_OR_VARIABILITY_STATEMENT}}", "{{CLAIM}}",
-    "{{COMPARISON_1}}", "{{COMPARISON_2}}", "{{CONCLUSION}}", "{{CONCRETE_NEXT_CHECK}}",
-    "{{CONDITIONS_THE_RESULTS_DO_NOT_COVER}}", "{{CONFOUNDER_OR_ALTERNATIVE}}", "{{DATE}}",
-    "{{DOMAIN_CODE_COMPACT}}", "{{DOMAIN_CODE}}", "{{DOMAIN_NAME}}", "{{EFFECT_NAME}}",
-    "{{EVIDENCE_TIED_LIMITATION}}", "{{FIGURE_FILES}}", "{{FIGURE_LABEL}}", "{{FIGURE}}", "{{FILE_1}}",
+    "{{CLAIM_ID}}", "{{COMPARISON_1}}", "{{COMPARISON_2}}", "{{CONCLUSION}}", "{{DATE}}",
+    "{{DOMAIN_CODE_COMPACT}}", "{{DOMAIN_CODE}}", "{{DOMAIN_NAME}}",
+    "{{FIGURE_FILES}}", "{{FIGURE_LABEL}}", "{{FIGURE}}", "{{FILE_1}}",
     "{{FILE_2}}", "{{FILE_DESCRIPTION}}", "{{FILE_NAME}}", "{{FILE}}", "{{FORMAT}}",
-    "{{FUNCTION_NAME}}", "{{GAP}}", "{{HIDDEN_GENERALIZATION_CLAIM}}",
-    "{{HYPOTHESIS_STATEMENT}}", "{{INVARIANT_NAME}}", "{{MODULE_NAME}}", "{{NATURE}}",
-    "{{NEXT_VALIDATION}}", "{{ONE_SENTENCE_CONCLUSION}}",
+    "{{FUNCTION_NAME}}", "{{HYPOTHESIS_STATEMENT}}", "{{INVARIANT_NAME}}", "{{MODULE_NAME}}",
     "{{ONE_SENTENCE_INPUT_DESCRIPTION}}", "{{ONE_SENTENCE_OUTPUT_DESCRIPTION}}",
     "{{ONE_SENTENCE_TASK_DESCRIPTION}}", "{{PAPER_1_FILE}}", "{{PAPER_1_TITLE}}",
     "{{PAPER_2_FILE}}", "{{PAPER_2_TITLE}}", "{{PAPER_3_FILE}}", "{{PAPER_3_TITLE}}",
-    "{{PATCH_SUMMARY}}", "{{PRE_FIX_SYMPTOM}}", "{{PRIMARY_METRIC}}", "{{QUESTION_1}}", "{{QUESTION_2}}",
-    "{{REPORT_SECTIONS}}", "{{REPRODUCTION_COMMAND}}", "{{REQUIRED_CODE_BASENAME}}", "{{REQUIRED_CODE_FILE}}",
-    "{{REQUIRED_FIGURE_FILE}}", "{{RESOLUTION}}", "{{RISK}}",
-    "{{ROBUSTNESS_CHECK_RESULT}}", "{{ROOT_CAUSE_SUMMARY}}", "{{SCIENTIFIC_IMPACT}}",
+    "{{PRE_FIX_SYMPTOM}}", "{{PRIMARY_METRIC}}", "{{QUESTION_1}}", "{{QUESTION_2}}",
+    "{{REPRODUCTION_COMMAND}}", "{{REQUIRED_CODE_BASENAME}}", "{{REQUIRED_CODE_FILE}}",
+    "{{REQUIRED_FIGURE_FILE}}",
     "{{SEED_OR_NULL}}", "{{SOURCE_AUTHORS}}", "{{SOURCE_DATE}}", "{{SOURCE_LICENSE}}",
     "{{SOURCE_LOCATION}}", "{{SOURCE_NECESSITY}}", "{{SOURCE_ROLE}}",
     "{{SOURCE_TITLE}}", "{{SOURCE_UNIQUE_INSIGHT}}", "{{SOURCE_URL}}", "{{STATISTIC_1}}", "{{STATISTIC_2}}",
-    "{{STATISTIC_AND_VALUE}}", "{{STRESS_TEST_OR_BASELINE_OR_SENSITIVITY_REQUIREMENT}}",
+    "{{STRESS_TEST_OR_BASELINE_OR_SENSITIVITY_REQUIREMENT}}",
     "{{TASK_DIR_NAME}}", "{{TASK_NAME}}", "{{TASK_NUM}}", "{{TASK_TITLE}}", "{{TASK_TOPIC}}",
-    "{{TASK_TYPE_SNAKE}}", "{{TASK_TYPE}}", "{{TOPIC}}", "{{TYPE_CODE}}", "{{UNITS}}",
-    "{{VALIDATION}}", "{{VISIBLE_EXPECTED_OUTPUT}}", "{{VISIBLE_FIXTURE}}",
-    "{{WHAT_THE_EFFECT_MEANS_IN_PRACTICE}}",
-    "{{WHY_THIS_SUPPORTS_THE_VERDICT}}",
+    "{{TASK_TYPE_SNAKE}}", "{{TASK_TYPE}}", "{{TYPE_CODE}}",
+    "{{VISIBLE_EXPECTED_OUTPUT}}", "{{VISIBLE_FIXTURE}}",
 })
 
 
@@ -311,15 +293,9 @@ class TypeSpec:
     rubric_max: int = 25
 
 
-# Golden figures are required only where the per-type instructions mandate them:
-# hypothesis_validation (1-3) and literature_synthesis. Figures are optional for
-# the other types, so png_min stays 0 there. png_max is the per-type figure
-# budget from the task-type specs (end_to_end 0-2; the rest 1-3); exceeding it
-# WARNs rather than FAILs since a figure-heavy golden is a soft-quality signal.
+# Figure ranges follow the task-type contracts. The maxima are advisory because an author may
+# document why an additional figure carries distinct scientific evidence.
 TYPE_SPECS: dict[str, TypeSpec] = {
-    # code_generation and error_diagnosis figures are unbounded here to match QC,
-    # whose golden_figures layer skips those two types entirely (figures optional,
-    # not a graded deliverable). Other types keep the per-type soft cap.
     "code_generation": TypeSpec(data_dir="optional", hidden_cases=True),
     "end_to_end": TypeSpec(data_dir="required", png_max=2),
     "error_diagnosis": TypeSpec(
@@ -950,7 +926,9 @@ def check_required_files(task_dir: Path, spec: TypeSpec, task_type: str, report:
     elif spec.png_max is not None and len(pngs) > spec.png_max:
         report.warn(
             "files",
-            f"solution figures: found {len(pngs)}, {task_type} figure budget is at most {spec.png_max}",
+            f"solution figures: found {len(pngs)}, {task_type} normally allows at most "
+            f"{spec.png_max}; remove redundant figures or document why each extra figure "
+            "carries distinct scientific evidence",
         )
     elif spec.png_min > 0:
         report.passed("files", f"solution figures: found {len(pngs)} figure(s)")
@@ -1828,17 +1806,15 @@ def check_rubric(
     n = len(rubrics)
     if n < spec.rubric_min:
         report.fail("rubric", f"tests/rubric.json has {n} criteria, fewer than the required "
-                    f"{spec.rubric_min}; add criteria to reach the floor; "
-                    "see reference/rubric-writing.md")
+                    f"{spec.rubric_min}; add distinct scientific criteria without splitting "
+                    "one reasoning chain or adding filler; see reference/rubric-writing.md")
     elif n > spec.rubric_max:
-        # Advisory: the ceiling is a typical bound, not a structural one — a task
-        # can legitimately need more criteria, it just needs a reason a reviewer sees.
-        report.warn("rubric", f"tests/rubric.json has {n} criteria, above the typical ceiling of "
-                    f"{spec.rubric_max}; more is allowed but needs a reason — check for stacked or "
-                    "redundant criteria first; see reference/rubric-writing.md")
+        report.warn("rubric", f"tests/rubric.json has {n} criteria, above the normal maximum "
+                    f"of {spec.rubric_max}; remove redundant or low-value items, or document "
+                    "why the additional distinct science is necessary")
     else:
-        report.passed("rubric", f"{n} criteria (floor {spec.rubric_min}, "
-                      f"typical ceiling {spec.rubric_max})")
+        report.passed("rubric", f"{n} criteria (required range {spec.rubric_min}-"
+                      f"{spec.rubric_max})")
 
     ids = [item.get("id") for item in rubrics if isinstance(item, dict)]
     if ids == list(range(1, n + 1)):
@@ -1851,7 +1827,6 @@ def check_rubric(
     bad_weights: list[str] = []
     bad_categories: list[str] = []
     categories: set[str] = set()
-    negative_found = False
     todo_items: list[str] = []
     sg_total = 0
     sg_missing_source: list[str] = []
@@ -1888,11 +1863,6 @@ def check_rubric(
                 sg_url_source.append(f"item {i} -> {src.strip()[:60]!r}")
         criterion = str(item.get("criterion", ""))
         description = str(item.get("description", ""))
-        # criterion field ONLY: descriptions follow the "Award if ... Fail if ..."
-        # house style, so searching them matched nearly every ordinary criterion and
-        # the anti-gaming WARN could never fire
-        if NEGATIVE_RE.search(criterion):
-            negative_found = True
         if "TODO:" in criterion or "TODO:" in description:
             todo_items.append(f"item {i}")
         if "grader_inputs" not in item:
@@ -1922,42 +1892,22 @@ def check_rubric(
         if isinstance(item, dict) and isinstance(item.get("weight"), int)
         and not isinstance(item.get("weight"), bool)
     ]
-    if valid_weights and len(set(valid_weights)) == 1:
-        report.fail(
-            "rubric",
-            f"tests/rubric.json: all {len(valid_weights)} weights are identical "
-            f"({valid_weights[0]}); vary weights and reserve 5 for the central criteria; "
-            "see reference/rubric-writing.md",
-        )
-    elif valid_weights and max(valid_weights) < 4:
-        report.fail(
+    if valid_weights and max(valid_weights) < 4:
+        report.warn(
             "rubric",
             f"tests/rubric.json: no criterion has weight >= 4 (max is {max(valid_weights)}); "
-            "give the central criteria more weight than peripheral ones; "
+            "confirm that no load-bearing reasoning criterion is being underweighted; "
             "see reference/rubric-writing.md",
         )
     else:
-        report.passed("rubric", "weights vary with a high-weight central criterion")
+        report.passed("rubric", "weights are scientifically prioritized with a high-weight criterion")
     if bad_categories:
         report.fail("rubric", "tests/rubric.json unknown categories (allowed: "
                     + ", ".join(sorted(ALLOWED_CATEGORIES)) + "): " + "; ".join(bad_categories[:5])
                     + "; see reference/rubric-writing.md")
     else:
         report.passed("rubric", "all categories are from the allowed five")
-    if len(categories) >= 3:
-        report.passed("rubric", f"spans {len(categories)} categories (need at least 3)")
-    else:
-        report.fail("rubric", f"tests/rubric.json spans only {len(categories)} categories, "
-                    "need at least 3; broaden the criteria across categories; "
-                    "see reference/rubric-writing.md")
-    if negative_found:
-        report.passed("rubric", "contains at least one negative (anti-gaming) criterion")
-    else:
-        report.warn("rubric", "no negative (anti-gaming) criterion detected; add at least one "
-                    "criterion that prohibits an observable failure mode (e.g. 'Must not cite "
-                    "any source outside the embedded allowlist [P1, P2, P3]'), or ignore this "
-                    "if one exists in phrasing the detector misses; "
-                    "see reference/rubric-writing.md")
+    report.passed("rubric", f"uses {len(categories)} scientifically relevant categor{'y' if len(categories) == 1 else 'ies'}")
     if todo_items:
         report.fail("rubric", "tests/rubric.json still has TODO: markers in criteria: "
                     + ", ".join(todo_items[:10]) + "; fill them in; see reference/rubric-writing.md")
@@ -2797,11 +2747,6 @@ def check_instruction_md(task_dir: Path, report: Report) -> None:
         report.fail("instruction", f"instruction.md is not readable as UTF-8: {exc}; "
                     "re-save the file as UTF-8")
         return
-    if "**Execution mode:**" in text:
-        report.passed("instruction", "instruction.md contains the standard preamble (Execution mode)")
-    else:
-        report.warn("instruction", "instruction.md has no '**Execution mode:**' standard preamble; "
-                    "add the standard execution-mode preamble at the top")
     if re.search(r"^##\s+Deliverables\b", text, re.MULTILINE):
         report.passed("instruction", "instruction.md has a '## Deliverables' heading")
     else:

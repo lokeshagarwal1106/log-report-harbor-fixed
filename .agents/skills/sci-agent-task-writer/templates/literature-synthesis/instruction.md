@@ -1,7 +1,4 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no leaked conclusions. The synthesis and assumption audit are the
 product, not a per-paper summary.
@@ -12,17 +9,6 @@ provide the data and tools for it. Confident extrapolation presented as
 proven is a task failure, and the rubric must penalize it. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Scope of synthesis
 
@@ -74,73 +60,43 @@ its applicability, the risk if it fails to hold, and what validation would
 be needed. Extrapolated claims must not be presented as established
 results.
 
-## Structured extraction
+## Final answers
 
-Record the synthesis in `answer.json` following the schema in the
-Deliverables section: `sources`, `cross_source_findings`,
-`assumption_applicability`, `disagreements`, `gaps`,
-`recommended_next_validation`, and `synthesis_conclusion`. Use the
-controlled vocabularies exactly: `evidence_type` is one of `direct`,
-`cross_source_inference`, `extrapolation`; assumption `status` is one of
-the four audit labels above; disagreement `likely_reason` is one of
-`different_dataset`, `different_metric`, `different_assumption`,
-`true_conflict`, `unclear`.
+Record only the difficult final synthesis verdict and named subclaim verdicts in
+`answer.json`. Put source extraction, disagreements, assumptions, uncertainty, and the
+reasoning that supports those verdicts in the report and evidence figures.
 
 ## Deliverables
 
-Produce a synthesis report covering scope, per-source summaries,
-cross-source findings, disagreements, assumption audit, gaps, and a
-conclusion, plus synthesis figures generated programmatically from the
-structured extraction (for example an evidence map, an
-assumption-transfer matrix, or a disagreement map). Figures must encode
-the structured data, not decorate the report.
+Produce a source-grounded synthesis report that answers the cross-source questions and makes
+the evidence, disagreements, assumption audit, limitations, and reasoning behind the verdicts
+inspectable. Generate figures programmatically that faithfully communicate the evidence needed
+for the synthesis; their visual presentation is your choice.
 
 Write every file below under `/home/agent/results/`.
 
 | Path | Contents |
 | :---- | :---- |
-| `report.md` | Scope, Per-source summary, Cross-source findings, Disagreements, Assumption audit, Gaps, Conclusion |
-| `answer.json` | Structured extraction: sources, cross-source findings, assumption applicability, disagreements, gaps |
-| `code/` | Scripts that generate the synthesis figures from the structured extraction |
-| `{{FIGURE_FILES}}` | Synthesis figures (evidence map, assumption-transfer matrix, disagreement map); required, not decorative |
+| `report.md` | Source-grounded synthesis and justification |
+| `answer.json` | Difficult final synthesis and subclaim verdicts only |
+| `code/` | Scripts that generate the scientific figures from submitted evidence |
+| `{{FIGURE_FILES}}` | 1 to 3 figures that communicate evidence used in the synthesis |
 
 `answer.json` must follow this schema:
 
-<!-- Keep the controlled vocabularies for evidence_type, status, and
-likely_reason exactly as written. One sources[] entry per paper. -->
-
 ```json
 {
-  "sources": [ { "source_id": "P1", "title": "string", "year": 2026, "venue_or_archive": "string",
-    "methodology": "string", "dataset_or_corpus": "string", "dataset_assumptions": ["string"],
-    "evaluation_protocol": "string", "key_findings": ["string"], "limitations": ["string"] } ],
-  "cross_source_findings": [ { "finding_id": "F1", "claim": "string",
-    "supporting_sources": ["P1", "P2"], "conflicting_sources": [],
-    "evidence_type": "direct|cross_source_inference|extrapolation",
-    "confidence": "high|medium|low" } ],
-  "assumption_applicability": [ { "assumption": "string", "source_ids": ["P1"],
-    "status": "directly_supported|cross_source_inferred|extrapolated|unsupported",
-    "applicability_to_target": "string", "risk_if_wrong": "string", "validation_needed": "string" } ],
-  "disagreements": [ { "topic": "string", "sources": ["P1", "P2"],
-    "nature_of_disagreement": "string",
-    "likely_reason": "different_dataset|different_metric|different_assumption|true_conflict|unclear",
-    "synthesis_resolution": "string" } ],
-  "gaps": ["string"],
-  "recommended_next_validation": ["string"],
-  "synthesis_conclusion": "string"
+  "synthesis_verdict": "string",
+  "subclaim_verdicts": {
+    "{{CLAIM_ID}}": "supported|mixed|unsupported|indeterminate"
+  }
 }
 ```
-
-`report.md` requirements:
-
-- Sections: Scope, Per-source summary, Cross-source findings, Disagreements,
-  Assumption audit, Gaps, Conclusion
-- Cite every claim by source ID; label extrapolated claims explicitly.
 
 Self-check before submitting:
 
 - [ ] Every claim in the report cites a source ID from the provided set
 - [ ] Each cross-source question is answered with evidence from at least two papers
 - [ ] Every assumption carried to the target scenario has a status label, risk, and needed validation
-- [ ] `results/answer.json` parses, follows the schema, and uses the controlled vocabularies exactly
-- [ ] Synthesis figures exist on disk and were generated by `results/code/` from the structured extraction
+- [ ] `results/answer.json` contains only the requested final verdicts
+- [ ] The report and figures expose the evidence and reasoning needed to assess those verdicts

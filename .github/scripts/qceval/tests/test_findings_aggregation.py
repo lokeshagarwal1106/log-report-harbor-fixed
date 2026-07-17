@@ -321,7 +321,7 @@ class FindingsPromptContractTests(unittest.TestCase):
             "grading judge intentionally never receives source PDFs", gradability_contract
         )
         self.assertIn(
-            "embedding the exact expected fact or relationship", gradability_contract
+            "source-specific fact or ambiguity", gradability_contract
         )
 
     def test_writer_skill_requires_self_contained_criteria(self):
@@ -329,7 +329,8 @@ class FindingsPromptContractTests(unittest.TestCase):
         skill_reference = skill_root / "reference/rubric-writing.md"
         text = skill_reference.read_text(encoding="utf-8")
         self.assertIn("**Self-contained standard**", text)
-        self.assertIn("judge never receives source PDFs", text)
+        self.assertIn("eval-time judge", text.lower())
+        self.assertIn("does not receive source inputs", text)
         self.assertIn("Never add source inputs to `judge_config.json`", text)
         skill_text = (skill_root / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("replace each `{{SOURCE_LOCATION}}` occurrence separately", skill_text)

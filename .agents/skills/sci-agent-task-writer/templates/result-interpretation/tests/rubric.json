@@ -1,5 +1,5 @@
 {
-  "_comment": "Starter only: extend to 15-25 items per reference/rubric-writing.md. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Grade interpretation quality, not bounded-calculation values (those are programmatic). Replace TODO items; delete this key before submitting.",
+  "_comment": "Starter only. Complete this to 15-25 distinct, load-bearing scientific criteria. Grade interpretation quality and its evidentiary chain, not programmatically checked final values, intermediate bookkeeping, or filler. Golden report must score >90%, preferably 100%. Replace TODO items and delete this key before submitting.",
   "rubrics": [
     {
       "id": 1,

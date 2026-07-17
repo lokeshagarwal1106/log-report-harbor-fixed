@@ -8,9 +8,9 @@ non-redundant, and not overfit to one implementation. You are NOT scoring an
 agent submission and NOT scoring the checker code — the checker sources are
 attached only as reference, so you can see what the deterministic graders
 already gate (see no_checker_duplication); their own quality is judged
-elsewhere. (Structural validity — JSON shape, ids, required fields, weight
-range/spread — is already enforced by the static validator, so do not re-judge
-it here.)
+elsewhere. (Structural validity — JSON shape, ids, required fields, the 15–25
+criterion range or 20–30 for Literature Synthesis, and weight range/spread — is
+already enforced by the static validator, so do not re-judge it here.)
 
 You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<instruction>` — what the agent is told to do (the contract)
@@ -54,20 +54,18 @@ dimensions — where 5 or lower rejects the task outright and a 6 flags it for h
 **required_deliverable_coverage**.
 
 ### atomicity  *(critical)*
-Each criterion is a single verification, not a bundle of independent ones. A
-criterion is **stacked** when satisfying it needs multiple independent checks
-("states formula F AND explains concept C"; "computes A, writes B, AND mentions
-D"). It is **atomic** — even with several required details — when one inspection
-of one artifact settles it ("the report states the formula F"; "the figure
-shows peaks at X, Y, Z"). Note the examples judge the report and the figure, not
-answer.json: a criterion may not grade an output value at all (see
-no_output_grading).
+Each criterion protects one independently correct **scientific proposition**. It may require a
+linked method → evidence → interpretation chain across code, arrays, figures, and report text
+when those elements jointly establish that proposition. Multiple artifacts or reasoning steps do
+not by themselves make a criterion stacked.
 
-**Count override (mandatory).** Count unique rubric criteria with at least one real
-stacking defect, not raw finding entries: two descriptions of the same criterion count once.
-Several details resolved by one inspection are atomic and do not count. Once a criterion needs
-two independently fixable verifications, record exactly one atomicity finding for it and set the
-dimension score from this table; do not soften the score because the bundled facts are related:
+A criterion is stacked only when it combines conclusions that can be independently right or
+wrong and whose separation preserves distinct scientific value. Example: cross-horizon direction
+and regime-specific margin status must be split; an executed equivalence argument need not be
+split into separate points for calculating distances, running the test, recording evidence, and
+interpreting the same result. Do not reward fragmented compliance or count-driven splitting.
+
+Count unique criteria with a real independent-conclusion defect and score from this table:
 
 - 10: zero stacked criteria.
 - 6: 1–3 stacked criteria — NEEDS_REVIEW.
@@ -94,19 +92,18 @@ separately by `rubric_source_fidelity`.
 - 1: Multiple criteria would fail the golden.
 
 ### deterministic_gradability  *(critical)*
-Each criterion is answerable yes/no from its own `criterion` + `description`
-against the submission deliverables. Its complete passing standard is embedded
-in the rubric: no vague quality words and no fact, relationship, or acceptable
-alternative that the grader must recover from a paper, fixture, dataset, URL,
-or other task input.
+Each criterion is answerable yes/no from its `criterion` + `description` against the submitted
+evidence. Embed the scientific relationship, evidentiary boundary, or source-specific fact or
+ambiguity needed to distinguish valid from invalid reasoning. Do not embed the expected final
+answer, force the golden wording, or choose one resolution when multiple readings are defensible.
 
 A `source` locator records provenance for the author/reviewer; it is not part of
 the eval-time evidence. The grading judge intentionally never receives source
 PDFs or other task inputs. Therefore “gives an accurate, paper-specific account”
 and “states any correctly attributed detail from paper X” are not self-contained,
-even when the task ships that paper. Fail them here and fix them by embedding the
-exact expected fact or relationship. Never recommend attaching the source to the
-grading judge.
+even when the task ships that paper. Fix them by naming the source-specific fact, method, or
+ambiguity being tested and the evidence that would demonstrate faithful handling. Never
+recommend attaching the source to the grading judge or inserting the final conclusion.
 
 - 10: Every criterion embeds a crisp, complete, decidable passing standard.
 - 8: One criterion uses a soft word, but its embedded context still fixes the answer.
@@ -284,12 +281,11 @@ opens the same artifact for scientific validation.
 - 1: The rubric is largely a restatement of the deterministic checkers.
 
 ### source_grounding_requires_the_source  *(critical)*
-Every Source Grounding criterion embeds specific content **the instruction
-withholds and only the source supplies** — a value, threshold, convention, table
-entry, or equation form. The judge grades report-vs-criterion, so the criterion
-must carry the expected content; but if that content is obtainable **without the
-source**, the criterion tests nothing and the category is inert while still
-carrying weight.
+Every Source Grounding criterion tests specific content **the instruction withholds and only the
+source supplies** — a fact, method, convention, equation, or material ambiguity. The criterion
+must carry enough content for the judge to distinguish faithful handling from invention. When the
+source is ambiguous, the required content is the ambiguity and its scientific consequence, not
+one author-imposed resolution.
 
 Read `<instruction>` before scoring. A Source Grounding criterion FAILS this
 dimension when a model could satisfy it:
@@ -305,9 +301,9 @@ dimension when a model could satisfy it:
   nothing for the judge to check the report against, and a model that never opened
   the paper passes.
 
-It PASSES when the embedded content is a specific fact the source alone fixes and
-the instruction deliberately omits: the paper's actual coefficient, its ordering
-convention, the value in its Table 2, the exact form of its update equation.
+It PASSES when the embedded content is a specific source-only fact or ambiguity the instruction
+deliberately omits: a coefficient, ordering convention, update equation, or an unresolved choice
+whose alternatives affect the analysis.
 
 - 10: Every Source Grounding criterion pins content only the source supplies.
 - 8: One criterion is recoverable from a title or from general knowledge.
@@ -334,8 +330,8 @@ recommendations are forbidden — proposing one makes the rubric worse:
   making it vague.
 - **Attach a PDF, source extract, dataset, or fixture to the grading judge.** Those are task
   inputs, not submission evidence. Embedding an extract in `judge_config.json` creates a
-  grader-only side channel and leaves the criterion incomplete. Put the exact expected fact
-  in the criterion; verify that fact against its source once in `rubric_source_fidelity`.
+  grader-only side channel and leaves the criterion incomplete. Put the specific necessary
+  source fact or ambiguity in the criterion; verify it once in `rubric_source_fidelity`.
 - **Move source faithfulness into a deterministic text-search checker.** String matching cannot
   establish scientific equivalence or catch a fluent misstatement. Keep the criterion
   self-contained and let the QC-time source reviewer check its truth.
@@ -357,7 +353,10 @@ papers contribute — then the criteria cannot be repaired: every candidate is e
 title-reachable (tests nothing) or arbitrary trivia (overfit). **Say that.** Report it
 under `no_overfit_criteria`, name the instruction as the cause, and state that the fix is
 to remove the given-away method from the prompt so the papers become necessary. Do not
-paper over it with a vaguer criterion.
+  paper over it with a vaguer criterion.
+- **Embed the expected final answer or choose one defensible resolution of an ambiguity.** The
+  deterministic checker owns difficult final answers; the rubric grades whether source content,
+  assumptions, and uncertainty are handled rigorously.
 
 ---
 

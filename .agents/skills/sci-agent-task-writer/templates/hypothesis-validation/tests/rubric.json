@@ -1,5 +1,5 @@
 {
-  "_comment": "Starter only: extend to 15-25 items per reference/rubric-writing.md. Write AFTER the golden solution. Golden report must score >90%, preferably 100%. Grade design soundness here, not in programmatic checks. Replace TODO items; delete this key before submitting.",
+  "_comment": "Starter only. Complete this to 15-25 distinct, load-bearing scientific criteria. Give high weight to the reasoning chain from design and executed evidence to verdict; do not split that chain or add filler merely to reach the floor. Golden report must score >90%, preferably 100%. Replace TODO items and delete this key before submitting.",
   "rubrics": [
     {
       "id": 1,

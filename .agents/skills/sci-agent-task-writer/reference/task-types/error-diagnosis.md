@@ -34,7 +34,7 @@ Required and optional files for this type:
 
 ```
 tasks/<task_name>/
-├── instruction.md      required   standard preamble + scientific prompt + Deliverables (agent-facing)
+├── instruction.md      required   scientific prompt + Deliverables (agent-facing)
 ├── task.toml           required   metadata + config; domain/task_type from the claim; labels in [metadata].tags
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
@@ -68,8 +68,8 @@ Inside `/home/agent/results/`:
 | Output | What it is |
 | :---- | :---- |
 | `code/` | Patched copy of the project (or minimal diff) |
-| `report.md` | Diagnosis: Symptom → Investigation → Root Cause → Patch → Verification → Impact |
-| `answer.json` | Structured audit trail of the diagnosis and fix |
+| `report.md` | Evidence-grounded diagnosis, patch, verification, and scientific impact |
+| `answer.json` | Difficult final diagnosis and fix status only |
 | `validation/` | Logs showing broken-state and fixed-state runs (when useful) |
 
 ## What you must specify in the prompt
@@ -138,34 +138,24 @@ Examples:
 
 Held-out checks must not introduce a second unrelated task. They answer one question: did the patch fix the real defect, or did it memorize the visible case?
 
-## answer.json — keep it small
+## answer.json — difficult final answers only
 
-Structured audit trail, not a substitute for a patched project and verification. Add task-specific numeric fields where they validate behavior.
+Keep the final root-cause classification and whether the defect is fixed. Put file locations,
+commands, changed files, test history, impact, and validation evidence in the patch and report.
 
 **Recommended shape:**
 
 ```json
 {
-  "bug_file": "string",
-  "bug_location": "string",
-  "root_cause_summary": "string",
-  "affected_functions": ["string"],
   "bug_type": "indexing|orientation|unit_conversion|statistical_formula|parser|sparse_access|numerical_stability|data_alignment|other",
-  "symptom_reproduced": true,
-  "broken_reproduction_command": "string",
-  "patch_summary": "string",
-  "changed_files": ["string"],
-  "visible_tests_before": "pass|fail|mixed|not_run",
-  "visible_tests_after": "pass|fail|mixed|not_run",
-  "hidden_generalization_claim": "string",
-  "scientific_impact": "string",
   "fixed": true
 }
 ```
 
 ## Report & figures
 
-**Report:** Symptom → what you ruled out → root cause → minimal patch → verification on public + hidden cases.
+**Report:** Expose the evidence for the root cause, the patch logic, and verification that it
+generalizes. Do not prescribe headings.
 
 **Figures:** Optional. Only if they help diagnosis (before/after error, invariant audit). No decorative plots.
 

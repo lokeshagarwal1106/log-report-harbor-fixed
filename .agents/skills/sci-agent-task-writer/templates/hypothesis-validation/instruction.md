@@ -1,7 +1,4 @@
-<!-- Agent-facing instruction, authored directly (instruction.md is no longer
-generated; you write this file). Keep the standard Execution mode and
-File-writing preamble blockquote. Delete every other HTML comment before
-submitting.
+<!-- Agent-facing instruction, authored directly. Delete all HTML comments before submitting.
 Rules: outcome-based, self-contained, no harness boilerplate (mkdir, file
 saving), no pseudocode that gives away the solution, no leaked answers.
 The hypothesis is PROVIDED here; the agent must never invent it. Leave
@@ -11,17 +8,6 @@ least one stress test, baseline, or sensitivity check beyond plain
 reproduction. -->
 
 # {{TASK_TITLE}}
-
-> **Execution mode:** Run this task end-to-end autonomously. Do not stop to
-> ask for confirmation, do not print a draft for the user to run manually,
-> and do not propose plans without executing them. Write all final artifacts
-> to `/home/agent/results/`. Your turn ends only when every deliverable in
-> the Deliverables section is on disk.
->
-> **File-writing convention:** Write files directly from Python or via a
-> single-step file write. Do not build files with chained `bash echo`
-> appends or shell heredocs; quoting and escaping in those patterns is
-> fragile and frequently produces broken files.
 
 ## Background
 
@@ -65,7 +51,7 @@ pre-registering the validation plan. It must specify:
 ## Execution requirement
 
 Run the validation, do not just propose it. Produce reproducible analysis
-code under `results/code/` and 1 to 3 evidence figures. Direct reproduction
+code under `results/code/` and 1 to 3 evidence figures named below. Direct reproduction
 of the claimed result alone is not sufficient: include at least one
 <!-- pick and name the required class: stress test, baseline comparison, or
 sensitivity check; leave the specific construction to the agent -->
@@ -91,42 +77,23 @@ Write every file below under `/home/agent/results/`.
 | :---- | :---- |
 | `design.md` | Pre-registration: hypothesis, variables and controls, method, metric, decision rule, uncertainty plan |
 | `code/` | Reproducible analysis or simulation that produces the evidence |
-| `report.md` | Hypothesis, Design, Results, Verdict, Limitations, Follow-up |
-| `answer.json` | Metrics, verdict, uncertainty, controls and baselines |
-| `{{FIGURE_FILES}}` | 1 to 3 evidence figures (effect with uncertainty, baseline comparison, sensitivity curve) |
+| `report.md` | Design, executed evidence, verdict reasoning, uncertainty, and limitations |
+| `answer.json` | Difficult final overall and subclaim verdicts only |
+| `{{FIGURE_FILES}}` | 1 to 3 figures with distinct scientific roles that communicate evidence used for the verdict |
 
 `answer.json` must follow this schema:
 
-<!-- Keep the controlled vocabularies for verdicts, interval_type, and
-verdict_impact exactly as written. -->
-
 ```json
 {
-  "task_hypothesis": "string",
   "hypothesis_verdict": "supported|partially_supported|not_supported|inconclusive",
-  "decision_rule": "string",
-  "primary_metric": { "name": "string", "value": 0.0,
-    "threshold_or_reference": 0.0,
-    "units": "string", "passes_decision_rule": true },
-  "subclaim_verdicts": [ { "subclaim_id": "H1",
-    "verdict": "supported|partially_supported|not_supported|inconclusive",
-    "key_value": 0.0, "evidence_summary": "string" } ],
-  "uncertainty": { "interval_type": "ci|bootstrap_ci|credible_interval|decision_margin|sensitivity_range|not_applicable",
-    "lower": 0.0, "upper": 0.0, "interpretation": "string" },
-  "controls_or_baselines": [ { "name": "string", "result": 0.0,
-    "comparison_to_primary": "string" } ],
-  "sensitivity_checks": [ { "check": "string", "result": "string",
-    "verdict_impact": "unchanged|weakened|reversed|inconclusive" } ],
-  "main_limitation": "string",
-  "recommended_follow_up": ["string"]
+  "subclaim_verdicts": {
+    "H1": "supported|partially_supported|not_supported|inconclusive"
+  }
 }
 ```
 
-`report.md` requirements:
-
-- Sections: Hypothesis, Design, Results, Verdict, Limitations, Follow-up
-- Tie the verdict explicitly to the pre-registered decision rule and the
-  computed evidence.
+`report.md` must connect the design and executed evidence to the verdict under the decision rule,
+including uncertainty, limitations, and follow-up. Organize it as needed.
 
 Self-check before submitting:
 
@@ -134,4 +101,4 @@ Self-check before submitting:
 - [ ] The analysis in `results/code/` runs and reproduces the reported evidence
 - [ ] The required stress test, baseline, or sensitivity check was executed, not just proposed
 - [ ] The verdict uses the controlled vocabulary and follows the decision rule
-- [ ] `results/answer.json` parses and follows the schema; 1 to 3 figures exist on disk
+- [ ] `results/answer.json` parses and follows the schema; 1 to 3 named figures exist and carry distinct evidence

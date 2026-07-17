@@ -34,7 +34,7 @@ Required and optional files for this type:
 
 ```
 tasks/<task_name>/
-├── instruction.md      required   standard preamble + scientific prompt + Deliverables (agent-facing)
+├── instruction.md      required   scientific prompt + Deliverables (agent-facing)
 ├── task.toml           required   metadata + config; domain/task_type from the claim; labels in [metadata].tags
 ├── README.md           required   task record: sources, eligibility, construction (reviewer-only)
 ├── solution/
@@ -66,8 +66,8 @@ Inside `/home/agent/results/`:
 | Output | What it is |
 | :---- | :---- |
 | `code/` | Reproducible pipeline that regenerates results from `/home/agent/data/` |
-| `report.md` | Scientific write-up: Context, Data/QC, Methods, Results, Validation, Limitations, Conclusion |
-| `answer.json` | Structured summary of key metrics, QC counts, validation results, conclusion |
+| `report.md` | Executed method, evidence, validation, limitations, and inference |
+| `answer.json` | Difficult final result or verdict only; pipeline evidence stays in code, report, tables, and figures |
 | Figures / tables | 0 to 2 evidence figures only when named in the prompt, no decorative plots |
 
 No `design.md` for this task type.
@@ -89,47 +89,33 @@ No `design.md` for this task type.
 * "Analyze and report interesting findings" with no specific question
 * Negative warnings ("do not merely summarize"). State the required behavior positively; negative phrasing implies the shallow behavior is the default
 
-## Pipeline evidence (anti-cheat)
+## Pipeline evidence
 
-Require 2 to 5 audit items in `answer.json` proving the pipeline actually ran, not hardcoded finals:
-
-* Sample/record counts after filtering
-* Split sizes and seed
-* Baseline vs final metrics
-* Feature counts before/after selection
+Make the executed pipeline inspectable through submitted code, scientific tables/figures, and
+the report. Grade whether these artifacts support the final result. Do not add audit receipts,
+counts, seeds, or diagnostics to `answer.json` merely to create easy deterministic checks.
 
 **Optional held-out cases (HIDDEN_CASES in tests/check_programmatic.py):** shuffled row order, alternate seed, held-out records, permuted labels. Must test the same public contract, not a different task.
 
-## answer.json — keep it structured
+## answer.json — difficult final answers only
 
-Task-specific, but usually compact fields from these objects. Use concrete keys (`adjusted_p_value`, `roc_auc`, `fold_change`) not generic placeholders.
+Use only the central final quantity or verdict whose correctness is difficult and consequential.
+Intermediate metrics, QC, validation results, figure metadata, and limitations belong in the
+reproducible artifacts and report.
 
 **Recommended shape:**
 
 ```json
 {
-  "dataset_summary": { "n_input_records": 0, "n_input_samples": 0, "n_features_initial": 0,
-    "primary_groups": ["string"], "unit_conventions": { "time": "string", "measurement": "string" } },
-  "qc_summary": { "n_records_after_qc": 0, "n_samples_after_qc": 0, "n_features_after_qc": 0,
-    "excluded_sample_ids": ["string"],
-    "excluded_record_count_by_reason": { "missing_value": 0, "outlier": 0, "failed_threshold": 0 } },
-  "analysis_summary": { "method_family": "string", "primary_metric_name": "string",
-    "primary_metric_value": 0.0, "baseline_metric_value": 0.0, "effect_size": 0.0,
-    "uncertainty_interval": [0.0, 0.0] },
-  "top_results": [ { "rank": 1, "id": "string", "label": "string", "estimate": 0.0,
-    "uncertainty": 0.0, "adjusted_p_value": 0.0 } ],
-  "validation_summary": { "validation_type": "holdout|bootstrap|cross_validation|negative_control|sensitivity|residual_check|domain_invariant",
-    "passed": true, "key_validation_metric": 0.0, "sensitivity_result": "string" },
-  "figures": [ { "filename": "string.png", "purpose": "QC|primary_result|validation|diagnostic",
-    "plotted_quantity": "string" } ],
-  "conclusion": { "primary_finding": "string", "confidence": "high|medium|low",
-    "main_limitation": "string", "recommended_next_check": "string" }
+  "primary_result": 0.0,
+  "verdict": "string"
 }
 ```
 
 ## Report & figures
 
-**Report:** Expert workflow narrative: framing, pipeline overview, step per load-bearing stage, validation, results, limitations. Usually 5 to 8 numbered steps.
+**Report:** Make the load-bearing method, evidence, validation, limitations, and inference
+inspectable. Do not prescribe headings or a step count unless presentation itself is essential.
 
 **Figures:** 0 to 2 max. Good: QC plot, volcano/ROC/residual, time-series with uncertainty. Bad: decorative bar charts.
 
@@ -194,6 +180,6 @@ Standard scientific Python stack. Name all packages in the Dockerfile. Subset la
 - [ ] At least one meaningful validation required
 - [ ] 0 to 2 load-bearing figures only
 - [ ] `solve.py` deterministic; reward = 1.0
-- [ ] Pipeline evidence in `answer.json` (not just final numbers)
+- [ ] Pipeline evidence is inspectable in code, report, tables, or figures; `answer.json` stays final-only
 - [ ] Difficulty from analysis, not missing info or harness friction
 - [ ] Could be solved by a domain expert in a few hours
