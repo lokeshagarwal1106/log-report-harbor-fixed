@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Stage a task to a temp dir + append the network-block layer to its
-# Dockerfile, so a subsequent `harbor run -p <staging>` runs the task with
-# search, code/model hosting, and preprint repositories disabled.
+# Stage a task to a temp dir and apply Harbor's agent-phase network policy.
+# The environment remains public for setup and verification; only agent.run()
+# is switched to an empty allowlist. run_baseline.sh supplies the selected
+# provider API as that phase's sole allowed host.
 #
 # Usage:
 #   wrap_task.sh <task_dir> [staging_dir]
@@ -22,7 +23,7 @@ SRC=$(realpath "$1")
 [ -d "$SRC" ] || { echo "not a directory: $SRC" >&2; exit 2; }
 
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-NETWORK_DIR="$SELF_DIR/network"
+PYTHON_BIN="${EVAL_BASELINE_PYTHON:-python3}"
 
 if [ -n "${2-}" ]; then
   STAGING="$2"
@@ -47,23 +48,11 @@ else
   rm -rf "$STAGING/eval"
 fi
 
-# Place the network-block payload alongside the staged Dockerfile.
-mkdir -p "$STAGING/environment/.eval_baseline_block"
-cp "$NETWORK_DIR/block-server.py" "$STAGING/environment/.eval_baseline_block/"
-cp "$NETWORK_DIR/blocklist.txt"   "$STAGING/environment/.eval_baseline_block/"
-cp "$NETWORK_DIR/entrypoint.sh"   "$STAGING/environment/.eval_baseline_block/"
-chmod +x "$STAGING/environment/.eval_baseline_block/entrypoint.sh"
-
-# Append the fragment if the task uses a Dockerfile. (docker-compose tasks
-# are out of scope for V1 — they need a per-service fragment; flag it.)
-DF="$STAGING/environment/Dockerfile"
-if [ -f "$DF" ]; then
-  printf '\n' >> "$DF"
-  cat "$NETWORK_DIR/Dockerfile.fragment" >> "$DF"
-  echo "wrap_task: appended network-block layer to $DF" >&2
-else
-  echo "wrap_task: WARNING — no environment/Dockerfile found; docker-compose-based tasks aren't wrapped in V1." >&2
-fi
+# Harbor 0.18 applies this policy outside the task container. The staged image
+# is intentionally left unchanged, so its package installation and entrypoint
+# behave exactly like the source task.
+"$PYTHON_BIN" "$SELF_DIR/configure_agent_network.py" "$STAGING/task.toml"
+echo "wrap_task: applied Harbor agent-phase allowlist policy" >&2
 
 # [task].name and top-level artifacts=["/home/agent/results"] are part of the
 # task.toml spec (harbor contract, enforced by the skill validator), so there is

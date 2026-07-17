@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import tempfile
 import unittest
@@ -7,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from projects.scicode.layers import execution
-from qceval.context import TaskBundle
+from projects.scicode.layers import execution, post
+from qceval.context import RunCell, TaskBundle
 
 
 class NormalizedScoreTests(unittest.TestCase):
@@ -90,6 +91,109 @@ class ProgrammaticComponentContractTests(unittest.TestCase):
         self.assertIsNone(
             execution._programmatic_score_check("literature_synthesis", {})
         )
+
+
+class RunValidityZeroAttributionTests(unittest.TestCase):
+    def _classify(self, final_reward: float, components: dict) -> tuple[post.Cls, str]:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        run = Path(temporary.name)
+        (run / "run").mkdir()
+        (run / "meta.json").write_text(
+            json.dumps({"exit_code": 0, "final_reward": final_reward}),
+            encoding="utf-8",
+        )
+        (run / "run/reward.json").write_text(
+            json.dumps(
+                {
+                    "final_reward": final_reward,
+                    "setup_errors": [],
+                    "components": components,
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run / "run/trajectory.json").write_text(
+            json.dumps({"steps": [{"action": "completed work"}]}),
+            encoding="utf-8",
+        )
+        return post.classify(RunCell("task", "model", "run", run))
+
+    def test_programmatic_zero_with_completed_judge_is_valid(self) -> None:
+        classification, detail = self._classify(
+            0.35,
+            {
+                "programmatic": {"score": 0.0},
+                "llm_judge": {"score": 0.5},
+            },
+        )
+        self.assertEqual(post.Cls.VALID, classification, detail)
+
+    def test_judge_zero_remains_quarantined(self) -> None:
+        classification, detail = self._classify(
+            0.3,
+            {
+                "programmatic": {"score": 1.0},
+                "llm_judge": {"score": 0.0},
+            },
+        )
+        self.assertEqual(post.Cls.UNKNOWN, classification)
+        self.assertIn("components.llm_judge=0", detail)
+        self.assertNotIn("components.programmatic=0", detail)
+
+    def test_legacy_total_zero_without_components_stays_quarantined(self) -> None:
+        classification, detail = self._classify(0.0, {})
+        self.assertEqual(post.Cls.UNKNOWN, classification)
+        self.assertIn("final_reward=0.0", detail)
+
+    def test_total_zero_with_components_but_no_judge_score_stays_quarantined(self) -> None:
+        # A components block that never recorded a numeric llm_judge score
+        # cannot explain an exact 0.0 total (the canonical test.sh writes both
+        # together): an older/partial verifier layout must not pass as a
+        # legitimate zero and single-handedly APPROVE the calibration gate.
+        classification, detail = self._classify(
+            0.0,
+            {"programmatic": {"score": 0.0}},
+        )
+        self.assertEqual(post.Cls.UNKNOWN, classification)
+        self.assertIn("no llm_judge score", detail)
+
+    def test_total_zero_with_positive_judge_stays_quarantined(self) -> None:
+        classification, detail = self._classify(
+            0.0,
+            {
+                "programmatic": {"score": 0.0},
+                "llm_judge": {"score": 0.5},
+            },
+        )
+        self.assertEqual(post.Cls.UNKNOWN, classification)
+        self.assertIn("nonzero or malformed llm_judge score", detail)
+
+    def test_total_zero_with_malformed_judge_stays_quarantined(self) -> None:
+        for value in ("0.5", math.nan, math.inf, -0.1, 1.1):
+            with self.subTest(value=value):
+                classification, detail = self._classify(
+                    0.0,
+                    {
+                        "programmatic": {"score": 0.0},
+                        "llm_judge": {"score": value},
+                    },
+                )
+                self.assertEqual(post.Cls.UNKNOWN, classification)
+                self.assertIn("nonzero or malformed llm_judge score", detail)
+
+    def test_honest_zero_with_completed_zero_judge_is_still_judge_quarantined(self) -> None:
+        # An exact judge zero remains the fail-closed marker regardless of the
+        # new missing-judge branch.
+        classification, detail = self._classify(
+            0.0,
+            {
+                "programmatic": {"score": 0.0},
+                "llm_judge": {"score": 0.0},
+            },
+        )
+        self.assertEqual(post.Cls.UNKNOWN, classification)
+        self.assertIn("components.llm_judge=0", detail)
 
 
 class MissingProgrammaticGraderTests(unittest.TestCase):

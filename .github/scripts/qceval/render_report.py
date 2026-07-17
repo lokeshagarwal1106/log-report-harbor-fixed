@@ -85,7 +85,7 @@ _PHASE_TOKEN_RE = {
 }
 _FOOTER_MARKER_RE = re.compile(r"<!-- (?:worst|gate):[A-Z_]+ -->")
 _GATE_MARKER_RE = re.compile(r"^<!-- gate:([A-Z_]+) -->$", re.MULTILINE)
-_BUDGET = 55_000  # < GitHub's 65536-byte comment cap
+_BUDGET = 64_000  # Leave headroom below GitHub's 65,536-byte comment cap.
 
 
 def _flag(args: list[str], name: str, default: str = "") -> str:
@@ -418,8 +418,9 @@ def _eval_rewards(task: str) -> str:
 # eval cells the Eval Baseline commits, which is all the rule needs.
 #
 # This is a shipping gate: a task passes when at least one target model legitimately
-# scores at or below the ceiling. Missing/quarantined cells are inconclusive (ERROR,
-# re-run); a complete matrix above the ceiling is REJECT (too easy).
+# scores at or below the ceiling. Missing/quarantined cells cannot create a pass, but
+# they do not erase one earned by another valid cell. A complete valid matrix is needed
+# only for REJECT (too easy).
 
 def _manifest() -> dict:
     try:
@@ -442,7 +443,7 @@ def _ceiling() -> float:
 
 
 def _target_models() -> list[str]:
-    """The complete target matrix required before either verdict is emitted."""
+    """The target matrix that must be complete before a too-easy rejection."""
     tm = _manifest().get("target_models")
     return [str(m) for m in tm] if isinstance(tm, list) and tm else []
 
@@ -518,9 +519,11 @@ def _cell_is_stale(task: str, model_dir: Path) -> bool:
 def _calibration_block(task: str) -> tuple[str, list[str]]:
     evald = Path(task) / "eval"
     ceiling = _ceiling()
-    rule = (f"A task **passes** if any model legitimately scores at or below **{ceiling}**, and "
-            f"**fails** otherwise. A quarantined run has no legitimate score, so it cannot earn "
-            f"a pass.")
+    rule = (
+        f"A task may be submitted for review once any model legitimately scores at "
+        f"or below **{ceiling}**. It fails as too easy only when every target model "
+        "has a valid score above the ceiling."
+    )
     head = ["### Calibration — difficulty gate", ""]
 
     present = {p.name: p for p in evald.iterdir() if p.is_dir()} if evald.is_dir() else {}
@@ -569,23 +572,35 @@ def _calibration_block(task: str) -> tuple[str, list[str]]:
     lowest_model = min(valid, key=valid.get) if valid else None
     lowest = round(valid[lowest_model], 3) if lowest_model else None
     fmt = lambda ms: ", ".join(f"`{m}`" for m in ms)
-    # Both keeper and too-easy are terminal shipping decisions.  Neither is valid until
-    # every target cell has a legitimate, current score.
+    # One legitimate low score is sufficient to submit for review. Missing or
+    # quarantined cells matter only when deciding whether every target model is above
+    # the ceiling, so they block a too-easy rejection but never erase an earned pass.
     caveat = []
     if not_run:
         caveat.append(f"{fmt(not_run)} not yet run")
     if quarantined:
         caveat.append(f"{fmt(quarantined)} quarantined — no legitimate score")
 
-    if caveat or not valid:
-        state = "ERROR"
-        verdict = (f"❓ **Inconclusive** — the complete target matrix has no legitimate "
-                   f"score for every model ({'; '.join(caveat) or 'no valid scores'}), so the "
-                   "task cannot be classified. Re-run the eval.")
-    elif lowest_model is not None and valid[lowest_model] <= ceiling:
+    if lowest_model is not None and valid[lowest_model] <= ceiling:
         state = "APPROVE"
-        verdict = (f"✅ **Pass (keeper)** — `{lowest_model}` scored **{lowest}**, at or below the "
-                   f"**{ceiling}** ceiling, so at least one model legitimately finds this hard.")
+        verdict = (
+            f"✅ **Pass (eligible for review)** — `{lowest_model}` scored **{lowest}**, "
+            f"at or below the **{ceiling}** ceiling. One legitimate qualifying score "
+            "is sufficient."
+        )
+        if caveat:
+            verdict += (
+                f" Other target cells are incomplete ({'; '.join(caveat)}), but they "
+                "are not required for submission."
+            )
+    elif caveat or not valid:
+        state = "ERROR"
+        verdict = (
+            "❓ **Inconclusive** — no valid score currently qualifies for review, and "
+            f"the target matrix is incomplete ({'; '.join(caveat) or 'no valid scores'}). "
+            "The missing or quarantined model could still qualify, so the task cannot "
+            "yet be rejected as too easy. Re-run the eval."
+        )
     else:
         state = "REJECT"
         verdict = (f"❌ **Fail (too easy)** — no model legitimately scored at or below the "
@@ -650,7 +665,12 @@ def _pipelines_table(
         ]
     else:
         calibration_gate, calibration_lines = _calibration_block(task)
-    if calibration_gate == "REJECT":
+    if calibration_gate == "APPROVE":
+        # A legitimate qualifying score is the complete submission requirement. An
+        # overall matrix workflow may still be red because another model crashed, but
+        # that does not invalidate the qualifying cell.
+        gate = "APPROVE"
+    elif calibration_gate == "REJECT":
         gate = "REJECT"
     elif calibration_gate in {"ERROR", "PENDING"} and gate != "PENDING":
         # A completed/missing Eval pipeline with no conclusive full matrix is a
@@ -845,7 +865,10 @@ def main() -> int:
     out += ["", f"<!-- worst:{worst} -->", f"<!-- gate:{gate_worst} -->"]
 
     body = _fit_report(out, _BUDGET)
-    print(body)
+    # ``_hard_truncate`` preserves the trusted footer with a trailing newline.
+    # Normalize at the output boundary so the workflow's ``tail -n 1`` check sees
+    # the gate marker instead of an extra blank physical line.
+    sys.stdout.write(body.rstrip("\n") + "\n")
     return 0
 
 

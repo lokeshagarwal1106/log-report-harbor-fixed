@@ -5,8 +5,9 @@ name: Eval Baseline
 # it cannot be built/run) reds this workflow instead of skipping green, so a
 # skip is never mistaken for a passing eval.
 #
-# Web search is blocked at the container level. Results get committed back to
-# the PR head branch under tasks/<task>/eval/<model>/.
+# Harbor restricts the agent phase to its model-provider API while leaving
+# setup and verification public. Results get committed back to the PR head
+# branch under tasks/<task>/eval/<model>/.
 #
 # Chain:
 #   Validate Task Structure → Eval Baseline → Rubric Synth
@@ -503,10 +504,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install uv + harbor
+      - name: Install uv + pinned Harbor
         run: |
           pip install uv
-          uv pip install harbor --system
+          source .github/scripts/eval_baseline/versions.env
+          uv pip install "harbor==$HARBOR_PACKAGE_VERSION" --system
           # Verify harbor landed on PATH before we burn an AWS-secrets fetch
           # and a Docker pull. `run_baseline.sh` checks this too, but failing
           # here surfaces the install problem instead of a downstream "harbor
