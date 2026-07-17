@@ -292,7 +292,7 @@ class FindingsPromptContractTests(unittest.TestCase):
             path for path in prompts.rglob("*.md")
             if '"dimensions"' in path.read_text(encoding="utf-8")
         ]
-        self.assertEqual(15, len(dimension_prompts))
+        self.assertEqual(16, len(dimension_prompts))
         for path in dimension_prompts:
             text = path.read_text(encoding="utf-8")
             self.assertIn('"findings"', text, path)
@@ -1023,7 +1023,7 @@ class FindingsConsensusTests(unittest.TestCase):
         self.assertEqual(10, result.score)
         self.assertEqual((1, 10, 10), result.samples)
 
-    def test_duplicate_dimension_object_cannot_create_contested_vote(self):
+    def test_conflicting_duplicate_dimension_object_creates_incomplete_review(self):
         aggregated = consensus([
             [DimensionScore("A", 1, "first"), DimensionScore("A", 10, "duplicate")],
             [DimensionScore("A", 1, "second sample")],
@@ -1033,8 +1033,10 @@ class FindingsConsensusTests(unittest.TestCase):
             _FakeContext(aggregated), prompt="Return dimensions", targets={},
             dimensions=["A"], critical={"A"}, pass_at=7,
         )
-        self.assertEqual("REJECT", result.verdict)
+        self.assertEqual("NEEDS_REVIEW", result.verdict)
+        self.assertEqual("major", result.checks[0].severity)
         self.assertNotIn("contested", result.checks[0].detail)
+        self.assertIn("only 2/3 samples scored", result.checks[0].detail)
 
     def test_conflicting_duplicate_scores_are_a_gap_and_keep_distinct_rationales(self):
         result = consensus([
@@ -1433,15 +1435,37 @@ class FindingsPropagationTests(unittest.TestCase):
         drift = next(item for item in result.checks if item.name == "judge_schema_drift")
         self.assertEqual("kept defect", drift.findings[0].summary)
 
-    def test_findings_do_not_change_passing_verdict(self):
+    def test_mixed_sample_scores_make_passing_median_needs_review(self):
         ctx = _FakeContext([DimensionScore(
             "A", 8, "passes", samples=(5, 8, 9),
+            findings=(finding("candidate", "a.py", "minor candidate"),),
+        )])
+        result = llm_judge(ctx, prompt="x", targets={}, dimensions=["A"], pass_at=7)
+        self.assertEqual("NEEDS_REVIEW", result.verdict)
+        self.assertFalse(result.checks[0].passed)
+        self.assertEqual("major", result.checks[0].severity)
+        self.assertIn("contested", result.checks[0].detail)
+        self.assertEqual(1, len(result.checks[0].findings))
+
+    def test_unanimous_passing_samples_keep_findings_advisory(self):
+        ctx = _FakeContext([DimensionScore(
+            "A", 8, "passes", samples=(8, 8, 9),
             findings=(finding("candidate", "a.py", "minor candidate"),),
         )])
         result = llm_judge(ctx, prompt="x", targets={}, dimensions=["A"], pass_at=7)
         self.assertEqual("APPROVE", result.verdict)
         self.assertTrue(result.checks[0].passed)
         self.assertEqual(1, len(result.checks[0].findings))
+
+    def test_missing_sample_score_makes_passing_quorum_needs_review(self):
+        ctx = _FakeContext([DimensionScore(
+            "A", 8, "passes", samples=(8, 9), sample_count=3,
+        )])
+        result = llm_judge(ctx, prompt="x", targets={}, dimensions=["A"], pass_at=7)
+        self.assertEqual("NEEDS_REVIEW", result.verdict)
+        self.assertFalse(result.checks[0].passed)
+        self.assertEqual("major", result.checks[0].severity)
+        self.assertIn("only 2/3 samples scored", result.checks[0].detail)
 
     def test_per_paper_copy_retains_findings(self):
         from projects.scicode.layers import llm_judges

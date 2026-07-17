@@ -12,7 +12,8 @@ layers/         the project's QC checks (the engine runs these):
                   (including per-task-type contracts). Registered via layers/__init__.py.
 prompts/        instruction/default.md (19-dim rubric), verifier/default.md (11 dimensions,
                 A-L excluding G),
-                novelty.md, and reviewer-only sourcing/<type>.md prompts
+                novelty.md, verifier_source/default.md, and reviewer-only
+                sourcing/<type>.md prompts
 ```
 
 ## Running

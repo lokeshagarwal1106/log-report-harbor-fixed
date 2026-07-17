@@ -20,10 +20,18 @@ The user message contains these tagged blocks:
 The inventory is a LISTING ONLY. `<agent_visible_files>` separately contains only WHOLE
 UTF-8 files; its `omitted` records name binary, oversized, unreadable, or over-budget files.
 Never infer content from a filename, description, suffix, or partial/omitted file. Where a
-dimension depends on omitted content, mark the claim unverified and request review rather
-than guessing that the missing text cures or creates a defect. The sole exception is SC9's
-narrow mounted-PDF Source Grounding rule: the separate provider-native
-`rubric_source_fidelity` gate owns criterion-vs-PDF truth, one paper per call.
+dimension depends on omitted NON-PDF content, mark the claim unverified and request review
+rather than guessing that the missing text cures or creates a defect.
+
+Binary PDFs are intentionally absent from this text-only evidence block. Their actual
+readability and source content are owned by the provider-native one-paper-per-call layers,
+and the built agent image's reading capability is owned by `pdf_runtime_available`. **Never
+emit a finding or lower SC2, SC3, or SC17 merely because this call cannot see a PDF's binary
+contents.** Judge whether the prompt names a mounted path from `<data_inventory>`; report a
+PDF problem here only from concrete evidence such as a missing inventory entry, a wrong
+agent-visible path, or an unavailable required source. SC9 retains its narrow mounted-PDF
+Source Grounding exception because a PDF cannot silently define a mechanical output schema;
+the separate provider-native `rubric_source_fidelity` gate owns criterion-vs-PDF truth.
 
 `<rubric>` is here because several questions about the prompt are only answerable against
 what the task claims to be testing — above all SC12 (leakage), where the prompt alone
@@ -94,6 +102,11 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 
 **Rationale:** Evaluation should measure agent capability, not failures caused by broken task files. A corrupted predecessor PDF or password-protected dataset makes the task unfair to grade.
 
+**PDF evidence boundary:** An entry under `<agent_visible_files>.omitted` whose reason is that
+a PDF is binary is expected QC plumbing, not an integrity defect. Dedicated per-paper native
+checks fail when the provider cannot read that PDF. Score this dimension from concrete defects
+visible here; do not score 6 or request review solely because this text-only call lacks the PDF.
+
   10 — All files clean, readable, with stated provenance or known-good source; PDF extraction yields complete text with zero per-page errors.
    8 — All files clean and readable; the inventory text confirms content matches the filename role; no per-page errors.
    7 — All files clean; one file has a minor cosmetic concern (unusual encoding, slightly noisy text extract) but is fully readable.
@@ -105,6 +118,11 @@ Each defense must be ≤ 35 words and must ground in the artifacts (cite specifi
 **Rubric:** `data/` contains every data section, table, page, column, metadata field, or source excerpt that the instruction requires the agent to consult.
 
 **Rationale:** Missing required source material creates hidden dependencies. If the instruction demands citations to N predecessors with substantive analysis, all N must be in `data/` with the specific content the prompt asks the agent to extract or reason over.
+
+**PDF evidence boundary:** Use the instruction and inventory to verify that every required PDF
+is mounted under the exact path the agent receives. Provider-native source checks own whether
+the attached paper contains the named sections, equations, tables, or pages. Do not treat the
+binary's expected omission from this text-only call as evidence of incompleteness or uncertainty.
 
   10 — Every required source is mounted COMPLETE; full PDFs (every page), all referenced sections / tables / columns / equations are present in the source.
    8 — Every required source is mounted; every section / table / column referenced in instruction.md is present in the source.
@@ -477,6 +495,12 @@ This rubric does NOT cover figure-vs-image content (that is SC20), scope-vs-requ
 **Rubric:** Every required citation / source paper / theorem / section / predecessor reference the agent must ANALYZE in depth (extract equations, compute derived values from, compare mechanisms across) must be MOUNTED in data/. Sources the agent only needs to CITE by name may be referenced by URL in `instruction.md` without being fetchable.
 
 **Rationale:** Citation requirements are only fair if the agent can inspect the required sources during evaluation. The agent cannot rely on fetching or searching for a source at eval time, so anything requiring substantive analysis (equations, methodological comparison, derived calculations) must be a mounted PDF in data/, not just a named URL.
+
+**QC-view versus agent access:** This dimension asks whether the agent receives the source at a
+mounted path, not whether this generic judge call received the binary. A required PDF named in
+the instruction and present in `<data_inventory>` is not inaccessible merely because it is
+omitted from `<agent_visible_files>`; native source layers and `pdf_runtime_available` own those
+separate checks. Report only a concrete mount, path, or required-source defect.
 
   10 — Every source the agent must cite OR analyze is MOUNTED in data/ with complete content (full PDF, named section accessible); any URL-only reference is surface-level corroboration the task does not depend on.
    8 — Every source the agent must ANALYZE in depth is mounted; surface-level citations may be named by URL; the prompt makes the distinction clear.

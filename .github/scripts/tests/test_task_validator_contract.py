@@ -1114,6 +1114,14 @@ class DockerCopyContractTests(unittest.TestCase):
         self.env = self.task / "environment"
         self.env.mkdir(parents=True)
 
+    def test_common_template_includes_cross_agent_pdf_readers(self) -> None:
+        dockerfile = (
+            ROOT
+            / ".agents/skills/sci-agent-task-writer/templates/_common/environment/Dockerfile"
+        ).read_text(encoding="utf-8")
+        for required in ("poppler-utils", "pypdf", "pdfplumber"):
+            self.assertIn(required, dockerfile)
+
     def test_dotfile_copy_source_keeps_its_leading_dot(self) -> None:
         dotfile = self.env / ".env"
         dotfile.write_text("X=1\n", encoding="utf-8")

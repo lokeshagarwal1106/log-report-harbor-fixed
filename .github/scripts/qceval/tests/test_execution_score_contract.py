@@ -93,6 +93,54 @@ class ProgrammaticComponentContractTests(unittest.TestCase):
         )
 
 
+class PdfRuntimeContractTests(unittest.TestCase):
+    def test_non_pdf_task_skips_the_runtime_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "environment/data").mkdir(parents=True)
+            ctx = SimpleNamespace(task=TaskBundle(root))
+            result = execution.pdf_runtime_available(ctx)
+        self.assertEqual("SKIPPED", result.verdict)
+        self.assertIn("no mounted PDFs", result.notes)
+
+    def test_pdf_task_probes_poppler_and_python_readers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "environment/data"
+            data.mkdir(parents=True)
+            (data / "paper.pdf").write_bytes(b"%PDF")
+            docker = mock.Mock()
+            docker.run.return_value = SimpleNamespace(
+                ok=True, stdout="", stderr="", exit_code=0,
+            )
+            ctx = SimpleNamespace(task=TaskBundle(root), docker=docker)
+            with mock.patch.object(execution, "_image", return_value="task-image"):
+                result = execution.pdf_runtime_available(ctx)
+
+        self.assertEqual("APPROVE", result.verdict)
+        command = docker.run.call_args.args[1]
+        for required in ("pdftotext", "pdftoppm", "pdfinfo", "pdfplumber", "pypdf"):
+            self.assertIn(required, command)
+
+    def test_missing_pdf_reader_is_a_critical_task_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = root / "environment/data"
+            data.mkdir(parents=True)
+            (data / "paper.pdf").write_bytes(b"%PDF")
+            docker = mock.Mock()
+            docker.run.return_value = SimpleNamespace(
+                ok=False, stdout="", stderr="missing pypdf", exit_code=1,
+            )
+            ctx = SimpleNamespace(task=TaskBundle(root), docker=docker)
+            with mock.patch.object(execution, "_image", return_value="task-image"):
+                result = execution.pdf_runtime_available(ctx)
+
+        self.assertEqual("REJECT", result.verdict)
+        self.assertEqual("critical", result.checks[0].severity)
+        self.assertIn("poppler-utils", result.checks[0].fix)
+
+
 class RunValidityZeroAttributionTests(unittest.TestCase):
     def _classify(self, final_reward: float, components: dict) -> tuple[post.Cls, str]:
         temporary = tempfile.TemporaryDirectory()

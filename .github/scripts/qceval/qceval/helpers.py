@@ -162,12 +162,11 @@ def llm_judge(
     default for every judge. documents are optional
     provider-native attachments ({"name", "media_type", "data": bytes}) forwarded
     to ctx.llm.judge; None keeps the request identical to the text-only path.
-    A dimension scoring
-    below pass_at fails. A critical dimension forces REJECT only when it scores
-    two or more points below pass_at (a clear defect); exactly one point below
-    is treated as borderline — the 3-sample median measurably flaps by one point
-    run-to-run — and downgrades to a non-critical fail (NEEDS_REVIEW, a human
-    call instead of an auto-REJECT).
+    A dimension approves only when every scored sample clears pass_at and every
+    physical sample scored the dimension. Mixed pass/fail samples or a missing score
+    produce NEEDS_REVIEW regardless of the median. A complete all-failing critical
+    dimension forces REJECT only when its median is two or more points below pass_at
+    (a clear defect); exactly one point below is borderline and produces NEEDS_REVIEW.
     """
     if ctx.llm is None:
         from .result import skip
@@ -229,28 +228,36 @@ def llm_judge(
                 findings=_entry_findings(entry, pass_at) if entry is not None else (),
             ))
             continue
-        passed = score >= pass_at
-        borderline = (not passed) and score == pass_at - 1
-        # A critical REJECT must be UNCONTESTED. When one sample passes the bar while
-        # the median fails ([1,1,10], [4,4,10]), the judges dispute the facts — and a
-        # disputed finding is evidence for a human, not for an auto-REJECT. Observed in
-        # production: a REJECT/APPROVE flip on an identical commit, and a REJECT whose
-        # low samples quoted an instruction sentence that does not exist. A unanimous
-        # failure ([1,1,1], [4,5,6]) still rejects.
         samples = tuple(getattr(entry, "samples", ()) or ())
-        contested = (dim in critical and not passed and not borderline
-                     and any(s >= pass_at for s in samples))
+        sample_count = int(getattr(entry, "sample_count", 0) or 0)
+        has_passing_sample = any(s >= pass_at for s in samples)
+        has_failing_sample = any(s < pass_at for s in samples)
+        contested = has_passing_sample and has_failing_sample
+        incomplete = bool(sample_count and len(samples) < sample_count)
+
+        # Median consensus chooses a representative score; it must not erase judge
+        # disagreement.  A split such as [5,10,10] is neither an approval nor a
+        # rejection: one judge found a potentially real defect and the others did not.
+        # The same applies when a physical sample omitted or malformed this dimension.
+        # NEEDS_REVIEW exists for exactly this uncertainty.  Only unanimous passing
+        # samples approve, and only complete all-failing critical samples may reject.
+        passed = score >= pass_at and not contested and not incomplete
+        borderline = score < pass_at and score == pass_at - 1
         spread_txt = (f"; samples {', '.join(str(s) for s in samples)}"
                       if len(samples) > 1 and len(set(samples)) > 1 else "")
         checks.append(CheckResult(
             name=dim,
             passed=passed,
-            severity="critical" if (dim in critical and not borderline and not contested) else "major",
+            severity=("critical" if dim in critical and not borderline
+                      and not contested and not incomplete else "major"),
             detail=(f"score {score}/10 (pass>={pass_at}{spread_txt})."
                     + (" borderline — one point below the bar; review, not auto-reject."
                        if borderline and dim in critical else "")
-                    + (" contested — the samples split and one clears the bar; review, "
-                       "not auto-reject." if contested else "")
+                    + (" contested — samples split across the pass bar; review, not "
+                       "approve or reject." if contested else "")
+                    + (f" incomplete — only {len(samples)}/{sample_count} samples "
+                       "scored this dimension; review, not approve or reject."
+                       if incomplete else "")
                     + f" {rationale}").strip(),
             fix="" if passed else f"address: {dim}",
             findings=_entry_findings(entry, pass_at),

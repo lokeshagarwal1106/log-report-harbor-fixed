@@ -13,6 +13,7 @@ class SciCodeLayerRegistrationTests(unittest.TestCase):
         names = {layer.name for layer in registered()}
         self.assertNotIn("source_suitability", names)
         self.assertIn("rubric_source_fidelity", names)
+        self.assertIn("verifier_source_fidelity", names)
         self.assertIn("instruction_captures_novelty", names)
         self.assertIn("instruction_vs_source", names)
 
