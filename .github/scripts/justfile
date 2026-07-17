@@ -32,13 +32,16 @@ default:
 # --- setup -------------------------------------------------------------------
 
 # Create a local venv at .venv/ (at the repo root) and install everything the
-# scripts need. Requires `python3` and `python3-venv` on the host.
+# scripts need. Harbor 0.18 requires Python 3.12+.
 setup:
     @command -v python3 >/dev/null || { echo "python3 not found on PATH"; exit 1; }
+    @python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 12))' || \
+        { echo "Python 3.12+ is required by Harbor 0.18"; exit 1; }
     python3 -m venv {{venv}}
     {{venv}}/bin/pip install --upgrade pip uv
-    {{venv}}/bin/uv pip install --python {{venv}}/bin/python \
-        harbor pymupdf openai anthropic
+    . "{{scripts}}/eval_baseline/versions.env" && \
+        "{{venv}}/bin/uv" pip install --python "{{venv}}/bin/python" \
+        "harbor==$HARBOR_PACKAGE_VERSION" pymupdf openai anthropic
     @echo ""
     @echo "Setup complete."
     @echo "  Recipes auto-use {{venv}}/bin via PATH."
@@ -46,8 +49,9 @@ setup:
 
 # Refresh dependencies (run after pulling changes that add/upgrade libs).
 deps:
-    {{venv}}/bin/uv pip install --python {{venv}}/bin/python --upgrade \
-        harbor pymupdf openai anthropic
+    . "{{scripts}}/eval_baseline/versions.env" && \
+        "{{venv}}/bin/uv" pip install --python "{{venv}}/bin/python" --upgrade \
+        "harbor==$HARBOR_PACKAGE_VERSION" pymupdf openai anthropic
 
 # Wipe the venv. Useful if it gets corrupted; rerun `just setup` after.
 clean-venv:
@@ -65,17 +69,17 @@ qc task phase="static":
 
 # --- eval-baseline workflow --------------------------------------------------
 
-# Run the eval_baseline pipeline against one task (web-search blocked at the
-# container level; results stored in `tasks/<task>/eval/<model>/`).
-# Needs Docker + harbor + API keys.
+# Run the eval_baseline pipeline against one task (agent phase restricted to
+# its model-provider API; results stored in `tasks/<task>/eval/<model>/`).
+# Needs Docker + Harbor + API keys.
 #
 # Examples:
-#   just baseline spin_mint_algorithm                       # all five models
+#   just baseline spin_mint_algorithm                       # all three models
 #   just baseline spin_mint_algorithm gpt                   # codex only
 #   just baseline spin_mint_algorithm sonnet                # claude-code only
 #   just baseline-debug spin_mint_algorithm gemini          # keep the staging dir
 #
-# Web-search-blocked baseline.
+# Agent-internet-restricted baseline.
 # Models: gpt | gemini | sonnet | all (default).
 baseline task model="all" keep_staging="0":
     #!/usr/bin/env bash
@@ -111,8 +115,8 @@ baseline-debug task model="all":
 baseline-check task:
     bash {{scripts}}/eval_baseline/validate_runnable.sh {{repo}}/tasks/{{task}}
 
-# Stage the task with the network-block layer and print the staging path.
-# Does NOT invoke harbor — useful for inspecting the wrapped Dockerfile.
+# Stage the task with the Harbor agent-phase policy and print its path.
+# Does NOT invoke Harbor — useful for inspecting the wrapped task.toml.
 baseline-wrap task:
     bash {{scripts}}/eval_baseline/wrap_task.sh {{repo}}/tasks/{{task}}
 

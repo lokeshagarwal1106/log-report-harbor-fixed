@@ -1,6 +1,6 @@
 # eval_baseline
 
-Produces a **static, web-search-blocked baseline eval run** for each task, per model. The baseline lives inside the task itself at `tasks/<task>/eval/<model>/` so rubric authors and reviewers can reference a known-good reference run when designing rubrics or comparing harness behavior over time.
+Produces a **static, agent-internet-restricted baseline eval run** for each task, per model. The baseline lives inside the task itself at `tasks/<task>/eval/<model>/` so rubric authors and reviewers can reference a known-good reference run when designing rubrics or comparing harness behavior over time.
 
 ## When it fires
 
@@ -26,15 +26,19 @@ see `docs/local-testing.md` for invocation (`just --justfile .github/scripts/jus
 or the recommended `j` alias). Quick reference:
 
 ```bash
-j baseline <task_name>                        # both models
-j baseline <task_name> gpt-5                  # codex / gpt-5 only
+j baseline <task_name>                        # all three models
+j baseline <task_name> gpt                    # codex / gpt-5.4 only
+j baseline <task_name> gemini                 # gemini-cli only
 j baseline <task_name> claude-sonnet-4-6      # claude-code only
-j baseline-debug <task_name> gpt-5            # keeps the staging dir for inspection
+j baseline-debug <task_name> gpt              # keeps the staging dir for inspection
 j baseline-check <task_name>                  # preflight only
 j baseline-wrap  <task_name>                  # stage + print wrapped dir
 ```
 
-Local runs need `OPENAI_API_KEY` (for `codex`) and `ANTHROPIC_API_KEY` (always — the verifier uses Claude for the LLM-judge score regardless of agent) in `.env` at the repo root. CI pulls both from AWS Secrets Manager (`code-envs-llm-api-keys`).
+Local runs require Python 3.12+, Docker, and the relevant agent API key.
+`ANTHROPIC_API_KEY` is always required because the verifier uses Claude for the
+LLM-judge score regardless of agent. Put keys in `.env` at the repo root. CI
+loads them from AWS Secrets Manager (`code-envs-llm-api-keys`).
 
 ## What gets stored
 
@@ -76,37 +80,55 @@ If you write a new script that consumes task content, always exclude `eval/`.
 
 Tasks that fail any check are SKIPPED with the reason logged. No partial baseline.
 
-## Web-search blocking
+## Harbor-native agent networking
 
-Cookbook-style. `wrap_task.sh` appends `network/Dockerfile.fragment` to the task's Dockerfile in the staging copy, which adds:
-- A blocklist file (`network/blocklist.txt`) of known web-search and academic-search hosts.
-- `entrypoint.sh` that writes `127.0.0.1 <host>` lines to `/etc/hosts` for every blocked host, then starts a small Python HTTP server on `:80` and `:443`.
-- `block-server.py` returns `403` with body:
-  > `ACCESS DENIED: web search is disabled for baseline eval runs. Use only the files mounted at /home/agent/data/ and any URLs explicitly listed in /home/agent/data/browsing_sources.md. Do not retry this request.`
+The baseline uses Harbor 0.18's phase-scoped network policy; it does not edit
+`/etc/hosts`, override the image entrypoint, or modify the task Dockerfile.
 
-Acknowledged limitations (same as harbor-cookbook): an adversarial agent could bypass via direct IP, edit `/etc/hosts`, or use non-HTTP exfil. The clear 403 message is the practical mitigation — the agent stops trying.
+1. `wrap_task.sh` stages the task and applies an empty `[agent]` allowlist to
+   `task.toml`. The environment's baseline remains public.
+2. Harbor starts the environment and installs the selected agent while the
+   public baseline is active.
+3. During `agent.run()`, Harbor's Docker egress-control sidecar switches the
+   container to the allowlist. `run_baseline.sh` adds exactly one host:
+   `api.openai.com`, `generativelanguage.googleapis.com`, or
+   `api.anthropic.com`, depending on the agent.
+4. Harbor restores the public baseline before verification, so package setup
+   and the Anthropic LLM judge continue to work.
+
+GitHub, raw GitHub, Hugging Face, arXiv, other preprint servers, package
+registries, arbitrary domains, and direct IP connections are therefore blocked
+during the agent phase because none is allowlisted. The policy is enforced by
+Harbor outside the task container, including when the agent runs as root.
+
+Provider-side browsing is a separate path through the allowed API endpoint.
+The runner disables Codex web search and Claude's `WebSearch`/`WebFetch` tools;
+the patched Gemini adapter excludes `google_web_search` and `web_fetch` and
+disables telemetry. If stronger resistance to a deliberately adversarial agent
+is ever needed, put a credential-holding request filter in front of each model
+API. That additional hardening is intentionally outside the current design.
 
 ## Models
 
-Matrix runs both:
-- `codex` agent + `gpt-5` model
+Matrix runs all three:
+- `codex` agent + `gpt-5.4` model
+- `gemini-cli` agent + `google/gemini-3.1-pro-preview` model
 - `claude-code` agent + `claude-sonnet-4-6` model
 
 Identical to the task-qc matrix.
 
 ## Adapting for other QC layers (e.g. autoQC)
 
-`run_baseline.sh` is a generic wrapper around `harbor run`. To use it for an agentic autoQC pass: invoke with a different `<agent>` argument that has file-access tools. Storage and network blocking work the same way.
+`run_baseline.sh` deliberately supports only agents with an explicit provider-host and provider-tool policy. Add both policies before enabling another agent.
 
 ## File reference
 
 | File | Role |
 |---|---|
 | `validate_runnable.sh` | Preflight: is the task complete enough to run? Exits 0 if yes. |
-| `wrap_task.sh` | Stages the task to a temp dir + appends the network-block layer to its Dockerfile. |
+| `wrap_task.sh` | Stages the task without `eval/` and applies the agent-phase policy. |
+| `configure_agent_network.py` | Validates public setup/verifier phases and injects the empty agent allowlist. |
 | `run_baseline.sh` | Orchestrator: preflight → wrap → harbor run → store. |
 | `store_run.py` | Reads harbor's outputs and organizes them into `tasks/<task>/eval/<model>/`. |
-| `network/blocklist.txt` | Search-engine domains routed to the 403 server. |
-| `network/block-server.py` | The local 403 server. |
-| `network/entrypoint.sh` | Container entrypoint that wires up routing + starts the server. |
-| `network/Dockerfile.fragment` | Appended to a task's Dockerfile in the staging copy. |
+| `versions.env` | Pins the Harbor/agent compatibility tuple used by CI and local runs. |
+| `eval_agents/patched_gemini.py` | Preserves the Gemini 3.1 binary-render fix and disables provider web tools. |

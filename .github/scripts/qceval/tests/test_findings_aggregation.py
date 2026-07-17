@@ -1688,15 +1688,15 @@ class FindingsRenderingTests(unittest.TestCase):
         self.assertNotIn("Quoted evidence remains", small)
 
         large_block = module._FindingBlock(
-            full="finding **Evidence:** " + "x" * 60_000,
+            full="finding **Evidence:** " + "x" * 70_000,
             compact="\n".join(f"finding-{index}" for index in range(63)),
         )
-        compact = module._fit_report(["header", large_block, footer], 55_000)
+        compact = module._fit_report(["header", large_block, footer], module._BUDGET)
         self.assertNotIn("**Evidence:**", compact)
         for index in range(63):
             self.assertIn(f"finding-{index}", compact)
         self.assertNotIn("Body exceeded", compact)
-        self.assertLessEqual(len(compact.encode("utf-8")), 55_000)
+        self.assertLessEqual(len(compact.encode("utf-8")), module._BUDGET)
         self.assertTrue(compact.rstrip().endswith("<!-- gate:REJECT -->"))
 
     def test_sticky_renderer_escapes_gate_marker_in_untrusted_error(self):
@@ -1747,9 +1747,9 @@ class FindingsRenderingTests(unittest.TestCase):
     def test_hard_truncate_preserves_gate_marker(self):
         module = self._renderer_module()
         rendered = module._hard_truncate(
-            "x" * 60_000 + "\n<!-- worst:REJECT -->\n", 55_000
+            "x" * 70_000 + "\n<!-- worst:REJECT -->\n", module._BUDGET
         )
-        self.assertLessEqual(len(rendered.encode("utf-8")), 55_000)
+        self.assertLessEqual(len(rendered.encode("utf-8")), module._BUDGET)
         self.assertTrue(rendered.rstrip().endswith("<!-- worst:REJECT -->"))
 
     def test_hard_truncate_preserves_pipeline_and_calibration_evidence(self):
@@ -1763,8 +1763,8 @@ class FindingsRenderingTests(unittest.TestCase):
             + "❌ **NOT A KEEPER** — all target models scored above 50%.\n\n"
             + "<!-- worst:REJECT -->\n<!-- gate:REJECT -->\n"
         )
-        rendered = module._hard_truncate(body, 55_000)
-        self.assertLessEqual(len(rendered.encode("utf-8")), 55_000)
+        rendered = module._hard_truncate(body, module._BUDGET)
+        self.assertLessEqual(len(rendered.encode("utf-8")), module._BUDGET)
         self.assertIn("### Data-producing pipelines", rendered)
         self.assertIn("### Calibration — difficulty gate", rendered)
         self.assertIn("NOT A KEEPER", rendered)
@@ -1780,7 +1780,7 @@ class FindingsRenderingTests(unittest.TestCase):
             + "❌ **NOT A KEEPER**\n\n"
             + "<!-- worst:REJECT -->\n<!-- gate:REJECT -->\n"
         )
-        rendered = module._hard_truncate(body, 55_000)
+        rendered = module._hard_truncate(body, module._BUDGET)
         self.assertEqual(0, rendered.count("```") % 2)
         self.assertIn("### Data-producing pipelines", rendered)
         self.assertIn("### Calibration — difficulty gate", rendered)
@@ -1918,20 +1918,98 @@ class FindingsRenderingTests(unittest.TestCase):
                  mock.patch.object(module, "_ceiling", return_value=0.5):
                 return module._calibration_block(str(task))
 
-    def test_partial_calibration_matrix_is_inconclusive_even_with_low_score(self):
-        state, lines = self._calibration({"low": 0.4})
+    def _real_calibration_cell(self, *, final_reward, components):
+        module = self._renderer_module()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        task = Path(temporary.name)
+        model = task / "eval/low"
+        (model / "run").mkdir(parents=True)
+        (model / "meta.json").write_text(
+            json.dumps({"exit_code": 0, "final_reward": final_reward}),
+            encoding="utf-8",
+        )
+        (model / "run/reward.json").write_text(
+            json.dumps(
+                {
+                    "final_reward": final_reward,
+                    "setup_errors": [],
+                    "components": components,
+                }
+            ),
+            encoding="utf-8",
+        )
+        (model / "run/trajectory.json").write_text(
+            json.dumps({"steps": [{"action": "completed work"}]}),
+            encoding="utf-8",
+        )
+        return module, task
+
+    def test_real_programmatic_zero_cell_flows_through_to_review_eligibility(self):
+        module, task = self._real_calibration_cell(
+            final_reward=0.28,
+            components={
+                "programmatic": {"score": 0.0},
+                "llm_judge": {"score": 0.4},
+            },
+        )
+        with mock.patch.object(module, "_target_models", return_value=["low", "high"]), \
+             mock.patch.object(module, "_ceiling", return_value=0.5):
+            state, lines = module._calibration_block(str(task))
+            pipeline_state, _ = module._pipelines_table(
+                str(task),
+                [{"name": "Eval Baseline", "status": "completed", "conclusion": "failure"}],
+                set(),
+            )
+        rendered = "\n".join(lines)
+        self.assertEqual("APPROVE", state)
+        self.assertEqual("APPROVE", pipeline_state)
+        self.assertIn("0.28", rendered)
+        self.assertIn("eligible for review", rendered)
+
+    def test_real_judge_zero_cell_remains_inconclusive(self):
+        module, task = self._real_calibration_cell(
+            final_reward=0.3,
+            components={
+                "programmatic": {"score": 1.0},
+                "llm_judge": {"score": 0.0},
+            },
+        )
+        with mock.patch.object(module, "_target_models", return_value=["low", "high"]), \
+             mock.patch.object(module, "_ceiling", return_value=0.5):
+            state, lines = module._calibration_block(str(task))
+        rendered = "\n".join(lines)
         self.assertEqual("ERROR", state)
-        self.assertIn("complete target matrix", "\n".join(lines))
+        self.assertIn("UNKNOWN", rendered)
+        self.assertNotIn("eligible for review", rendered)
+
+    def test_partial_calibration_matrix_with_low_score_is_eligible_for_review(self):
+        state, lines = self._calibration({"low": 0.4})
+        self.assertEqual("APPROVE", state)
+        rendered = "\n".join(lines)
+        self.assertIn("eligible for review", rendered)
+        self.assertIn("not required for submission", rendered)
 
     def test_partial_calibration_matrix_is_inconclusive_with_high_score(self):
         state, _ = self._calibration({"low": 0.8})
         self.assertEqual("ERROR", state)
 
-    def test_quarantined_cell_blocks_keeper_classification(self):
-        state, _ = self._calibration(
+    def test_quarantined_cell_does_not_erase_another_valid_low_score(self):
+        state, lines = self._calibration(
             {"low": 0.4, "high": 0.9}, statuses={"high": "CRASHED"}
         )
+        self.assertEqual("APPROVE", state)
+        self.assertIn("not required for submission", "\n".join(lines))
+
+    def test_quarantined_low_number_cannot_earn_review_eligibility(self):
+        state, _ = self._calibration(
+            {"low": 0.4}, statuses={"low": "CRASHED"}
+        )
         self.assertEqual("ERROR", state)
+
+    def test_partial_score_at_inclusive_ceiling_is_eligible_for_review(self):
+        state, _ = self._calibration({"low": 0.5})
+        self.assertEqual("APPROVE", state)
 
     def test_complete_low_matrix_is_keeper(self):
         state, _ = self._calibration({"low": 0.4, "high": 0.9})
@@ -1949,9 +2027,21 @@ class FindingsRenderingTests(unittest.TestCase):
         self.assertEqual("PENDING", state)
         self.assertIn("existing scores are historical", "\n".join(lines))
 
-    def test_missing_or_failed_eval_pipeline_is_blocking(self):
+    def test_qualifying_score_overrides_incomplete_eval_workflow(self):
         module = self._renderer_module()
         with mock.patch.object(module, "_calibration_block", return_value=("APPROVE", [])):
+            missing, _ = module._pipelines_table("task", [], set())
+            failed, _ = module._pipelines_table(
+                "task",
+                [{"name": "Eval Baseline", "status": "completed", "conclusion": "failure"}],
+                set(),
+            )
+        self.assertEqual("APPROVE", missing)
+        self.assertEqual("APPROVE", failed)
+
+    def test_missing_or_failed_eval_pipeline_without_qualifying_score_is_blocking(self):
+        module = self._renderer_module()
+        with mock.patch.object(module, "_calibration_block", return_value=("ERROR", [])):
             missing, _ = module._pipelines_table("task", [], set())
             failed, _ = module._pipelines_table(
                 "task",

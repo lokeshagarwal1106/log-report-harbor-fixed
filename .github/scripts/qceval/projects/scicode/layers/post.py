@@ -165,21 +165,36 @@ def _n_steps(run: Path):
 _HARBOR_CLASSIFIED_RE = re.compile(r"Classified failed command as (\w+)")
 
 
-def _zero_components(run: Path, reward) -> list[str]:
-    """Names of scoring components that are exactly 0 (plus the total when it is).
+def _suspicious_zero_components(run: Path, reward) -> list[str]:
+    """Zero-valued signals that can indicate an incomplete verifier run.
 
-    Reads the components block reward.json carries (programmatic / structural /
-    llm_judge, each with a score); a legacy cell without one is judged on the total
-    alone. Only EXACT zeros are flagged: 0 is the value every failure mode writes.
+    A deterministic programmatic score of 0 is a legitimate scientific outcome: the
+    agent can fail every deterministic check while the checker itself ran correctly.
+    The same is true of legacy structural components. The LLM judge, however, writes 0
+    for its fail-closed/unavailable path, so an exact judge zero remains quarantined.
+    Legacy cells with no component breakdown retain the conservative total-zero check.
     """
     zeros: list[str] = []
     comps = (_reward_json(run).get("components") or {})
-    for name, blob in comps.items():
-        sc = blob.get("score") if isinstance(blob, dict) else None
-        if sc == 0:
-            zeros.append(f"components.{name}=0")
-    if reward == 0 and not zeros:
+    judge = comps.get("llm_judge") if isinstance(comps, dict) else None
+    judge_score = judge.get("score") if isinstance(judge, dict) else None
+    if judge_score == 0:
+        zeros.append("components.llm_judge=0")
+    if reward == 0 and not comps:
         zeros.append("final_reward=0.0")
+    if reward == 0 and comps and judge_score is None:
+        # A components block that carries no numeric judge score cannot explain
+        # a total of exactly 0.0 (the canonical test.sh writes both together):
+        # treat it as an incomplete verifier run, not a legitimate zero.
+        zeros.append("final_reward=0.0 with no llm_judge score in components")
+    if reward == 0 and comps and judge_score is not None and judge_score != 0:
+        # Under the canonical weighted aggregation, a positive judge score makes an
+        # exact total of 0 impossible. Malformed/non-finite component values are no
+        # better evidence: neither can validate a calibration cell merely because a
+        # final_reward field was written.
+        zeros.append(
+            "final_reward=0.0 with nonzero or malformed llm_judge score in components"
+        )
     return zeros
 
 
@@ -290,16 +305,16 @@ def classify(cell: RunCell) -> tuple[Cls, str]:
                              + _tail(d / "run" / "agent_log.txt"))
     if reward is None:
         return Cls.CRASH, "no reward written (the verifier did not complete)"
-    zeros = _zero_components(d, reward)
+    zeros = _suspicious_zero_components(d, reward)
     if zeros:
-        # A 0 is ambiguous BY CONSTRUCTION: test.sh writes reward 0.0 upfront so a killed
-        # verifier still yields a number, a judge with no key/package scores 0, and an
-        # aborted agent produces nothing — all indistinguishable from an honest zero.
-        # Any component at exactly 0 therefore quarantines the cell for a human, in the
-        # SAFE direction: a quarantined cell cannot certify a task as a keeper, and a
-        # genuinely deserved zero costs one review, not a poisoned calibration verdict.
-        return Cls.UNKNOWN, (f"suspicious zero: {', '.join(zeros)} — an infra failure and "
-                             "an honest 0 are indistinguishable; needs human review")
+        # Judge 0 is ambiguous by construction: the fail-closed/unavailable judge path
+        # emits the same value as an honest zero. A legacy total zero without component
+        # attribution has the same ambiguity. Programmatic zero is deliberately absent
+        # from this list because it is a normal deterministic grading outcome.
+        return Cls.UNKNOWN, (
+            f"suspicious zero: {', '.join(zeros)} — judge/legacy infra failure and "
+            "an honest 0 are indistinguishable; needs human review"
+        )
     if steps is None:
         # A reward with no readable trajectory: scored, but there is no record the agent
         # ran. Grading it would trust a number nothing corroborates.

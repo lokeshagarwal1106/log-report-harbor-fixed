@@ -1394,6 +1394,27 @@ class GraderSafetyTests(unittest.TestCase):
         self.assertNotIn("\n<!-- gate:APPROVE -->", injected)
         self.assertNotIn("\n<!-- worst:APPROVE -->", injected)
 
+    def test_renderer_emits_truncated_gate_as_last_physical_line(self) -> None:
+        body = (
+            self.renderer.MARKER + "\n<details>\n" + ("finding detail\n" * 6000)
+            + "<!-- worst:REJECT -->\n<!-- gate:REJECT -->\n"
+        )
+        truncated = self.renderer._hard_truncate(body, self.renderer._BUDGET)
+        output = io.StringIO()
+        old_argv = sys.argv
+        try:
+            sys.argv = ["render_report.py", ".", "tasks/example"]
+            with mock.patch.object(self.renderer, "_fit_report", return_value=truncated):
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(self.renderer.main(), 0)
+        finally:
+            sys.argv = old_argv
+
+        rendered = output.getvalue()
+        self.assertTrue(rendered.endswith("<!-- gate:REJECT -->\n"))
+        self.assertFalse(rendered.endswith("\n\n"))
+        self.assertEqual(rendered.splitlines()[-1], "<!-- gate:REJECT -->")
+
     def test_source_policy_date_is_stable_and_utc_normalized(self) -> None:
         cases = {
             "2026-07-15": "2026-07-15",

@@ -2,7 +2,7 @@
 # Orchestrate a single baseline eval run for one (task, agent, model) tuple.
 #
 # 1. Validate the task is structurally runnable (validate_runnable.sh).
-# 2. Stage task to a temp dir with the network-block layer (wrap_task.sh).
+# 2. Stage the task with a Harbor agent-phase allowlist (wrap_task.sh).
 # 3. Run harbor against the wrapped task, capturing all output.
 # 4. Organize artifacts into tasks/<task>/eval/<model>/ (store_run.py).
 #
@@ -14,7 +14,8 @@
 #   ANTHROPIC_API_KEY   required for `claude-code` agent (and ALWAYS for the verifier)
 #   GOOGLE_API_KEY      required for `gemini-cli` agent
 #   GEMINI_API_KEY      required for the gemini-cli agent (GOOGLE_API_KEY alone is not accepted)
-#   HARBOR_FLAGS        extra flags appended to `harbor run` (default --env docker -y --debug)
+#   HARBOR_FLAGS        whitespace-separated extra `harbor run` flags
+#                       (default: --env docker -y --debug)
 #
 # Exits non-zero on infra failure (harbor crash, missing deps, validation
 # failure). A normal harbor run that yields a low reward still exits 0 —
@@ -29,18 +30,57 @@ fi
 TASK_DIR=$(realpath "$1")
 AGENT="$2"
 MODEL="$3"
-HARBOR_FLAGS="${HARBOR_FLAGS:---env docker -y --debug}"
+HARBOR_FLAGS_VALUE="${HARBOR_FLAGS:---env docker -y --debug}"
+read -r -a HARBOR_ARGS <<< "$HARBOR_FLAGS_VALUE"
 
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$SELF_DIR/versions.env"
+
+# The task's empty agent allowlist blocks every destination until this runner
+# adds the one API host required by the selected agent. Provider-side browsing
+# must also be disabled because those tools execute beyond the container's
+# network boundary.
+NETWORK_ARGS=()
+AGENT_ARGS=()
+case "$AGENT" in
+  codex)
+    PROVIDER_HOST="api.openai.com"
+    NETWORK_ARGS+=(--allow-agent-host "$PROVIDER_HOST")
+    AGENT_ARGS+=(--ak "version=$CODEX_VERSION")
+    AGENT_ARGS+=(--ak "web_search=disabled")
+    ;;
+  gemini-cli)
+    PROVIDER_HOST="generativelanguage.googleapis.com"
+    NETWORK_ARGS+=(--allow-agent-host "$PROVIDER_HOST")
+    AGENT_ARGS+=(--ak "version=$GEMINI_CLI_VERSION")
+    AGENT_ARGS+=(--ae "GEMINI_TELEMETRY_ENABLED=false")
+    ;;
+  claude-code)
+    PROVIDER_HOST="api.anthropic.com"
+    NETWORK_ARGS+=(--allow-agent-host "$PROVIDER_HOST")
+    AGENT_ARGS+=(--ak "disallowed_tools=WebSearch,WebFetch")
+    AGENT_ARGS+=(--ae "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+    AGENT_ARGS+=(--ae "DISABLE_AUTOUPDATER=1")
+    ;;
+  *)
+    echo "::error::no fail-closed network policy configured for agent: $AGENT" >&2
+    exit 2
+    ;;
+esac
 
 # 0. Sanity: harbor on PATH + the API keys the verifier actually needs.
 # Fail loudly BEFORE we wrap anything so we don't leave a half-written
 # staging dir behind on misconfigured environments.
 if ! command -v harbor >/dev/null 2>&1; then
   echo "::error::harbor not on PATH. Install it with:" >&2
-  echo "    uv pip install harbor --system" >&2
+  echo "    uv pip install \"harbor==$HARBOR_PACKAGE_VERSION\" --system" >&2
   echo "  or run \`just setup\` to provision the local .venv." >&2
   exit 127
+fi
+HARBOR_ACTUAL=$(harbor --version 2>/dev/null | head -1 || true)
+if [ "$HARBOR_ACTUAL" != "$HARBOR_PACKAGE_VERSION" ]; then
+  echo "::error::eval baseline requires Harbor $HARBOR_PACKAGE_VERSION (found: ${HARBOR_ACTUAL:-unknown})" >&2
+  exit 78
 fi
 
 # Required env. The agent under test needs ONE of these (per agent). The
@@ -51,14 +91,6 @@ case "$AGENT" in
   codex)       [ -z "${OPENAI_API_KEY:-}" ]    && MISSING+=("OPENAI_API_KEY (agent=codex)") ;;
   claude-code) [ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (agent=claude-code)") ;;
   gemini-cli)  [ -z "${GEMINI_API_KEY:-}" ] && MISSING+=("GEMINI_API_KEY (agent=gemini-cli; the CLI does not accept GOOGLE_API_KEY alone)") ;;
-  kimi-cli|opencode)
-    # Key depends on the model's provider prefix, not the agent.
-    case "$MODEL" in
-      openai/*)     [ -z "${OPENAI_API_KEY:-}" ]     && MISSING+=("OPENAI_API_KEY (model=$MODEL)") ;;
-      anthropic/*)  [ -z "${ANTHROPIC_API_KEY:-}" ]  && MISSING+=("ANTHROPIC_API_KEY (model=$MODEL)") ;;
-      */*) ;;  # unknown provider; let harbor surface the auth error
-      *) echo "::warning::agent $AGENT usually expects provider/model (got '$MODEL')" >&2 ;;
-    esac ;;
 esac
 [ -z "${ANTHROPIC_API_KEY:-}" ] && MISSING+=("ANTHROPIC_API_KEY (verifier always uses Claude Sonnet for the LLM-judge step)")
 
@@ -86,8 +118,9 @@ else
 fi
 rm -f "$PREFLIGHT_OUT"
 
-# 2. Stage with network-block. wrap_task.sh emits diagnostic chatter on stderr
-# and the final staging path on the LAST line of stdout. Capture them separately
+# 2. Stage with Harbor's agent-phase allowlist. wrap_task.sh emits diagnostics
+# on stderr and the final staging path on the LAST line of stdout. Capture them
+# separately
 # so we can fail loudly if it didn't produce a valid path.
 WRAP_OUT=$(mktemp)
 if ! bash "$SELF_DIR/wrap_task.sh" "$TASK_DIR" > "$WRAP_OUT"; then
@@ -128,6 +161,7 @@ if [ "$AGENT" = "gemini-cli" ]; then
 fi
 
 echo "running harbor: agent=$AGENT model=$MODEL"
+echo "  agent net: allowlist ($PROVIDER_HOST only)"
 echo "  staging:    $STAGING"
 echo "  jobs dir:   $JOBS_DIR"
 echo "  stdout log: $HARBOR_STDOUT"
@@ -137,14 +171,15 @@ echo "  stdout log: $HARBOR_STDOUT"
 # staging path doesn't depend on CWD. The justfile sets PATH using an
 # absolute venv path so `cd` here doesn't break harbor binary lookup.
 mkdir -p "$JOBS_DIR"
-# shellcheck disable=SC2086
 (
   cd "$JOBS_DIR" && \
   harbor run \
     -p "$STAGING" \
     -a "$HARBOR_AGENT" \
     -m "$MODEL" \
-    $HARBOR_FLAGS \
+    "${HARBOR_ARGS[@]}" \
+    "${NETWORK_ARGS[@]}" \
+    "${AGENT_ARGS[@]}" \
     2>&1
 ) | tee "$HARBOR_STDOUT"
 HARBOR_EXIT=${PIPESTATUS[0]}
