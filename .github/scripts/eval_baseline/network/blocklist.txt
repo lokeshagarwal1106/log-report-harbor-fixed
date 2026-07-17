@@ -53,7 +53,6 @@ www.github.com
 api.github.com
 gist.github.com
 codeload.github.com
-raw.githubusercontent.com
 gist.githubusercontent.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com
