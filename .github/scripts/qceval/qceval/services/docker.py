@@ -27,7 +27,7 @@ class CmdResult:
 
 
 class DockerService:
-    def __init__(self, *, default_platform: str | None = None, timeout: int = 1800):
+    def __init__(self, *, default_platform: str | None = None, timeout: int = 10800):
         self.default_platform = default_platform
         self.timeout = timeout
 

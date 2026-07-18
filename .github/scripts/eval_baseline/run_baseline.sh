@@ -33,6 +33,12 @@ MODEL="$3"
 HARBOR_FLAGS_VALUE="${HARBOR_FLAGS:---env docker -y --debug}"
 read -r -a HARBOR_ARGS <<< "$HARBOR_FLAGS_VALUE"
 
+# Harbor 0.18.0 defaults the verifier to 600 seconds. SciCode verification
+# combines repeated scientific recomputation with an LLM judge, so keep the
+# fleet-wide baseline budget at 30 minutes without changing the agent budget or
+# letting individual tasks grant themselves different run conditions.
+VERIFIER_TIMEOUT_MULTIPLIER=3
+
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$SELF_DIR/versions.env"
 
@@ -177,6 +183,7 @@ mkdir -p "$JOBS_DIR"
     -p "$STAGING" \
     -a "$HARBOR_AGENT" \
     -m "$MODEL" \
+    --verifier-timeout-multiplier "$VERIFIER_TIMEOUT_MULTIPLIER" \
     "${HARBOR_ARGS[@]}" \
     "${NETWORK_ARGS[@]}" \
     "${AGENT_ARGS[@]}" \

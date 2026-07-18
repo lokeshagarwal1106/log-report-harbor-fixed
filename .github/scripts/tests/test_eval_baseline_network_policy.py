@@ -240,6 +240,12 @@ class RunnerPolicyTests(unittest.TestCase):
                 ):
                     self.assertNotIn(forbidden, joined)
 
+    def test_runner_gives_the_verifier_thirty_minutes(self) -> None:
+        args = self._capture_harbor_args("codex", "gpt-5.4")
+        timeout_index = args.index("--verifier-timeout-multiplier")
+        self.assertEqual(args[timeout_index + 1], "3")
+        self.assertEqual(args.count("--verifier-timeout-multiplier"), 1)
+
     def test_runner_and_installers_pin_the_required_harbor_version(self) -> None:
         runner = RUN.read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/eval-baseline.yml").read_text(
