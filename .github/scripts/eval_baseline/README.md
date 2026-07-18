@@ -40,6 +40,11 @@ Local runs require Python 3.12+, Docker, and the relevant agent API key.
 LLM-judge score regardless of agent. Put keys in `.env` at the repo root. CI
 loads them from AWS Secrets Manager (`code-envs-llm-api-keys`).
 
+The baseline runner applies Harbor's verifier-timeout multiplier of `3` to the
+pinned 600-second default, giving every verifier 1,800 seconds (30 minutes).
+This is a fleet-wide harness setting; it does not change the agent budget or
+allow individual tasks to select different verification conditions.
+
 ## What gets stored
 
 ```
