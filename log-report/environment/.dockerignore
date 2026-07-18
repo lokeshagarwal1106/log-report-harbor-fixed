@@ -1,0 +1,9 @@
+*
+!data/
+!data/access.log
+__pycache__/
+*.py[cod]
+.pytest_cache/
+solution_hint.py
+tests/
+solution/
