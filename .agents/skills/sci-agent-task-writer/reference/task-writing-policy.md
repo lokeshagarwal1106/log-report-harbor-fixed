@@ -7,12 +7,27 @@ Use this policy before writing or repairing any prompt, answer schema, checker, 
 Measure scientific capability without turning the task into a checklist.
 
 1. **Disclose the minimum fair contract.** State the scientific question, available inputs,
-   required artifacts, and any mechanical rule that can reject an otherwise correct submission.
-   Do not disclose expected findings, the rubric's reasoning decomposition, or a method the
-   agent is meant to recover or choose.
+   required artifacts, and what the deterministic grader parses: exact `answer.json` key names,
+   types, units, enum values, file paths, and acceptance tolerances. A correct submission must
+   never fail because it spelled a key differently than the checker expected but was never told.
+   Disclose the shape of the answer, never the answer: not expected findings or values, not the
+   existence or location of what the agent must detect, not the rubric's decomposition, not a
+   method the agent is meant to recover.
+
+   Examples of scope vs. specifics:
+   - Right: "Your recovered divisor must be complete; include any zeros and poles that lie
+     outside the plotted window." Wrong: "Some zeros and poles lie outside the plotted window
+     within `|a|,|b| <= 5`." The first defines scope; the second asserts existence and hands
+     over the search bound — both are what the agent must determine from the data.
+   - Right: "Hidden configurations span a range of correlation regimes, including
+     strongly-correlated cases." Wrong: "Hidden verification spans `|rho|` up to 0.95." The
+     stress point is where the mounted method breaks; discovering that is the task.
 2. **Keep `answer.json` to difficult final answers.** Put intermediate statistics, diagnostics,
-   and evidence in reproducible artifacts. Do not create easy answer fields merely to create
-   deterministic points.
+   and evidence in reproducible artifacts. Two harms: a key list that enumerates the
+   intermediate results hands over the solution path; easy fields dilute the 0.30 programmatic
+   weight, which belongs on answers that require the hard scientific work. A counterintuitive
+   prediction whose naive answer is wrong is a strong field; an echo, a formatting restatement,
+   or a step-by-step intermediate is not.
 3. **Grade scientific work, not claims about work.** Programmatic checks own final computable
    answers and substantive invariants. Rubrics inspect executed code, evidence, figures, and
    their scientific interpretation; prose alone cannot prove execution.
