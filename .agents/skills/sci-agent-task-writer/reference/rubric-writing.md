@@ -3,7 +3,7 @@
 Read `task-writing-policy.md` first. Its disclosure, final-answer, evidence, atomicity, and
 ambiguity rules control this reference.
 
-The rubric is the LLM-judge portion of the score: 70% of the reward for most task types and 100% for judge-only Literature Synthesis. It is a set of weighted true/false criteria the judge evaluates against the agent's report, code and figures, and its trajectory (`/logs/agent/trajectory.json`, wired through `judge_config.json`).
+The rubric is the task type's LLM-judge portion of the score, ranging from 30% for Code Generation to 80% for Literature Synthesis. It is a set of weighted true/false criteria the judge evaluates against the agent's report, code and figures, and its trajectory (`/logs/agent/trajectory.json`, wired through `judge_config.json`).
 
 **Write the rubric after the golden solution**, so it reflects what expert quality actually looks like. The golden report.md must score above 90% on it, preferably 100%. When the golden fails a criterion, first decide whether the criterion is scientifically valid, prompt-aligned, and load-bearing. Fix the golden only when it is genuinely incomplete; otherwise rewrite or remove the defective criterion.
 
@@ -81,7 +81,7 @@ bounded size, strict JSON parseability, and required PNG decodability.
 Separately, every deliverable that carries scientific evidence must support at least one
 substantive rubric criterion or programmatic computation. A criterion must ask what the
 artifact scientifically demonstrates, implements, explains, or validates — never merely
-whether the artifact exists. Judge-only Literature Synthesis follows the same rule: its
+whether the artifact exists. Literature Synthesis follows the same rule: its
 rubric covers source-faithful synthesis and scientifically useful artifact content, while
 preflight enforces the result manifest. Ensure every artifact named by a rubric criterion is
 attached in `judge_config.json`.
@@ -236,7 +236,7 @@ Never require a failure or recovery event that the golden cannot exhibit, and ne
 - [ ] No item duplicates a deterministic scientific check
 - [ ] No item grades the scientific correctness of an `answer.json` value; scientific
       interpretation and cross-artifact consistency are allowed, but bare shape is not scored
-- [ ] For every non-Literature task, each required scientific/numeric `answer.json` value is covered by `check_programmatic.py`. Judge-only Literature Synthesis uses only difficult final verdicts in `answer.json`; its rubric grades the source-grounded reasoning and cross-artifact consistency behind them.
+- [ ] Each required computably decidable `answer.json` value is covered by `check_programmatic.py`. Literature Synthesis uses only difficult final verdicts in `answer.json`; its checker owns decidable structured outputs/invariants while its rubric grades source-grounded reasoning, attribution, assumption auditing, and cross-artifact consistency.
 - [ ] Every major prompt requirement is covered by a rubric or programmatic check
 - [ ] No item rewards unrequested behavior or forces the golden implementation
 - [ ] Golden report.md scores above 90%, preferably 100%

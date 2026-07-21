@@ -64,6 +64,20 @@ Use this source-to-task-type mapping when selecting the source:
 
 If the writer's idea fits a different type than they claimed, say so now — reviewers reject type mismatches and the type cannot be relabeled.
 
+Use the fixed grading split for the selected type. The percentages are the top-level
+programmatic and LLM-judge shares; `tests/check_programmatic.py` emits a normalized
+programmatic score and the rubric judge emits a normalized judge score.
+
+| Task type | Programmatic | Judge | Grading focus |
+| --- | ---: | ---: | --- |
+| Code Generation | 70% | 30% | Code passing held-out hidden tests |
+| Error Diagnosis | 65% | 35% | Working patch on hidden cases + true root cause |
+| Tool Orchestration | 55% | 45% | Correct outputs + verified tool workflow |
+| End-to-end Analysis | 50% | 50% | Correct pipeline + validated conclusion |
+| Hypothesis Validation | 50% | 50% | Sound design + evidence-tied verdict |
+| Result Interpretation | 45% | 55% | Correct bounded calculations + defensible reading |
+| Literature Synthesis | 20% | 80% | Faithful attribution + honest assumption audit |
+
 Once the type is settled, read `reference/task-writing-policy.md` and then
 `reference/task-types/<type>.md` in full before writing anything. The policy controls when a
 type reference, validator, or QC suggestion would otherwise encourage extra disclosure or
@@ -73,13 +87,12 @@ low-value grading. Project instructions and explicit user policy remain authorit
 
 1. Copy `templates/_common/` into `tasks/{{TASK_NAME}}/`.
 2. Copy the matching `templates/<type>/` over it (type dirs: `code-generation`, `end-to-end-analysis`, `error-diagnosis`, `hypothesis-validation`, `literature-synthesis`, `result-interpretation`, `tool-orchestration`).
-3. For Literature Synthesis only, delete the common `tests/check_programmatic.py` after the overlay; that type is judge-only and the validator rejects the copied deterministic-grader stub.
-4. Replace every `{{...}}` placeholder in every copied file. Use the Step 1 values for
+3. Replace every `{{...}}` placeholder in every copied file. Use the Step 1 values for
    metadata, then replace each `{{SOURCE_LOCATION}}` occurrence separately with the exact local
    corpus location supporting that one rubric criterion, such as
    `2601.22337.pdf, Section 2, Eq. (3)`. Do not globally give multiple criteria one locator;
    `{{SOURCE_URL}}` is README provenance and is never a rubric `source` value.
-5. Create the type's required extra content:
+4. Create the type's required extra content:
 
 | Type | Extra requirements |
 | --- | --- |
@@ -102,13 +115,13 @@ Fill in `task.toml` from the template (the approved rich schema; keep exactly it
 - `[metadata]` — task_id, domain, domain_name, task_type exactly as claimed, and `tags` with at least one label from each of the five taxonomies (COG, TOOL, DATA, INT, TSK); two or three per taxonomy is typical. Propose labels from what the task actually tests, then confirm. Respect the per-label domain restrictions in `reference/labels.md`.
 - `[task].description` / `[input_data]` — one-sentence task and input summaries; list each input file under `files` with name, size_mb, format, description. `data_path` stays `/home/agent/data/`.
 - `[expected_output.schema]` — answer_json_keys, code_files, figures, and artifact_files. `artifact_files` is the exact allowlist for supplemental top-level generated data in a recognized table, array, database, or scientific/domain format; unknown suffixes, source, compiled files, documents, and images are rejected. All four lists must match the Deliverables section of instruction.md. Report structure is defined only in the agent-visible instruction; the rubric may grade only that exposed structure, and task.toml never declares it. Put at least one readable source/script/notebook under `code/` (text data/config may accompany it but cannot replace it), PNGs under `figures/`, and all prose in `report.md`.
-- `[eval_config]` — weights are 0.30/0.70, except Literature Synthesis at 0.0/1.0 because it is judge-only. Leave `judge_model` and `rubric_file = "tests/rubric.json"` as templated. For non-Literature tasks, numeric tolerances live as named constants in tests/check_programmatic.py. Disclose a tolerance only when it is part of the acceptance boundary for a requested numerical answer. Keep `answer.json` to difficult final answers: no intermediate chain that gives away the solution path, no easy fields diluting the 0.30 programmatic weight (policy point 2).
+- `[eval_config]` — set `programmatic_weight` / `llm_judge_weight` to the selected type's fixed pair in the table above. Leave `judge_model` and `rubric_file = "tests/rubric.json"` as templated. Set `[verifier.env].SCICODE_TASK_TYPE` to the exact same snake-case value as `[metadata].task_type` (for example, `literature_synthesis`) so canonical `test.sh` selects that pair at runtime. Numeric tolerances live as named constants in tests/check_programmatic.py. Disclose a tolerance only when it is part of the acceptance boundary for a requested numerical answer. Keep `answer.json` to difficult final answers: no intermediate chain that gives away the solution path and no easy fields added merely to consume programmatic weight (policy point 2).
 - `[reference_solution]` — solve.py, answer.json, and figure paths.
 
 ## Step 5 — Write the content, in this order
 
 1. **`instruction.md`** — write an outcome-based scientific request plus the minimum fair output contract. Follow `reference/task-writing-policy.md`: disclose required paths and the exact output schema the deterministic grader parses (key names, types, units, enums, tolerances) — a correct answer must never fail on a spelling it was never told — but not the expected result, the existence or location of what the agent must detect, rubric decomposition, or a method the agent must recover. Delete template comments before submitting.
-2. **`solution/solve.py`** + **`solution/solve.sh`** — the deterministic oracle (seeded, no wall clock, **no network**) and its runner. QC runs `solve.py` with networking disabled, twice, and compares the two `answer.json` outputs, so a network call fails the determinism gate. **Every task is offline: tools are installed in `environment/Dockerfile`, inputs live in `environment/data/`, and nothing — golden, grader, or agent workflow — may depend on a live service.** A live source cannot be graded fairly: the agent's container can reach the internet, so it could fetch data that has drifted from the golden's, then be marked wrong for a correct answer. Copy `solve.sh` from the template unchanged; it self-locates and passes the output dir, so never hard-code a path to `solve.py`. `solve.py` writes `answer.json` and every artifact INTO the results dir given as `argv[1]` (default the solution dir), in the exact layout the graders read: `figures/*.png` and `code/*.py` in those subdirs, not at the top level. The committed `solution/` must hold that same layout, because QC mounts `solution/` as the results dir. **Populate it by running `solve.sh` inside the task image, not on your host** (`reference/local-testing.md` has the exact `docker build` / `docker run` invocation): QC regenerates the golden in that image and compares it to the committed `answer.json` at a near-exact tolerance (1e-9 relative, sized to absorb BLAS float non-associativity and nothing else), so an answer produced against your host's BLAS/numpy can diverge from the image's and fail the determinism gate even though solve.py is perfectly deterministic. The golden must clear the QC gate of reward >= 0.9. For most types reward is 0.30 x programmatic + 0.70 x judge; Literature Synthesis is judge-only and reward equals the rubric judge score. For Hypothesis Validation, write `solution/design.md` before treating results as evidence.
+2. **`solution/solve.py`** + **`solution/solve.sh`** — the deterministic oracle (seeded, no wall clock, **no network**) and its runner. QC runs `solve.py` with networking disabled, twice, and compares the two `answer.json` outputs, so a network call fails the determinism gate. **Every task is offline: tools are installed in `environment/Dockerfile`, inputs live in `environment/data/`, and nothing — golden, grader, or agent workflow — may depend on a live service.** A live source cannot be graded fairly: the agent's container can reach the internet, so it could fetch data that has drifted from the golden's, then be marked wrong for a correct answer. Copy `solve.sh` from the template unchanged; it self-locates and passes the output dir, so never hard-code a path to `solve.py`. `solve.py` writes `answer.json` and every artifact INTO the results dir given as `argv[1]` (default the solution dir), in the exact layout the graders read: `figures/*.png` and `code/*.py` in those subdirs, not at the top level. The committed `solution/` must hold that same layout, because QC mounts `solution/` as the results dir. **Populate it by running `solve.sh` inside the task image, not on your host** (`reference/local-testing.md` has the exact `docker build` / `docker run` invocation): QC regenerates the golden in that image and compares it to the committed `answer.json` at a near-exact tolerance (1e-9 relative, sized to absorb BLAS float non-associativity and nothing else), so an answer produced against your host's BLAS/numpy can diverge from the image's and fail the determinism gate even though solve.py is perfectly deterministic. The golden must clear the QC gate of reward >= 0.9 using the selected type's programmatic/judge split. For Hypothesis Validation, write `solution/design.md` before treating results as evidence.
 3. **`solution/report.md`** — the golden write-up, following the type's section skeleton. Written against the source with author-year citations.
 4. **`tests/rubric.json`** — write it after the golden solution and read `reference/rubric-writing.md` first. Use 15–25 criteria, or 20–30 for Literature Synthesis. Every item must protect distinct scientific value; there is no category-span or negative-item quota, and the count range never justifies filler or splitting one linked reasoning chain. Give load-bearing reasoning criteria weight 5 and secondary science lower integer weights from 1–4. Every criterion declares the submitted artifacts needed to decide it in `grader_inputs`; the golden must score above 90%, preferably 100%.
 5. **`README.md`** — the task record: source identity, eligibility, construction provenance (for Error Diagnosis: upstream repo, commit, injected bug), plus the type's reviewer notes (the reasoning a reviewer needs to grade against, per the "Reviewer notes" section of `reference/task-types/<type>.md`; explains why the golden decisions follow from the source, without restating solution/report.md). Reviewer-facing; never enters the agent image.
@@ -132,7 +145,7 @@ It checks required files per task type, the closed `tests/` interface, declared 
 
 Then run the policy and type checklists, followed by these gates:
 
-- solve.py runs deterministically and the golden clears the QC gate: reward >= 0.9. For most types this is 0.30 x programmatic + 0.70 x judge, with the programmatic component at full marks; Literature Synthesis is 1.0 x judge.
+- solve.py runs deterministically and the golden clears the QC gate: reward >= 0.9 using the selected type's fixed split, with the programmatic component at full marks.
 - Golden report scores > 90% on the rubric; a degenerate submission scores ≤ 30%. The
   deterministic judge preflight records a missing or invalid required result and forces only
   criteria routed to it by `grader_inputs` to FAIL, including for Literature Synthesis; rubric

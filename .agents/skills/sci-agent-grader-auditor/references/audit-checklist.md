@@ -53,17 +53,18 @@ judge proxies, or a parallel `draft_tests/` tree.
   pre-scores only criteria that actually require the unavailable evidence; independent
   criteria remain judgeable with the full denominator unchanged.
 - **Programmatic:** objectively computable values, invariants, witness validity, internal
-  consistency, and behavior on held-out inputs for every non-Literature task.
+  consistency, and behavior on held-out inputs. Literature Synthesis uses this surface only
+  for genuinely decidable structured outputs or invariants, never prose proxies.
 - **Rubric:** scientific reasoning, correct interpretation, source faithfulness, figure
   semantics, validation judgment, reproducibility, and trajectory-grounded process evidence.
-  For judge-only Literature Synthesis, this is the sole scoring surface and every criterion
-  must embed its complete substantive pass/fail standard.
+  Literature Synthesis gives this surface its dominant 0.80 share, and every criterion must
+  embed its complete substantive pass/fail standard.
 - **Intentionally ungraded:** only a minor non-deliverable request whose omission cannot
   materially change whether the task was solved. Record the reason.
 
 Every required runtime file needs an exact deterministic preflight manifest entry. Every
 deliverable that carries scientific evidence also needs a substantive rubric or programmatic
-owner. Every required computable `answer.json` value in a non-Literature task needs a real
+owner. Every required computable `answer.json` value needs a real
 programmatic check. A rubric may separately grade the interpretation of a programmatically
 checked value, but must not award either the value or the file's mere existence again.
 

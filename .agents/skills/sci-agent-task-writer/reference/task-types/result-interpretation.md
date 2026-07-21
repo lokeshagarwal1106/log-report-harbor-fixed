@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent **results that already exist** (tables, figures, model outputs). It must explain what they mean: what's supported, what's uncertain, what they don't prove. The **interpretation** is the product, not building the pipeline.
 
-**Scoring for this type:** 0.30 programmatic + 0.70 rubric.
+**Scoring for this type:** 0.45 programmatic + 0.55 rubric.
 
 ## Core Objective
 
@@ -47,7 +47,7 @@ tasks/<task_name>/
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
-│   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
+│   └── test.sh                required   runs graders, combines weights (0.45 + 0.55)
 └── environment/
     ├── Dockerfile      required   light image (statistics + plotting); COPY data/ /home/agent/data/
     └── data/           required   result artifacts to interpret (tables, figures, outputs)

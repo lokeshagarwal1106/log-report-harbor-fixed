@@ -451,8 +451,8 @@ _VERIFIER_CRITICAL = {
     # for rubrics: crisp, frequent, consequential.)
     "K_no_false_negatives",
     # L is critical for the same reason: check_programmatic.py's emitted score is multiplied
-    # straight into the reward (the whole 0.30 programmatic weight since check_structural was
-    # retired), so a score that is not normalized to [0, 1] -- a raw pass count, an undivided
+    # straight into the reward at the task type's programmatic weight, so a score that is not
+    # normalized to [0, 1] -- a raw pass count, an undivided
     # weighted sum -- scales every eval reward without bound. A crisp, mechanical property
     # read straight off the return value, and catastrophic when wrong. oracle_bidirectional /
     # grader_robustness enforce it at runtime on the golden; this reads the code so the author
@@ -469,25 +469,23 @@ def tasktype_verifier(ctx: Context) -> LayerResult:
     substantive deliverable-content coverage. Golden execution is checked separately by
     oracle_bidirectional."""
     # The verifier QCs the numerical grader (coverage, tolerances, discrimination).
-    # literature_synthesis is the ONE judge-only type. A missing checker for every other
-    # type is itself a critical verifier-contract failure; skipping it made a phase-local
+    # A missing checker for any task type is a critical verifier-contract failure; skipping
+    # it made a phase-local
     # QC run falsely green and relied on another layer happening to catch the omission.
-    if ctx.task.task_type == "literature_synthesis":
-        return skip("literature_synthesis is judge-only by contract")
     checkers = ctx.task.files("tests/check_programmatic.py")
     if not checkers:
         return check(
             "check_programmatic_present", False, critical=True,
             detail=(f"task_type={ctx.task.task_type or 'unknown'} has no "
                     "tests/check_programmatic.py"),
-            fix="non-literature tasks must ship tests/check_programmatic.py",
+            fix="every task type must ship tests/check_programmatic.py",
         )
     prompt = _prompt(ctx, "verifier/default.md")
     if prompt is None:
         return check(
             "verifier_prompt_present", False, critical=True,
             detail="projects/scicode/prompts/verifier/default.md is unavailable",
-            fix="restore the verifier QC prompt; non-literature verifier QC may not skip",
+            fix="restore the verifier QC prompt; verifier QC may not skip",
         )
     # Attach exactly the one bespoke grader this prompt reviews.  tests/ is a closed
     # interface enforced by validate_task.py; reading a broad glob here previously let a
@@ -542,8 +540,6 @@ def verifier_source_fidelity(ctx: Context) -> LayerResult:
     narrow question here, one provider-native PDF attachment per call, without
     needlessly re-running all eleven generic verifier dimensions for every paper.
     """
-    if ctx.task.task_type == "literature_synthesis":
-        return skip("literature_synthesis is judge-only by contract")
     if not ctx.task.files("environment/data/**/*.pdf"):
         return skip("no source PDFs shipped")
 

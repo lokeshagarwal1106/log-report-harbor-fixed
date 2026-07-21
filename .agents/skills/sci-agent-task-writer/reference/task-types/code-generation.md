@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent a science task (from a paper, algorithm, or spec). It has to **write working code** that does the thing. The code is the main product.
 
-**Scoring for this type:** 0.30 programmatic + 0.70 rubric.
+**Scoring for this type:** 0.70 programmatic + 0.30 rubric.
 
 ## Core Objective
 
@@ -50,7 +50,7 @@ tasks/<task_name>/
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
-│   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
+│   └── test.sh                required   runs graders, combines weights (0.70 + 0.30)
 └── environment/
     ├── Dockerfile      required   default image; COPY data/ /home/agent/data/ if data exists
     └── data/           optional   only if the task reads input files

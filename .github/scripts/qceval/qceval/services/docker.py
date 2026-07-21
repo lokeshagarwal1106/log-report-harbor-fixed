@@ -59,8 +59,8 @@ class DockerService:
         cmd = ["docker", "run", "--rm"]
         for m in mounts or []:
             cmd += ["-v", m]
-        # `-e KEY` (no value) forwards the host env var into the container. The
-        # in-container verifier (test.sh -> llm_judge.py) needs ANTHROPIC/OPENAI keys.
+        # `-e KEY` forwards a host value; `-e KEY=VALUE` injects a fixed task-local
+        # value such as SCICODE_TASK_TYPE for canonical verifier aggregation.
         for k in env or []:
             cmd += ["-e", k]
         if workdir:

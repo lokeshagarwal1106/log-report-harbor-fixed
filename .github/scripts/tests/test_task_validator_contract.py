@@ -170,7 +170,7 @@ class TestsDirectoryContractTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
 
-    def test_non_literature_tests_directory_is_exactly_allowlisted(self) -> None:
+    def test_tests_directory_is_exactly_allowlisted(self) -> None:
         names = set(self.validator.COMMON_TEST_FILES) | {"check_programmatic.py"}
         task = self._task_with_tests(names)
         report = self.validator.Report()
@@ -187,8 +187,9 @@ class TestsDirectoryContractTests(unittest.TestCase):
         self.assertTrue(report.has_fail)
         self.assertIn("check_structural.py", report.results[-1]["message"])
 
-    def test_literature_tests_directory_excludes_programmatic_checker(self) -> None:
-        task = self._task_with_tests(set(self.validator.COMMON_TEST_FILES))
+    def test_literature_tests_directory_includes_programmatic_checker(self) -> None:
+        names = set(self.validator.COMMON_TEST_FILES) | {"check_programmatic.py"}
+        task = self._task_with_tests(names)
         report = self.validator.Report()
         self.validator.check_tests_allowlist(task, "literature_synthesis", report)
         self.assertFalse(report.has_fail)
@@ -990,7 +991,10 @@ class RequiredContentContractTests(unittest.TestCase):
         task = Path(self._tmp.name)
         (task / "solution").mkdir()
         (task / "solution/root.png").write_bytes(b"png")
-        spec = self.validator.TypeSpec(data_dir="optional", png_min=1)
+        spec = self.validator.TypeSpec(
+            data_dir="optional", programmatic_weight=0.50, llm_judge_weight=0.50,
+            png_min=1,
+        )
         report = self.validator.Report()
         self.validator.check_required_files(task, spec, "hypothesis_validation", report)
         figure_results = [r for r in report.results if "solution figures" in r["message"]]
@@ -1039,19 +1043,55 @@ class RequiredContentContractTests(unittest.TestCase):
                 "artifact_files": [],
             }},
             "eval_config": {
-                "programmatic_weight": 0.30,
-                "llm_judge_weight": 0.70,
+                "programmatic_weight": 0.70,
+                "llm_judge_weight": 0.30,
                 "rubric_file": "tests/rubric.json",
             },
             "reference_solution": {
                 "script": "solution/solve.py",
                 "golden_answer_json": "solution/answer.json",
             },
-            "verifier": {"env": {"ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}"}},
+            "verifier": {"env": {
+                "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY}",
+                "SCICODE_TASK_TYPE": "code_generation",
+            }},
         }
         self.validator.check_task_toml_schema(toml_data, "code_generation", report)
         messages = "\n".join(result["message"] for result in report.results)
         self.assertIn("answer_json_keys entries must be non-empty strings", messages)
+
+    def test_fixed_scoring_split_by_task_type(self) -> None:
+        expected = {
+            "code_generation": (0.70, 0.30),
+            "error_diagnosis": (0.65, 0.35),
+            "tool_orchestration": (0.55, 0.45),
+            "end_to_end": (0.50, 0.50),
+            "hypothesis_validation": (0.50, 0.50),
+            "result_interpretation": (0.45, 0.55),
+            "literature_synthesis": (0.20, 0.80),
+        }
+        actual = {
+            task_type: (spec.programmatic_weight, spec.llm_judge_weight)
+            for task_type, spec in self.validator.TYPE_SPECS.items()
+        }
+        self.assertEqual(expected, actual)
+        test_sh = (
+            ROOT
+            / ".agents/skills/sci-agent-task-writer/templates/_common/tests/test.sh"
+        ).read_text(encoding="utf-8")
+        for task_type, (programmatic, judge) in expected.items():
+            with self.subTest(template_task_type=task_type):
+                self.assertIn(
+                    f"'{task_type}': ({programmatic:.2f}, {judge:.2f})", test_sh
+                )
+        self.assertIn("'end_to_end_analysis': (0.50, 0.50)", test_sh)
+        self.assertFalse(
+            (
+                ROOT
+                / ".agents/skills/sci-agent-task-writer/templates/"
+                "literature-synthesis/tests/test.sh"
+            ).exists()
+        )
 
     def test_answer_json_is_universally_required(self) -> None:
         self.assertIn("solution/answer.json", self.validator.ALWAYS_REQUIRED)
@@ -1857,6 +1897,81 @@ class FullValidatorClosedDirectoryTests(unittest.TestCase):
         payload = json.loads(stdout.getvalue())
         messages = "\n".join(item["message"] for item in payload["results"])
         self.assertIn("solution/code/undeclared_empty/", messages)
+
+
+class LiteratureExampleContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.validator = _load_validator()
+        cls.task = ROOT / "examples/tts_verifier_synthesis"
+        cls.checker = cls.task / "tests/check_programmatic.py"
+
+    def _run_checker(self, output: Path) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            result_file = Path(tmp) / "programmatic.json"
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(self.checker),
+                    "--output",
+                    str(output),
+                    "--result-file",
+                    str(result_file),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            return json.loads(result_file.read_text(encoding="utf-8"))
+
+    def test_example_passes_current_task_contract(self) -> None:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            result = self.validator.main([str(self.task), "--json"])
+        payload = json.loads(stdout.getvalue())
+        failures = [
+            item["message"] for item in payload["results"]
+            if item["status"] == "FAIL"
+        ]
+        self.assertEqual(result, 0, "\n".join(failures))
+
+    def test_programmatic_checker_gives_golden_full_credit(self) -> None:
+        result = self._run_checker(self.task / "solution")
+        self.assertEqual(result["score"], 1.0)
+        self.assertTrue(result["passed"])
+        self.assertTrue(all(check["passed"] for check in result["checks"]))
+
+    def test_programmatic_checker_fails_malformed_answer_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            (output / "answer.json").write_text("{not-json", encoding="utf-8")
+            result = self._run_checker(output)
+        self.assertEqual(result["score"], 0.0)
+        self.assertFalse(result["passed"])
+        self.assertTrue(all(not check["passed"] for check in result["checks"]))
+
+    def test_programmatic_checker_discriminates_wrong_science_additively(self) -> None:
+        answer = json.loads(
+            (self.task / "solution/answer.json").read_text(encoding="utf-8")
+        )
+        answer["papers"][0]["method_code"] = 8
+        answer["cross_source_summary"]["final_verdict_code"] = 0
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            (output / "answer.json").write_text(
+                json.dumps(answer), encoding="utf-8"
+            )
+            result = self._run_checker(output)
+
+        checks = {check["name"]: check for check in result["checks"]}
+        self.assertGreater(result["score"], 0.0)
+        self.assertLess(result["score"], 1.0)
+        self.assertEqual(checks["source_set_identity"]["score"], 1.0)
+        self.assertAlmostEqual(
+            checks["method_classifications"]["score"], 8 / 9, places=6
+        )
+        self.assertEqual(checks["final_verdict"]["score"], 0.0)
 
 
 if __name__ == "__main__":

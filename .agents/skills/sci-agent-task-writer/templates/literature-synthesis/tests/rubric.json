@@ -1,5 +1,5 @@
 {
-  "_comment": "Starter only. Complete this to 20-30 distinct, load-bearing synthesis criteria. Do not spend weight on presence, readability, intermediate extraction, category quotas, or filler. Weight central source-grounded reasoning highest and assess code/figures for scientific value. Scoring is judge-only. Write after the golden solution; it must score >90%, preferably 100%. Replace TODO items and placeholders, then delete this key.",
+  "_comment": "Starter only. Complete this to 20-30 distinct, load-bearing synthesis criteria. Do not spend weight on presence, readability, computably checked outputs, category quotas, or filler. Weight faithful attribution and honest assumption auditing highest, and assess code/figures for scientific value. This rubric supplies the 0.80 judge share. Write after the golden solution; it must score >90%, preferably 100%. Replace TODO items and placeholders, then delete this key.",
   "rubrics": [
     {
       "id": 1,

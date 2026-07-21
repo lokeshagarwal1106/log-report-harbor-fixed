@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent raw or semi-raw data and a scientific question. It must build a full analysis pipeline: clean, analyze, validate, conclude. The **pipeline and conclusions** are the product, not just the code.
 
-**Scoring for this type:** 0.30 programmatic + 0.70 rubric.
+**Scoring for this type:** 0.50 programmatic + 0.50 rubric.
 
 ## Core Objective
 
@@ -49,7 +49,7 @@ tasks/<task_name>/
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
-│   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
+│   └── test.sh                required   runs graders, combines weights (0.50 + 0.50)
 └── environment/
     ├── Dockerfile      required   analysis image; COPY data/ /home/agent/data/
     └── data/           required   raw or semi-raw input data

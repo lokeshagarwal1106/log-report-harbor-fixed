@@ -256,8 +256,8 @@ def discover_task(
     tests_dir = require_dir(root / "tests", "tests/")
     check_programmatic = tests_dir / "check_programmatic.py"
     if not check_programmatic.is_file():
-        # Judge-only Literature Synthesis intentionally has no deterministic
-        # checker. The rubric generator only uses this file as optional context.
+        # Keep the checker optional here so rubric synthesis can inspect incomplete
+        # drafts; canonical task validation requires it for every task type.
         check_programmatic = None
     rubric_json = tests_dir / "rubric.json"
 

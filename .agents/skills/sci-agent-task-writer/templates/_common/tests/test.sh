@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Orchestrator — writes /logs/verifier/reward.txt with the final scalar score.
-# Scoring (per scicode-agentic guideline File 04 §8.4 + File 06 §3):
-#   final_score = 0.30 × programmatic + 0.70 × llm_judge
+# Scoring uses the fixed programmatic/judge split for SCICODE_TASK_TYPE.
 # Programmatic is check_programmatic.py's numerical score. The judge engine runs a
 # deterministic required-artifact preflight before rubric scoring; the rubric then
-# assesses scientific meaning, reasoning, validation, and interpretation. The full
-# 0.30 remains numerical. (literature_synthesis has no programmatic score and uses a
-# different test.sh.)
+# assesses scientific meaning, reasoning, validation, and interpretation.
 #
 # Fault-tolerance: a 0.0 reward.txt is written upfront and an EXIT trap
 # preserves it, so a killed verifier yields a real 0.0 reward instead of
@@ -123,6 +120,7 @@ echo "=== Computing final reward ==="
 if ! python3 - <<'PY' 2>&1
 import json
 import math
+import os
 from pathlib import Path
 
 prog = json.loads(Path('/tmp/eval/programmatic.json').read_text())
@@ -162,10 +160,30 @@ def bounded_component_score(blob, key, label):
 prog_score = bounded_component_score(prog, 'score', 'check_programmatic')
 llm_score = bounded_component_score(llm, 'score_fraction', 'llm_judge')
 
-# Programmatic is the numerical grader outright: no structural grader exists, so
-# the full 0.30 rides on check_programmatic.py.
+# Programmatic is the numerical grader outright: no structural grader exists.
 programmatic = prog_score
-final = 0.30 * programmatic + 0.70 * llm_score
+
+SCORING_WEIGHTS = {
+    'code_generation': (0.70, 0.30),
+    'error_diagnosis': (0.65, 0.35),
+    'tool_orchestration': (0.55, 0.45),
+    'end_to_end': (0.50, 0.50),
+    'end_to_end_analysis': (0.50, 0.50),
+    'hypothesis_validation': (0.50, 0.50),
+    'result_interpretation': (0.45, 0.55),
+    'literature_synthesis': (0.20, 0.80),
+}
+task_type = os.environ.get('SCICODE_TASK_TYPE', '').strip().lower().replace('-', '_')
+weights = SCORING_WEIGHTS.get(task_type)
+if weights is None:
+    setup_errors.append(
+        'aggregation: SCICODE_TASK_TYPE must name a recognized task type, '
+        f'got {task_type or "<unset>"!r}'
+    )
+    programmatic_weight, judge_weight = 0.0, 0.0
+else:
+    programmatic_weight, judge_weight = weights
+final = programmatic_weight * programmatic + judge_weight * llm_score
 
 Path('/logs/verifier/reward.txt').write_text(str(round(final, 4)))
 
@@ -175,18 +193,19 @@ details = {
     'components': {
         # Alias the AutoQC bot expects (workflow reads components.programmatic.score).
         'programmatic': {
-            'weight': 0.30,
+            'weight': programmatic_weight,
             'score': round(programmatic, 4),
         },
-        'llm_judge': {'weight': 0.70, 'score': llm_score},
+        'llm_judge': {'weight': judge_weight, 'score': llm_score},
     },
     'programmatic_details': prog,
     'llm_judge_details': llm,
 }
 Path('/logs/verifier/reward_details.json').write_text(json.dumps(details, indent=2))
 print(f"Final reward: {final:.4f}")
-print(f"  programmatic (numerical): {programmatic:.4f} × 0.30 = {0.30 * programmatic:.4f}")
-print(f"  llm_judge:                {llm_score:.4f} × 0.70 = {0.70 * llm_score:.4f}")
+print(f"  task type:                {task_type or '<unset>'}")
+print(f"  programmatic (numerical): {programmatic:.4f} × {programmatic_weight:.2f} = {programmatic_weight * programmatic:.4f}")
+print(f"  llm_judge:                {llm_score:.4f} × {judge_weight:.2f} = {judge_weight * llm_score:.4f}")
 if setup_errors:
     print("\n::warning::Verifier setup errors detected — final reward may not reflect agent quality:")
     for err in setup_errors:

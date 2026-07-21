@@ -110,7 +110,7 @@ def _reward(run: Path):
     """final_reward, from the structured artifacts (never scraped from a README).
 
     A non-finite reward is treated as ABSENT, not as a number. test.sh computes
-    0.30*programmatic + 0.70*judge, so a grader returning NaN propagates a NaN into
+    a task-type-specific programmatic/judge split, so a grader returning NaN propagates a NaN into
     reward.txt and on into reward.json — and json round-trips it. Passing that through as
     a float made classify() call the cell VALID, and calibration_band then averaged NaN:
     every comparison against the ceiling is False, so the task was REJECTED as "too easy"

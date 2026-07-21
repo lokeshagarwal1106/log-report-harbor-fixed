@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent a **broken** scientific codebase. It must find what's wrong, fix it with a minimal patch, and prove the fix works. The **diagnosis and repair** are the product.
 
-**Scoring for this type:** 0.30 programmatic + 0.70 rubric.
+**Scoring for this type:** 0.65 programmatic + 0.35 rubric.
 
 ## Core Objective
 
@@ -50,7 +50,7 @@ tasks/<task_name>/
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
-│   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
+│   └── test.sh                required   runs graders, combines weights (0.65 + 0.35)
 └── environment/
     ├── Dockerfile      required   runs broken and patched project; COPY data/ /home/agent/data/
     └── data/

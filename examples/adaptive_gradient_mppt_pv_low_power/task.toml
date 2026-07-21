@@ -76,8 +76,8 @@ report_sections = [
 ]
 
 [eval_config]
-programmatic_weight = 0.30
-llm_judge_weight = 0.70
+programmatic_weight = 0.70
+llm_judge_weight = 0.30
 judge_model = "claude-sonnet-5"
 rubric_file = "tests/rubric.json"
 
@@ -86,6 +86,7 @@ rubric_file = "tests/rubric.json"
 # the committed value is only this template string, never the secret. Without it
 # the in-container rubric judge (llm_judge.py) has no key and silently scores 0.
 ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "code_generation"
 
 [reference_solution]
 script = "solution/solve.py"

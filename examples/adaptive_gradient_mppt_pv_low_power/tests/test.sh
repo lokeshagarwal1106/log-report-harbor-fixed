@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Orchestrator — writes /logs/verifier/reward.txt with the final scalar score.
 # Scoring (per scicode-agentic guideline File 04 §8.4 + File 06 §3):
-#   final_score = 0.30 × programmatic + 0.70 × llm_judge
+#   final_score = 0.70 × programmatic + 0.30 × llm_judge
 # Structural checks are folded into the programmatic score (50/50 split).
 #
 # Fault-tolerance: a 0.0 reward.txt is written upfront and an EXIT trap
@@ -142,7 +142,7 @@ llm_score = float(llm.get('score_fraction', 0.0))
 
 # Structural folds into programmatic per guideline File 04 §8.2.
 programmatic = 0.5 * prog_score + 0.5 * struct_score
-final = 0.30 * programmatic + 0.70 * llm_score
+final = 0.70 * programmatic + 0.30 * llm_score
 
 Path('/logs/verifier/reward.txt').write_text(str(round(final, 4)))
 
@@ -152,16 +152,16 @@ details = {
     'components': {
         # Alias the AutoQC bot expects (workflow reads components.programmatic.score).
         'programmatic': {
-            'weight': 0.30,
+            'weight': 0.70,
             'score': round(programmatic, 4),
         },
         'programmatic_bundle': {
-            'weight': 0.30,
+            'weight': 0.70,
             'combined_score': round(programmatic, 4),
             'numerical_score': prog_score,
             'structural_score': struct_score,
         },
-        'llm_judge': {'weight': 0.70, 'score': llm_score},
+        'llm_judge': {'weight': 0.30, 'score': llm_score},
     },
     'programmatic_details': prog,
     'structural_details': struct,
@@ -169,8 +169,8 @@ details = {
 }
 Path('/logs/verifier/reward_details.json').write_text(json.dumps(details, indent=2))
 print(f"Final reward: {final:.4f}")
-print(f"  programmatic (num+struct): {programmatic:.4f} × 0.30 = {0.30 * programmatic:.4f}")
-print(f"  llm_judge:                 {llm_score:.4f} × 0.70 = {0.70 * llm_score:.4f}")
+print(f"  programmatic (num+struct): {programmatic:.4f} × 0.70 = {0.70 * programmatic:.4f}")
+print(f"  llm_judge:                 {llm_score:.4f} × 0.30 = {0.30 * llm_score:.4f}")
 if setup_errors:
     print("\n::warning::Verifier setup errors detected — final reward may not reflect agent quality:")
     for err in setup_errors:

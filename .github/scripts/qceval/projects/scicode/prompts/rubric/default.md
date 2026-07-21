@@ -19,7 +19,7 @@ You receive these tagged blocks in the user message ("(absent)" = not shipped):
 - `<golden_report>` — the golden `solution/report.md`: the expert's writeup (ground truth the rubric must not penalize)
 - `<answer_json>` — the golden `solution/answer.json`: concrete golden output
 - `<golden_design>` — the golden `solution/design.md`: the pre-registered experimental design (hypothesis_validation ships one; other types usually do not)
-- `<check_programmatic>` — the task's deterministic checker source (truncated to its first 50,000 chars): reference for what the checker already gates, NOT code you are grading. Absent for `literature_synthesis`, which is judge-only.
+- `<check_programmatic>` — the task's deterministic checker source (truncated to its first 50,000 chars): reference for what the checker already gates, NOT code you are grading. Present for every task type.
 - `<judge_config>` — `tests/judge_config.json`: the artifacts the EVAL-TIME grading judge is handed (`text_deliverables` paths/code_dirs, `figure_files`). It sees nothing else the agent produced, and it splits its context budget EQUALLY across the text deliverables.
 
 **Polarity — read this before scoring.** A score measures how fully the dimension's requirement is **MET**, not how much you found to say about it. A dimension with **no defect scores 8-10**: name the strongest piece of evidence that it is satisfied (a specific file, line, or check) and stop. **Never score low because you found nothing to criticise** — a low score is only ever justified by a named, located defect. "I found no problems" means 10, not 1.
@@ -142,17 +142,16 @@ computed number from a typed one — so a criterion that awards credit for that 
 awards credit for typing it, and pays an agent that fabricated results it never ran the
 work to get. The distinction is precise: neither "answer.json has keys K1,K2,K3" nor
 "those keys are in scientifically correct range R" belongs in the rubric: the first is
-deterministic contract bookkeeping and the second is computed correctness. For every non-Literature task,
+deterministic contract bookkeeping and the second is computed correctness. For every task,
 each required scientific/numeric `answer.json` value belongs in `check_programmatic.py`,
 compared against the golden or an invariant. A value no checker covers is a checker coverage
 bug — the rubric may not cover for it.
 
-Judge-only `literature_synthesis` is the explicit exception only for scientific value
-checking, identifiable from `<task_toml>` weights `0.0/1.0`: no task-specific programmatic
-checker runs, so its rubric may grade the structured extraction for paper-grounded semantic
-accuracy, attribution, and cross-artifact consistency. The shared deterministic preflight
-still owns its required files. Do not demand a nonexistent `check_programmatic.py`, and do
-not treat source-grounded qualitative codes as unverifiable numeric computation.
+`literature_synthesis` uses a 0.20 programmatic / 0.80 judge split. Its checker owns only
+genuinely decidable structured outputs or invariants; its rubric grades paper-grounded
+semantic accuracy, attribution, assumption auditing, and cross-artifact consistency. The
+shared deterministic preflight still owns its required files. Do not treat source-grounded
+qualitative reasoning as if exact-string or keyword checks could verify it.
 
 A criterion MAY use `answer.json` as **context** to judge MEANING: does the report explain
 what the value implies, is the narrative consistent with the numbers the agent itself
