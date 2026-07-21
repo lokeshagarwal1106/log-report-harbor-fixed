@@ -60,10 +60,11 @@ Classify required runtime file existence and non-emptiness as deterministic pref
 resolve every scientifically meaningful row to exactly one substantive owner: programmatic,
 rubric, or a justified minor omission. Rubrics own report/figure semantics, reasoning, and
 scientific interpretation — never bare artifact presence or packaging shape. For
-non-Literature tasks, objectively computable values and declared API behavior need
-programmatic verification. Judge-only Literature Synthesis has no task-specific
-programmatic checker, so its self-contained rubric owns the scientific contract while the
-shared preflight owns the file manifest. Every significant scientific ask needs a
+all tasks, objectively computable values and declared API behavior need programmatic
+verification. Literature Synthesis reserves its 0.20 programmatic share for genuinely
+decidable structured outputs or invariants; its self-contained rubric owns attribution,
+cross-source reasoning, and assumption auditing while shared preflight owns the file manifest.
+Every significant scientific ask needs a
 load-bearing check.
 
 ## 4. Audit both error directions

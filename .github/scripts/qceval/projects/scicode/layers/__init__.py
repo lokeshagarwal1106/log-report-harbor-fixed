@@ -8,6 +8,6 @@ Files are grouped by stage/phase:
   execution    — pre-Harbor docker + harness layers (build, oracle, determinism, refusal)
   post         — post-Harbor run-grid checks
   corpus       — cross-task checks
-  scicode_checks — scicode-specific static environment check
+  scicode_checks — scicode-specific scoring and environment contracts
 """
 from . import static, llm_judges, execution, post, corpus, scicode_checks  # noqa: F401

@@ -43,10 +43,11 @@ class TaskTypeVerifierApplicabilityTests(unittest.TestCase):
         self.assertEqual("check_programmatic_present", result.checks[0].name)
         self.assertEqual("critical", result.checks[0].severity)
 
-    def test_literature_missing_checker_is_the_judge_only_exception(self) -> None:
+    def test_literature_missing_checker_is_critical_failure(self) -> None:
         result = self._run_without_checker("literature_synthesis")
-        self.assertEqual("SKIPPED", result.verdict)
-        self.assertIn("judge-only", result.notes)
+        self.assertEqual("REJECT", result.verdict)
+        self.assertEqual("check_programmatic_present", result.checks[0].name)
+        self.assertEqual("critical", result.checks[0].severity)
 
     def test_non_literature_missing_prompt_does_not_skip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

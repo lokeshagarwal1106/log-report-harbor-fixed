@@ -9,7 +9,7 @@ directly on your host.
 vendored from this skill's templates (`templates/_common/tests/test.sh`, or
 `templates/literature-synthesis/tests/test.sh` for that type) — never edit
 them per task. What you are testing locally is your **bespoke grader**
-(`check_programmatic.py`; Literature Synthesis has none and is judge-only) and
+(`check_programmatic.py` for every task type) and
 your golden artifacts.
 
 ## 1. Generate the golden artifacts
@@ -34,6 +34,7 @@ docker run --rm \
   -v "$(pwd)/tests":/tests:ro \
   -v "$(pwd)/solution":/home/agent/results:ro \
   -e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+  -e SCICODE_TASK_TYPE="<task_type>" \
   my-task bash -c "bash /tests/test.sh; echo '---'; cat /logs/verifier/reward.txt"
 ```
 
@@ -56,8 +57,7 @@ docker run --rm -it \
 bash /tests/test.sh
 cat /logs/verifier/reward.txt
 cat /tmp/eval/llm_judge.json         # rubric-judge breakdown (all task types)
-test ! -f /tmp/eval/programmatic.json || cat /tmp/eval/programmatic.json
-                                      # deterministic breakdown (non-Literature only)
+cat /tmp/eval/programmatic.json       # deterministic breakdown (all task types)
 cat /logs/verifier/*.log             # per-grader stdout/stderr traces
 ```
 

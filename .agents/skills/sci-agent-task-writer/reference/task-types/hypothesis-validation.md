@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent a **scientific claim** to test. It must design a validation, run it, and deliver a scoped verdict (supported / not supported / inconclusive). The **test design + evidence** are the product.
 
-**Scoring for this type:** 0.30 programmatic + 0.70 rubric.
+**Scoring for this type:** 0.50 programmatic + 0.50 rubric.
 
 ## Core Objective
 
@@ -45,7 +45,7 @@ tasks/<task_name>/
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
-│   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
+│   └── test.sh                required   runs graders, combines weights (0.50 + 0.50)
 └── environment/
     ├── Dockerfile      required   analysis/simulation image; COPY data/ /home/agent/data/
     └── data/           required   data/context to test the hypothesis

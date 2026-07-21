@@ -11,6 +11,9 @@
       "label": "code and generated artifacts (data)",
       "tag": "agent_code",
       "code_dir": "code",
+      "required_files": [
+        "build_synthesis.py"
+      ],
       "max_files": 10,
       "note": "Verify implementation and execution-evidence criteria against the code/artifacts, not just the report's prose."
     },
@@ -18,7 +21,7 @@
       "label": "answer.json (data)",
       "tag": "agent_answer",
       "path": "answer.json",
-      "note": "Exact numeric correctness is owned by check_programmatic.py; judge only interpretation, consistency, and rubric-relevant use of these values."
+      "note": "The deterministic component owns mechanically checkable output validity; the judge owns faithful attribution, assumption auditing, consistency, and rubric-relevant synthesis quality."
     },
     {
       "label": "agent trajectory excerpt (data, when provided)",

@@ -8,7 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from projects.scicode.layers import execution, post
+from projects.scicode.layers import execution, post, scicode_checks
+from projects.scicode.scoring import SCORING_WEIGHTS, normalize_task_type, scoring_weights
 from qceval.context import RunCell, TaskBundle
 
 
@@ -87,10 +88,90 @@ class ProgrammaticComponentContractTests(unittest.TestCase):
         assert full is not None
         self.assertTrue(full.passed)
 
-    def test_literature_synthesis_does_not_require_programmatic_component(self) -> None:
-        self.assertIsNone(
-            execution._programmatic_score_check("literature_synthesis", {})
+    def test_literature_synthesis_requires_programmatic_component(self) -> None:
+        result = execution._programmatic_score_check("literature_synthesis", {})
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertFalse(result.passed)
+        self.assertIn("missing components.programmatic.score", result.detail)
+
+
+class ScoringPolicyTests(unittest.TestCase):
+    EXPECTED = {
+        "code_generation": (0.70, 0.30),
+        "error_diagnosis": (0.65, 0.35),
+        "tool_orchestration": (0.55, 0.45),
+        "end_to_end": (0.50, 0.50),
+        "hypothesis_validation": (0.50, 0.50),
+        "result_interpretation": (0.45, 0.55),
+        "literature_synthesis": (0.20, 0.80),
+    }
+
+    def test_fixed_scoring_table(self) -> None:
+        self.assertEqual(self.EXPECTED, SCORING_WEIGHTS)
+        self.assertEqual("end_to_end", normalize_task_type("end-to-end-analysis"))
+        for task_type, weights in self.EXPECTED.items():
+            with self.subTest(task_type=task_type):
+                self.assertEqual(weights, scoring_weights(task_type))
+                self.assertAlmostEqual(1.0, sum(weights))
+
+    def test_static_qc_accepts_matching_eval_and_runtime_task_type(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "task.toml").write_text(
+                """[metadata]
+task_type = "error_diagnosis"
+[eval_config]
+programmatic_weight = 0.65
+llm_judge_weight = 0.35
+[verifier.env]
+SCICODE_TASK_TYPE = "error_diagnosis"
+""",
+                encoding="utf-8",
+            )
+            result = scicode_checks.grading_split(
+                SimpleNamespace(task=TaskBundle(root))
+            )
+        self.assertEqual("APPROVE", result.verdict)
+
+    def test_static_qc_rejects_mismatched_weights_or_runtime_type(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "task.toml").write_text(
+                """[metadata]
+task_type = "result_interpretation"
+[eval_config]
+programmatic_weight = 0.50
+llm_judge_weight = 0.50
+[verifier.env]
+SCICODE_TASK_TYPE = "hypothesis_validation"
+""",
+                encoding="utf-8",
+            )
+            result = scicode_checks.grading_split(
+                SimpleNamespace(task=TaskBundle(root))
+            )
+        self.assertEqual("REJECT", result.verdict)
+        failed = {item.name for item in result.checks if not item.passed}
+        self.assertEqual(
+            {"task_type_scoring_weights", "verifier_scoring_task_type"}, failed
         )
+
+    def test_qc_forwards_runtime_task_type_to_canonical_verifier(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "task.toml").write_text(
+                """[metadata]
+task_type = "literature_synthesis"
+[verifier.env]
+SCICODE_TASK_TYPE = "literature_synthesis"
+""",
+                encoding="utf-8",
+            )
+            env = execution._verifier_env(TaskBundle(root))
+        self.assertIn("ANTHROPIC_API_KEY", env)
+        self.assertIn("OPENAI_API_KEY", env)
+        self.assertIn("SCICODE_TASK_TYPE=literature_synthesis", env)
 
 
 class PdfRuntimeContractTests(unittest.TestCase):
@@ -262,10 +343,10 @@ class MissingProgrammaticGraderTests(unittest.TestCase):
         self.assertEqual("programmatic_grader_present", result.checks[0].name)
         self.assertEqual("critical", result.checks[0].severity)
 
-    def test_literature_missing_grader_skips_by_design(self) -> None:
+    def test_literature_missing_grader_rejects(self) -> None:
         result = self._run_without_grader("literature_synthesis")
-        self.assertEqual("SKIPPED", result.verdict)
-        self.assertIn("judge-only", result.notes)
+        self.assertEqual("REJECT", result.verdict)
+        self.assertEqual("programmatic_grader_present", result.checks[0].name)
 
 
 class OracleComponentAttributionTests(unittest.TestCase):
@@ -356,7 +437,7 @@ class OracleComponentAttributionTests(unittest.TestCase):
             checks["programmatic_golden_full_credit"].detail,
         )
 
-    def test_literature_remains_valid_without_programmatic_component(self) -> None:
+    def test_literature_rejects_without_programmatic_component(self) -> None:
         result = self._run_oracle(
             "literature_synthesis",
             {
@@ -364,10 +445,10 @@ class OracleComponentAttributionTests(unittest.TestCase):
                 "components": {"llm_judge": {"score": 0.95}},
             },
         )
-        self.assertNotIn(
-            "programmatic_golden_full_credit", {item.name for item in result.checks}
-        )
-        self.assertNotEqual("REJECT", result.verdict)
+        checks = {item.name: item for item in result.checks}
+        self.assertIn("programmatic_golden_full_credit", checks)
+        self.assertFalse(checks["programmatic_golden_full_credit"].passed)
+        self.assertEqual("REJECT", result.verdict)
 
     def test_transient_judge_error_is_retryable_infrastructure_failure(self) -> None:
         with self.assertRaises(execution._InfraFailure):

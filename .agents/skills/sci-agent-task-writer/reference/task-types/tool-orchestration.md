@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent a scientific question that requires chaining 3+ local tools in the right order with the right parameters. The **workflow** is the product, not one script and not one tool call.
 
-**Scoring for this type:** 0.30 programmatic + 0.70 rubric.
+**Scoring for this type:** 0.55 programmatic + 0.45 rubric.
 
 ## Core Objective
 
@@ -55,7 +55,7 @@ tasks/<task_name>/
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   weighted grading criteria
-│   └── test.sh                required   runs graders, combines weights (0.30 + 0.70)
+│   └── test.sh                required   runs graders, combines weights (0.55 + 0.45)
 └── environment/
     ├── Dockerfile      required   libraries/tools image; COPY data/ /home/agent/data/
     └── data/           required   every input the workflow needs (grading runs with no network)

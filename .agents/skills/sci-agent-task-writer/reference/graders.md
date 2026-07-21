@@ -48,8 +48,9 @@ and the line is absolute:
 
 Two consequences, both absolute:
 
-**Graders never read the trajectory** (see below), and never pattern-match prose or logs.
-Behaviour is not theirs to grade, and the attempt always degenerates into keyword search.
+**Deterministic graders never read the trajectory** (see below), and never pattern-match
+prose or logs. Behaviour is not theirs to grade, and the attempt always degenerates into
+keyword search. The rubric judge may read the trajectory when `judge_config.json` attaches it.
 
 **Graders own the computable correctness of `answer.json` values.** Keep those values to the
 difficult final answers; intermediate evidence belongs in reproducible artifacts. The rubric must not
@@ -105,14 +106,13 @@ items have no evidence and fail closed.
 
 | File | Ownership |
 | --- | --- |
-| check_programmatic.py | Bespoke per task. Computable values, invariants, and API behavior vs baked golden evidence. The whole 0.30 programmatic score (Literature Synthesis ships none and is judge-only). |
+| check_programmatic.py | Bespoke per task. Computable values, invariants, and API behavior vs baked golden evidence. It supplies the selected task type's complete programmatic component (20%–70% of the final reward). |
 | llm_judge.py | Canonical, byte-identical copy of the project judge. Never edit it. Never add a local fallback: the judge fails closed by design. |
 | judge_config.json | The only judge file you author: task_context, text deliverables, figures. |
 | rubric.json | Authored here (single copy; the judge reads it as a sibling). Write it per reference/rubric-writing.md. |
-| test.sh | Canonical, hash-pinned orchestrator. For every type but Literature Synthesis it runs check_programmatic + judge and combines 0.30 × programmatic + 0.70 × judge; Literature Synthesis has no task-specific programmatic score and uses the judge alone (reward = judge). The canonical judge performs shared required-artifact preflight, pre-fails only criteria that declare the unavailable artifact in `grader_inputs`, and judges the rest. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
+| test.sh | Canonical, hash-pinned orchestrator. It runs check_programmatic + judge and combines them with the fixed split selected by `SCICODE_TASK_TYPE`. The canonical judge performs shared required-artifact preflight, pre-fails only criteria that declare the unavailable artifact in `grader_inputs`, and judges the rest. Always writes reward.txt so a dead verifier cannot strand harbor without one, and records any crashed grader in `setup_errors`. A crashed grader is never a score: the eval run fails and nothing is stored, because a grader that blew up measured nothing. |
 
-`tests/` is a closed interface: these five files are the complete set for non-literature
-tasks, and Literature Synthesis has the same set minus `check_programmatic.py`. Do not add
+`tests/` is a closed interface: these five files are the complete set for every task type. Do not add
 helper modules, fixtures, or legacy graders; inline held-out cases and helper functions in
 `check_programmatic.py`.
 
@@ -150,10 +150,10 @@ PNG figures must decode. It records every failure, pre-scores only criteria whos
 `grader_inputs` depend on failed evidence, and continues judging unaffected criteria. The full
 rubric denominator remains fixed. Never spend rubric weight on file existence, byte count,
 parseability, image decodability, headings, or other packaging bookkeeping.
-Non-Literature-Synthesis tasks ship
-`check_programmatic.py` as the whole 0.30 deterministic score; Literature Synthesis has no
-scientific values to recompute, so it ships no programmatic grader and the substantive judge
-carries the entire reward.
+Every task type ships `check_programmatic.py` as its complete deterministic component. Its
+top-level share is fixed by task type; Literature Synthesis uses the smallest share (0.20)
+and restricts it to genuinely computable structured outputs or invariants, leaving semantic
+source fidelity and assumption auditing to its 0.80 rubric.
 
 ## check_programmatic.py
 

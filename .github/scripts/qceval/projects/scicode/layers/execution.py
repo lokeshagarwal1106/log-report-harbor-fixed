@@ -70,22 +70,19 @@ def _normalized_score(value: object) -> float | None:
     return score
 
 
-def _programmatic_score_check(task_type: str | None, details: object) -> CheckResult | None:
-    """Validate the golden component that enters non-literature aggregation.
+def _programmatic_score_check(_task_type: str | None, details: object) -> CheckResult:
+    """Validate the golden component that enters aggregation.
 
-    Literature synthesis is intentionally judge-only.  Every other task type must
-    expose a numeric, normalized programmatic component, and the reference solution
-    must earn full deterministic credit.  A partial golden is a broken acceptance
-    contract even when the combined judge-weighted reward happens to clear its bar.
+    Every task type must expose a numeric, normalized programmatic component, and the
+    reference solution must earn full deterministic credit. A partial golden is a broken
+    acceptance contract even when the combined reward happens to clear its bar.
     """
-    if task_type == "literature_synthesis":
-        return None
     raw = _get_in(details, "components", "programmatic", "score")
     score = _normalized_score(raw)
     ok = score == 1.0
     if raw is None:
         failure = ("reward_details.json is missing components.programmatic.score; "
-                   "a non-literature task must expose the deterministic score that "
+                   "every task must expose the deterministic score that "
                    "enters reward aggregation")
     elif score is None:
         failure = (f"check_programmatic.py emitted score={raw!r}, which is not a finite "
@@ -93,7 +90,7 @@ def _programmatic_score_check(task_type: str | None, details: object) -> CheckRe
                    "cannot enter reward aggregation")
     else:
         failure = (f"the golden solution earned programmatic score={score!r}; a valid "
-                   "non-literature reference solution must pass every deterministic "
+                   "reference solution must pass every deterministic "
                    "check and earn exactly 1.0")
     return CheckResult(
         "programmatic_golden_full_credit",
@@ -130,6 +127,16 @@ def _setup_error_groups(errors: list[str]) -> tuple[list[str], list[str], list[s
     return programmatic, judge, generic
 
 
+def _verifier_env(task: TaskBundle) -> list[str]:
+    """Production-equivalent verifier environment for docker QC."""
+    env = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    verifier_env = (task.toml.get("verifier") or {}).get("env") or {}
+    task_type = verifier_env.get("SCICODE_TASK_TYPE")
+    if isinstance(task_type, str):
+        env.append(f"SCICODE_TASK_TYPE={task_type}")
+    return env
+
+
 def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
                   *, results_rw: bool = False) -> tuple[float | None, dict]:
     """Run the task's verifier in the image with prod-equivalent mounts.
@@ -161,8 +168,9 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
         if data.is_dir():
             mounts.append(f"{data}:{mp.get('data', '/home/agent/data')}:ro")
         # The canonical test.sh runs llm_judge.py in-container, which needs the keys.
-        res = ctx.docker.run(tag, f"bash {tests_c}/test.sh", mounts=mounts,
-                             env=["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
+        res = ctx.docker.run(
+            tag, f"bash {tests_c}/test.sh", mounts=mounts, env=_verifier_env(task)
+        )
         # Infra failure must NOT be reported as a science failure. Discarding this result
         # meant a docker timeout / OOM / image-start failure produced reward=None, which
         # the caller rendered as a CRITICAL "golden must pass its own verifier; check your
@@ -332,13 +340,13 @@ def solution_docker(ctx: Context) -> LayerResult:
 def oracle_bidirectional(ctx: Context) -> LayerResult:
     """The golden scores high (>= golden_min) AND a no-op scores low (<= broken_max),
     run in the image with prod-equivalent mounts and the canonical test.sh. SciCode
-    rewards are weighted (0.30 programmatic + 0.70 judge), so the combined golden need
+    rewards use the task type's fixed programmatic/judge split, so the combined golden need
     not hit exactly 1.0; its deterministic component must independently earn 1.0."""
     t = ctx.task
     if not (t.dir / "solution").is_dir():
         return skip("no solution/ to validate")
-    # The golden's reward is 0.30*programmatic + 0.70*judge, and the judge runs INSIDE the
-    # container. With no key the judge scores 0, the golden lands at ~0.30, and the task is
+    # The judge runs INSIDE the container. With no key the judge scores 0, the golden lands
+    # at only its type-specific programmatic share, and the task is
     # REJECTED for a missing credential. An unrunnable check must skip, not reject.
     if not (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
         return skip("no ANTHROPIC_API_KEY: the in-container judge cannot run, so the "
@@ -402,7 +410,7 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
         # If the deterministic component is also broken, raising here would hide that
         # task-owned critical failure. Preserve it and render the transient as advisory.
         if (transient and not programmatic_errors and not generic_errors
-                and (programmatic_check is None or programmatic_check.passed)):
+                and programmatic_check.passed):
             raise _InfraFailure(
                 "the rubric judge could not reach the API while grading the golden "
                 f"({'; '.join(judge_errors)[:200]}) — transient, re-run QC")
@@ -427,8 +435,7 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
                 fix="inspect the verifier trace and fix the failing aggregation/runtime step",
             ))
 
-        if programmatic_check is not None:
-            items.append(programmatic_check)
+        items.append(programmatic_check)
         return checks(items, notes="verifier setup errors were attributed by component")
 
     gdetail = f"golden reward={golden} (need >= {gmin})"
@@ -470,11 +477,10 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
                          fix="golden must pass its own verifier; check tolerances and rubric")]
 
     # The combined reward threshold cannot prove the deterministic grader is complete: a
-    # golden earning partial programmatic credit can still clear gmin through its 0.70 judge
+    # golden earning partial programmatic credit can still clear gmin through its judge
     # component. This layer has the exact component result, so require the reference solution
     # to pass every deterministic check independently.
-    if programmatic_check is not None:
-        items.append(programmatic_check)
+    items.append(programmatic_check)
 
     # broken direction needs a project adapter to make a no-op/reverted variant
     if ctx.adapter is not None and hasattr(ctx.adapter, "mutate_solution"):
@@ -781,18 +787,16 @@ def grader_robustness(ctx: Context) -> LayerResult:
     """check_programmatic.py must handle degenerate input without crashing, behave
     identically at different output paths, and react to materially wrong golden values.
     Runs in the built image; never runs llm_judge.py, so no API keys are needed.
-    literature_synthesis ships no deterministic grader, so this skips."""
+    This applies to every task type, including Literature Synthesis."""
     t = ctx.task
     graders = [g for g in ("check_programmatic.py",)
                if t.exists(f"tests/{g}")]
     if not graders:
-        if t.task_type == "literature_synthesis":
-            return skip("literature_synthesis is judge-only by contract")
         return check(
             "programmatic_grader_present", False, critical=True,
             detail=(f"task_type={t.task_type or 'unknown'} has no "
                     "tests/check_programmatic.py"),
-            fix="non-literature tasks must ship tests/check_programmatic.py")
+            fix="every task type must ship tests/check_programmatic.py")
     tag = _image(ctx, t)
     if tag is None:
         return skip("image did not build")
@@ -865,7 +869,7 @@ def grader_robustness(ctx: Context) -> LayerResult:
                 fix="remove output-path, cwd, host, environment, or golden-marker branches; "
                     "grading must be a function of declared artifacts and input data only"))
             # The emitted score must be normalized to [0, 1]: it is multiplied straight into
-            # the reward (0.30*programmatic for check_programmatic), so a raw count or an
+            # the task type's programmatic share, so a raw count or an
             # undivided sum inflates every eval. Runs here in the docker phase, so it holds
             # even when oracle_bidirectional skips for want of an API key. The golden scores
             # ~1.0, so an unnormalized checker shows up as > 1 on this very run.

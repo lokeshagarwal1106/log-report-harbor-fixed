@@ -91,6 +91,7 @@ class GraderSafetyTests(unittest.TestCase):
         *,
         programmatic: object = _UNSET,
         llm_judge: object,
+        task_type: str = "code_generation",
     ) -> tuple[float, dict]:
         shell = template.read_text(encoding="utf-8")
         marker = "if ! python3 - <<'PY' 2>&1\n"
@@ -119,6 +120,7 @@ class GraderSafetyTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=False,
+                env={**os.environ, "SCICODE_TASK_TYPE": task_type},
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             reward = float((log_dir / "reward.txt").read_text(encoding="utf-8"))
@@ -159,7 +161,8 @@ class GraderSafetyTests(unittest.TestCase):
             runner = root / "test.sh"
             runner.write_text(shell, encoding="utf-8")
             proc = subprocess.run(
-                ["bash", str(runner)], capture_output=True, text=True, check=False
+                ["bash", str(runner)], capture_output=True, text=True, check=False,
+                env={**os.environ, "SCICODE_TASK_TYPE": "code_generation"},
             )
             self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
             return json.loads(
@@ -285,10 +288,6 @@ class GraderSafetyTests(unittest.TestCase):
             (
                 ROOT / ".agents/skills/sci-agent-task-writer/templates/_common/tests/test.sh",
                 self.validator.EXPECTED_TESTSH_SHA256_DEFAULT,
-            ),
-            (
-                ROOT / ".agents/skills/sci-agent-task-writer/templates/literature-synthesis/tests/test.sh",
-                self.validator.EXPECTED_TESTSH_SHA256_LITSYNTH,
             ),
         )
         for path, expected in paths_and_pins:
@@ -1080,7 +1079,7 @@ class GraderSafetyTests(unittest.TestCase):
         self.assertIn("required PNG decodability", prompt)
         self.assertIn("over its verifier limit", prompt)
         self.assertIn("must not award points merely because a named artifact", prompt)
-        self.assertIn("Judge-only `literature_synthesis` is the explicit exception", prompt)
+        self.assertIn("`literature_synthesis` uses a 0.20 programmatic / 0.80 judge split", prompt)
         self.assertIn('"required_deliverable_coverage"', layers)
         self.assertIn('"task_toml": ctx.task.toml_text', layers)
 
@@ -1224,7 +1223,7 @@ class GraderSafetyTests(unittest.TestCase):
                 reward, details = self._run_test_sh_aggregation(
                     template, programmatic=bad, llm_judge=0.5
                 )
-                self.assertEqual(reward, 0.35)
+                self.assertEqual(reward, 0.15)
                 self.assertEqual(details["components"]["programmatic"]["score"], 0.0)
                 self.assertTrue(
                     any("check_programmatic: score" in e for e in details["setup_errors"])
@@ -1234,7 +1233,7 @@ class GraderSafetyTests(unittest.TestCase):
                 reward, details = self._run_test_sh_aggregation(
                     template, programmatic=0.5, llm_judge=bad
                 )
-                self.assertEqual(reward, 0.15)
+                self.assertEqual(reward, 0.35)
                 self.assertEqual(details["components"]["llm_judge"]["score"], 0.0)
                 self.assertTrue(
                     any("llm_judge: score_fraction" in e for e in details["setup_errors"])
@@ -1243,7 +1242,7 @@ class GraderSafetyTests(unittest.TestCase):
     def test_literature_harness_rejects_invalid_judge_scores(self) -> None:
         template = (
             ROOT
-            / ".agents/skills/sci-agent-task-writer/templates/literature-synthesis/tests/test.sh"
+            / ".agents/skills/sci-agent-task-writer/templates/_common/tests/test.sh"
         )
         invalid_values = (
             "not-a-number",
@@ -1258,9 +1257,10 @@ class GraderSafetyTests(unittest.TestCase):
         for bad in invalid_values:
             with self.subTest(value=bad):
                 reward, details = self._run_test_sh_aggregation(
-                    template, llm_judge=bad
+                    template, programmatic=1.0, llm_judge=bad,
+                    task_type="literature_synthesis",
                 )
-                self.assertEqual(reward, 0.0)
+                self.assertEqual(reward, 0.2)
                 self.assertEqual(details["components"]["llm_judge"]["score"], 0.0)
                 self.assertTrue(
                     any("llm_judge: score_fraction" in e for e in details["setup_errors"])
@@ -1274,18 +1274,52 @@ class GraderSafetyTests(unittest.TestCase):
         reward, details = self._run_test_sh_aggregation(
             common, programmatic=0.25, llm_judge=0.75
         )
-        self.assertEqual(reward, 0.6)
+        self.assertEqual(reward, 0.4)
         self.assertEqual(details["setup_errors"], [])
 
-        literature = (
-            ROOT
-            / ".agents/skills/sci-agent-task-writer/templates/literature-synthesis/tests/test.sh"
-        )
         reward, details = self._run_test_sh_aggregation(
-            literature, llm_judge=1.0
+            common, programmatic=1.0, llm_judge=1.0,
+            task_type="literature_synthesis",
         )
         self.assertEqual(reward, 1.0)
         self.assertEqual(details["setup_errors"], [])
+
+    def test_common_harness_applies_every_task_type_split(self) -> None:
+        common = (
+            ROOT
+            / ".agents/skills/sci-agent-task-writer/templates/_common/tests/test.sh"
+        )
+        expected_weights = {
+            "code_generation": (0.70, 0.30),
+            "error_diagnosis": (0.65, 0.35),
+            "tool_orchestration": (0.55, 0.45),
+            "end_to_end_analysis": (0.50, 0.50),
+            "hypothesis_validation": (0.50, 0.50),
+            "result_interpretation": (0.45, 0.55),
+            "literature_synthesis": (0.20, 0.80),
+        }
+
+        for task_type, (programmatic_weight, judge_weight) in expected_weights.items():
+            with self.subTest(task_type=task_type):
+                reward, details = self._run_test_sh_aggregation(
+                    common,
+                    programmatic=0.8,
+                    llm_judge=0.2,
+                    task_type=task_type,
+                )
+                self.assertEqual(
+                    reward,
+                    round(0.8 * programmatic_weight + 0.2 * judge_weight, 4),
+                )
+                self.assertEqual(
+                    details["components"]["programmatic"]["weight"],
+                    programmatic_weight,
+                )
+                self.assertEqual(
+                    details["components"]["llm_judge"]["weight"],
+                    judge_weight,
+                )
+                self.assertEqual(details["setup_errors"], [])
 
     def test_failing_judge_preserves_structured_error_for_attribution(self) -> None:
         details = self._run_common_harness_with_judge_error(
@@ -1523,21 +1557,18 @@ class GraderSafetyTests(unittest.TestCase):
         self.assertIn("Keep A at 8-10 for the inspected deliverable", prompt)
         self.assertIn("process-probe defect under I\nat 5 or below", prompt)
         self.assertIn("If no checker touches a required output at all", prompt)
+        self.assertIn("`literature_synthesis` has a narrow 0.20 programmatic share", prompt)
         self.assertIn(
-            "`literature_synthesis` ships NO task-specific programmatic grader", prompt
+            "restrict deterministic checks to genuinely computable structured outputs", prompt
         )
-        self.assertIn("never recommend adding `check_programmatic.py`", prompt)
         self.assertIn(
             "For result interpretation, hypothesis validation, tool orchestration, "
             "and end-to-end analysis",
             prompt,
         )
-        self.assertNotIn(
-            "For result interpretation, hypothesis validation, literature synthesis",
-            prompt,
-        )
+        self.assertIn("For `literature_synthesis`", prompt)
 
-    def test_literature_synthesis_forbids_programmatic_checker(self) -> None:
+    def test_literature_synthesis_requires_programmatic_checker(self) -> None:
         spec = self.validator.TYPE_SPECS["literature_synthesis"]
         with tempfile.TemporaryDirectory() as td:
             task_dir = Path(td)
@@ -1546,19 +1577,19 @@ class GraderSafetyTests(unittest.TestCase):
                 task_dir, spec, "literature_synthesis", report
             )
             self.assertTrue(any(
-                r["status"] == "PASS" and "check_programmatic.py absent" in r["message"]
+                r["status"] == "FAIL" and "tests/check_programmatic.py is missing" in r["message"]
                 for r in report.results
             ))
 
             checker = task_dir / "tests/check_programmatic.py"
             checker.parent.mkdir()
-            checker.write_text("# forbidden for this task type\n", encoding="utf-8")
+            checker.write_text("# required for this task type\n", encoding="utf-8")
             report = self.validator.Report()
             self.validator.check_required_files(
                 task_dir, spec, "literature_synthesis", report
             )
             self.assertTrue(any(
-                r["status"] == "FAIL" and "must not ship a check_programmatic.py" in r["message"]
+                r["status"] == "PASS" and "tests/check_programmatic.py exists" in r["message"]
                 for r in report.results
             ))
 

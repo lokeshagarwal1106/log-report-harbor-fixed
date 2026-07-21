@@ -58,8 +58,8 @@ attribution_terms = ["atif.ai", "__swegen"]
 # build_archs intentionally unset: build on the host arch. Cross-arch builds need
 # QEMU on the runner; opt in by setting e.g. build_archs = ["linux/amd64"].
 base_images = ["python:3.11-slim"]
-# oracle thresholds: scicode rewards are 0.30*programmatic + 0.70*judge, so the
-# golden lands near but not at 1.0 (same >=0.9 bar the old golden self-test used).
+# Oracle thresholds apply after the fixed task-type programmatic/judge split; the
+# golden lands near but not necessarily at 1.0 (same >=0.9 bar the old self-test used).
 golden_min_reward = 0.9
 broken_max_reward = 0.3
 # REMOVED: require_anthropic_in_image. scicode_environment deliberately no longer text-

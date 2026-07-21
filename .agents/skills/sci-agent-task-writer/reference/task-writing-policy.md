@@ -24,7 +24,7 @@ Measure scientific capability without turning the task into a checklist.
      stress point is where the mounted method breaks; discovering that is the task.
 2. **Keep `answer.json` to difficult final answers.** Put intermediate statistics, diagnostics,
    and evidence in reproducible artifacts. Two harms: a key list that enumerates the
-   intermediate results hands over the solution path; easy fields dilute the 0.30 programmatic
+   intermediate results hands over the solution path; easy fields dilute the task type's programmatic
    weight, which belongs on answers that require the hard scientific work. A counterintuitive
    prediction whose naive answer is wrong is a strong field; an echo, a formatting restatement,
    or a step-by-step intermediate is not.

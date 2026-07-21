@@ -51,11 +51,10 @@ submission steps. A deterministic verifier separately handles computable output
 values, invariants, and executable API behavior (`check_programmatic.py`). The
 rubric owns required artifact/schema shape and scientific meaning.
 
-The SciCode scoring formula is:
-
-```
-final_score = 0.30 * programmatic_score + 0.70 * llm_judge_score
-```
+The SciCode score combines the two normalized components with the fixed split for
+the task type: Code Generation 70/30, Error Diagnosis 65/35, Tool Orchestration
+55/45, End-to-end Analysis 50/50, Hypothesis Validation 50/50, Result
+Interpretation 45/55, and Literature Synthesis 20/80 (programmatic/judge).
 
 The rubric drives the LLM-judge portion. Rubric items should NOT duplicate
 deterministic gates unless they're testing scientific interpretation,

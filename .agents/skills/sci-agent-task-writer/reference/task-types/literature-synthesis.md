@@ -2,7 +2,7 @@
 
 **The simple version:** You give the agent **3 to 10 scientific papers**. It must read them, compare them, find agreements and disagreements, and say what can (and cannot) be concluded. The **synthesis and assumption audit** are the product, not a summary of each paper.
 
-**Scoring for this type:** judge-only — **reward = the rubric**, represented in `task.toml` as `programmatic_weight = 0.0` and `llm_judge_weight = 1.0`. There is no `check_programmatic.py` because there are no task-specific scientific values to recompute. The canonical judge still runs deterministic required-artifact preflight; failed evidence pre-fails only dependent `grader_inputs` criteria while the remaining substantive rubric is judged.
+**Scoring for this type:** 0.20 programmatic + **0.80 rubric**. The small deterministic share checks only task-specific, computably decidable synthesis outputs or invariants. Faithful attribution, cross-source reasoning, and the assumption audit remain rubric-owned scientific judgments. The canonical judge also runs deterministic required-artifact preflight; failed evidence pre-fails only dependent `grader_inputs` criteria while the remaining substantive rubric is judged.
 
 ## Core Objective
 
@@ -44,10 +44,11 @@ tasks/<task_name>/
 │   ├── code/           required   synthesis artifact generator declared in task.toml and Deliverables
 │   └── figures/*.png   required   1-3 synthesis figures (evidence map, assumption matrix, etc.)
 ├── tests/
+│   ├── check_programmatic.py  required   computable synthesis outputs/invariants vs the golden
 │   ├── llm_judge.py           required   canonical judge, byte-identical copy, never edited
 │   ├── judge_config.json      required   judge inputs: task_context, deliverables, figures
 │   ├── rubric.json            required   distinct, load-bearing weighted criteria
-│   └── test.sh                required   runs preflight + judge; reward = judge (no programmatic score)
+│   └── test.sh                required   runs graders, combines weights (0.20 + 0.80)
 └── environment/
     ├── Dockerfile      required   light image (text + plotting); COPY data/ /home/agent/data/
     └── data/           required   3-10 source papers (PDFs or accessible files)
@@ -59,7 +60,15 @@ tasks/<task_name>/
 
 Grader fairness rules and the test.sh contract are in `reference/graders.md`; read it before writing the tests/ files.
 
-**This type is judge-only: reward = the LLM judge, and there is no programmatic score.** Literature Synthesis quality cannot be judged deterministically. Ship no `check_programmatic.py` (a validation FAIL) and no `check_structural.py`; the canonical judge's required-artifact preflight is part of the shared harness, not a scored task grader.
+Literature Synthesis quality is primarily judge-scored, but the type still ships
+`check_programmatic.py` for its 0.20 share. Restrict it to outputs that are actually
+decidable from structured artifacts and the fixed corpus: for example, difficult closed-form
+classifications defined by the task, source-set coverage tied to canonical corpus identifiers,
+or cross-field invariants that can be checked without reading prose semantically. Do not use
+exact prose, citation-string matching, keyword greps, or file/schema presence as proxies for
+faithful attribution or an honest assumption audit. Those substantive properties belong in
+the 0.80 rubric. Ship no `check_structural.py`; the canonical judge's required-artifact
+preflight owns mechanical result validity without awarding points for it.
 
 **Deliverable presence is a deterministic preflight responsibility, not a rubric
 criterion.** Put every exact required `report.md`, `answer.json`, code file, and figure in
@@ -205,7 +214,8 @@ synthesis workflow; do not use it for existence or format bookkeeping.
 - [ ] 20 to 30 rubric items; Source Grounding weighted high
 - [ ] README.md explains why this paper set creates synthesis pressure
 - [ ] solve.py deterministic; all artifacts produced
-- [ ] `task.toml` uses programmatic/judge weights `0.0/1.0`
+- [ ] `task.toml` uses programmatic/judge weights `0.20/0.80`
+- [ ] `check_programmatic.py` grades only computably decidable synthesis outputs or invariants
 - [ ] Every exact required report, answer, code, and figure file is in the deterministic
       preflight manifest
 - [ ] Every required artifact with a scientific role supports substantive criteria, and no

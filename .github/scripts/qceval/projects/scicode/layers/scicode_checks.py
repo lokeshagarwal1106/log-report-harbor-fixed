@@ -11,11 +11,57 @@ from qceval import Context, LayerResult, checks, skip
 from qceval.registry import layer
 from qceval.result import CheckResult
 
+from projects.scicode.scoring import normalize_task_type, scoring_weights
+
 # The per-task-type static layers (tasktype.py) are gone: every check they carried was
 # either a presence/enum/count fact validate_task.py enforces (and skill_validator
 # re-runs in CI), an idiom whitelist whose question the tasktype_verifier judge owns,
-# or a gate against module names that exist nowhere. This file holds only the
-# environment check, which is not task-type-specific.
+# or a gate against module names that exist nowhere. This file retains exact project
+# contracts that must agree with runtime behavior.
+
+
+@layer(phase="static", blocking=True)
+def grading_split(ctx: Context) -> LayerResult:
+    """task.toml and verifier runtime select the fixed split for this task type."""
+    t = ctx.task
+    canonical = normalize_task_type(t.task_type)
+    expected = scoring_weights(canonical)
+    eval_config = t.toml.get("eval_config") or {}
+    actual = (
+        eval_config.get("programmatic_weight"),
+        eval_config.get("llm_judge_weight"),
+    )
+    verifier_env = (t.toml.get("verifier") or {}).get("env") or {}
+    runtime_type = verifier_env.get("SCICODE_TASK_TYPE")
+    runtime_canonical = normalize_task_type(runtime_type)
+
+    items = [
+        check_item(
+            "known_scoring_task_type",
+            canonical is not None,
+            f"task_type={t.task_type!r}, normalized={canonical!r}",
+            "set [metadata].task_type to one of the seven SciCode task types",
+            critical=True,
+        ),
+        check_item(
+            "task_type_scoring_weights",
+            expected is not None and actual == expected,
+            f"task_type={canonical!r}, configured={actual}, expected={expected}",
+            "set [eval_config] programmatic_weight/llm_judge_weight to the fixed pair "
+            "for [metadata].task_type",
+            critical=True,
+        ),
+        check_item(
+            "verifier_scoring_task_type",
+            canonical is not None and runtime_canonical == canonical,
+            f"[metadata].task_type={t.task_type!r}, "
+            f"[verifier.env].SCICODE_TASK_TYPE={runtime_type!r}",
+            "set [verifier.env].SCICODE_TASK_TYPE to the same task type so canonical "
+            "tests/test.sh selects the intended split",
+            critical=True,
+        ),
+    ]
+    return checks(items)
 
 
 def _repository(ref: str) -> str:
@@ -90,5 +136,12 @@ def scicode_environment(ctx: Context) -> LayerResult:
     return checks(items)
 
 
-def check_item(name: str, passed: bool, detail: str, fix: str) -> CheckResult:
-    return CheckResult(name=name, passed=passed, detail=detail, fix="" if passed else fix)
+def check_item(name: str, passed: bool, detail: str, fix: str,
+               *, critical: bool = False) -> CheckResult:
+    return CheckResult(
+        name=name,
+        passed=passed,
+        severity="critical" if critical else "major",
+        detail=detail,
+        fix="" if passed else fix,
+    )

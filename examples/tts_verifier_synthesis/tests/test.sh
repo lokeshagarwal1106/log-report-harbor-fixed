@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Orchestrator — writes /logs/verifier/reward.txt with the final scalar score.
-# Scoring (Literature Synthesis: 0.15 structural (all-or-nothing) + 0.85 judge):
-#   final_score = (0.15 if structural.score >= 1.0 else 0.0) + 0.85 × llm_judge
-# There is no programmatic grader; structural is all-or-nothing.
+# Scoring uses the fixed programmatic/judge split for SCICODE_TASK_TYPE.
+# Programmatic is check_programmatic.py's numerical score. The judge engine runs a
+# deterministic required-artifact preflight before rubric scoring; the rubric then
+# assesses scientific meaning, reasoning, validation, and interpretation.
 #
 # Fault-tolerance: a 0.0 reward.txt is written upfront and an EXIT trap
 # preserves it, so a killed verifier yields a real 0.0 reward instead of
@@ -54,9 +55,20 @@ run_substep() {
   cat "$TRACE"
 
   if [ $RC -ne 0 ]; then
+    local DETAIL=""
+    if [ -s "$RESULT_FILE" ]; then
+      if ! DETAIL=$(python3 -c 'import json,sys; value=json.load(open(sys.argv[1])); print(value.get("error", "") if isinstance(value, dict) else "")' "$RESULT_FILE" 2>/dev/null); then
+        DETAIL=""
+        echo "$FALLBACK" > "$RESULT_FILE"
+      fi
+    else
+      echo "$FALLBACK" > "$RESULT_FILE"
+    fi
     local MSG="$LABEL exited $RC — see $TRACE"
+    if [ -n "$DETAIL" ]; then
+      MSG="$LABEL: $DETAIL (exit $RC — see $TRACE)"
+    fi
     echo "::error::$MSG"
-    echo "$FALLBACK" > "$RESULT_FILE"
     SETUP_ERRORS+=("$MSG")
     return 0
   fi
@@ -70,13 +82,13 @@ run_substep() {
   fi
 }
 
-# Step 1: Structural checks (all-or-nothing: 0.15 iff score == 1.0)
-echo "=== Structural checks ==="
-run_substep "check_structural" /tmp/eval/structural.json \
-  '{"score": 0.0, "error": "check_structural.py failed"}' \
-  /tests/check_structural.py \
+# Step 1: Programmatic numerical checks
+echo "=== Programmatic checks ==="
+run_substep "check_programmatic" /tmp/eval/programmatic.json \
+  '{"score": 0.0, "error": "check_programmatic.py failed"}' \
+  /tests/check_programmatic.py \
   --output /home/agent/results/ \
-  --result-file /tmp/eval/structural.json
+  --result-file /tmp/eval/programmatic.json
 
 # Step 2: LLM-as-judge
 echo "=== LLM judge ==="
@@ -107,9 +119,11 @@ run_substep "llm_judge" /tmp/eval/llm_judge.json \
 echo "=== Computing final reward ==="
 if ! python3 - <<'PY' 2>&1
 import json
+import math
+import os
 from pathlib import Path
 
-struct = json.loads(Path('/tmp/eval/structural.json').read_text())
+prog = json.loads(Path('/tmp/eval/programmatic.json').read_text())
 llm = json.loads(Path('/tmp/eval/llm_judge.json').read_text())
 setup_errors = []
 se_path = Path('/tmp/eval/setup_errors.json')
@@ -118,22 +132,58 @@ if se_path.is_file():
         setup_errors = json.loads(se_path.read_text() or '[]')
     except Exception:
         setup_errors = []
-# If setup_errors.json was missing (e.g., older test.sh on a task that
-# hasn't been resynced), fall back to the per-component error keys so
-# downstream tooling can still distinguish setup failures from real 0.0s.
-if not se_path.is_file():
-    for label, blob in (('structural', struct), ('llm_judge', llm)):
-        err = blob.get('error') if isinstance(blob, dict) else None
-        if err:
-            setup_errors.append(f"{label}: {err}")
+# Always carry the component's structured error text. run_substep also records
+# its exit/log context, but older scripts may have emitted only one of the two.
+for label, blob in (('check_programmatic', prog), ('llm_judge', llm)):
+    err = blob.get('error') if isinstance(blob, dict) else None
+    if err and not any(str(err) in str(existing) for existing in setup_errors):
+        setup_errors.append(f"{label}: {err}")
 
-struct_score = float(struct.get('score', 0.0))
-llm_score = float(llm.get('score_fraction', 0.0))
+def bounded_component_score(blob, key, label):
+    """Return a valid component score, failing the component closed otherwise."""
+    raw = blob.get(key) if isinstance(blob, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        setup_errors.append(
+            f"{label}: {key} must be a JSON number in [0, 1], got {raw!r}"
+        )
+        return 0.0
 
-# Literature Synthesis: structural is all-or-nothing (0.15 iff every required
-# artifact check passed), judge carries the remaining 0.85.
-struct_ok = struct_score >= 1.0
-final = (0.15 if struct_ok else 0.0) + 0.85 * llm_score
+    score = float(raw)
+    if not math.isfinite(score) or not 0.0 <= score <= 1.0:
+        setup_errors.append(
+            f"{label}: {key} must be finite and in [0, 1], got {raw!r}"
+        )
+        return 0.0
+    return score
+
+
+prog_score = bounded_component_score(prog, 'score', 'check_programmatic')
+llm_score = bounded_component_score(llm, 'score_fraction', 'llm_judge')
+
+# Programmatic is the numerical grader outright: no structural grader exists.
+programmatic = prog_score
+
+SCORING_WEIGHTS = {
+    'code_generation': (0.70, 0.30),
+    'error_diagnosis': (0.65, 0.35),
+    'tool_orchestration': (0.55, 0.45),
+    'end_to_end': (0.50, 0.50),
+    'end_to_end_analysis': (0.50, 0.50),
+    'hypothesis_validation': (0.50, 0.50),
+    'result_interpretation': (0.45, 0.55),
+    'literature_synthesis': (0.20, 0.80),
+}
+task_type = os.environ.get('SCICODE_TASK_TYPE', '').strip().lower().replace('-', '_')
+weights = SCORING_WEIGHTS.get(task_type)
+if weights is None:
+    setup_errors.append(
+        'aggregation: SCICODE_TASK_TYPE must name a recognized task type, '
+        f'got {task_type or "<unset>"!r}'
+    )
+    programmatic_weight, judge_weight = 0.0, 0.0
+else:
+    programmatic_weight, judge_weight = weights
+final = programmatic_weight * programmatic + judge_weight * llm_score
 
 Path('/logs/verifier/reward.txt').write_text(str(round(final, 4)))
 
@@ -141,21 +191,21 @@ details = {
     'final_reward': round(final, 4),
     'setup_errors': setup_errors,
     'components': {
-        'structural': {
-            'weight': 0.15,
-            'score': 0.15 if struct_ok else 0.0,
-            'structural_score': struct_score,
-            'all_or_nothing': struct_ok,
+        # Alias the AutoQC bot expects (workflow reads components.programmatic.score).
+        'programmatic': {
+            'weight': programmatic_weight,
+            'score': round(programmatic, 4),
         },
-        'llm_judge': {'weight': 0.85, 'score': llm_score},
+        'llm_judge': {'weight': judge_weight, 'score': llm_score},
     },
-    'structural_details': struct,
+    'programmatic_details': prog,
     'llm_judge_details': llm,
 }
 Path('/logs/verifier/reward_details.json').write_text(json.dumps(details, indent=2))
 print(f"Final reward: {final:.4f}")
-print(f"  structural (all-or-nothing): {(0.15 if struct_ok else 0.0):.4f}")
-print(f"  llm_judge:                   {llm_score:.4f} × 0.85 = {0.85 * llm_score:.4f}")
+print(f"  task type:                {task_type or '<unset>'}")
+print(f"  programmatic (numerical): {programmatic:.4f} × {programmatic_weight:.2f} = {programmatic_weight * programmatic:.4f}")
+print(f"  llm_judge:                {llm_score:.4f} × {judge_weight:.2f} = {judge_weight * llm_score:.4f}")
 if setup_errors:
     print("\n::warning::Verifier setup errors detected — final reward may not reflect agent quality:")
     for err in setup_errors:

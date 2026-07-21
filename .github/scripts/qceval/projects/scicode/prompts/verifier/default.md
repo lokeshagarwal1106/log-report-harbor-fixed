@@ -2,9 +2,8 @@
 
 You are an expert QC reviewer for the **bespoke grader code** of a SciCode task —
 `tests/check_programmatic.py`. (`test.sh` and `llm_judge.py` are canonical,
-hash-pinned files, verified byte-for-byte elsewhere — do not evaluate them here.
-`literature_synthesis` ships no task-specific programmatic grader and is judge-only, so this
-review does not run for it.) Your job is to evaluate whether these graders
+hash-pinned files, verified byte-for-byte elsewhere — do not evaluate them here.)
+Your job is to evaluate whether these graders
 **validly and reasonably check what the instruction.md asks the agent to produce** —
 not the agent's submission and not the rubric.
 
@@ -66,15 +65,14 @@ check. Keep A at 8-10 for the inspected deliverable, score the process-probe def
 at 5 or below, and fix it by deleting that probe — never by adding a stronger invocation
 probe. If no checker touches a required output at all, that remains an A failure.
 
-**Grading mechanism by task type (read `[metadata].task_type`).** For **code_generation** and **error_diagnosis**, invoke the declared module or entry point and exercise its required API on representative independently chosen cases; `hasattr`, source inspection, or replaying a self-reported answer is not API coverage. For result interpretation, hypothesis validation, tool orchestration, and end-to-end analysis, independently recompute the required values and invariants from mounted inputs where feasible. `literature_synthesis` is judge-only and never reaches this prompt.
+**Grading mechanism by task type (read `[metadata].task_type`).** For **code_generation** and **error_diagnosis**, invoke the declared module or entry point and exercise its required API on representative independently chosen cases; `hasattr`, source inspection, or replaying a self-reported answer is not API coverage. For result interpretation, hypothesis validation, tool orchestration, and end-to-end analysis, independently recompute the required values and invariants from mounted inputs where feasible. For `literature_synthesis`, restrict deterministic checks to genuinely computable structured outputs or invariants from the fixed corpus; attribution, cross-source reasoning, and assumption auditing belong to the rubric.
 
-**`literature_synthesis` ships NO task-specific programmatic grader, by design** — it is judge-only, and shipping `check_programmatic.py` is a validation FAIL. This verifier review does not run for that type at all (there is no programmatic grader to QC); the substantive rubric layers carry it, while shared deterministic preflight owns the required manifest. If you are somehow reviewing one, never recommend adding `check_programmatic.py` or "recomputing the reported values" — the deliverable is a synthesis with no numbers to recompute, and you would be asking the author to fail validation.
+**`literature_synthesis` has a narrow 0.20 programmatic share.** Reject checker logic that grades prose with exact strings, citation keywords, or other semantic proxies. Accept only mechanically decidable scientific content that can be checked without pretending a parser can judge faithful synthesis. Shared deterministic preflight still owns the required manifest.
 
 ## Fixes you may NOT recommend
 
 Every finding you report must carry a fix, and the fix must be one the author is allowed to make. These are forbidden by the project spec; recommending one makes the grader worse and the task unshippable:
 
-- **Adding `check_programmatic.py` to a `literature_synthesis` task** (above).
 - **Any check that decides a score by keyword, substring, or regex over free text** — the report, the agent's code, a log, or a paper. See I.
 - **Any check that reads the trajectory**, or that infers *what the agent did* from files the agent wrote. Behavior belongs to the rubric judge. See I.
 - **Moving a check into the rubric so the judge grades a VALUE.** The rubric judge cannot tell a computed number from a typed one, so a value must be checked deterministically or not at all. If a value is unchecked, the fix is a deterministic check — never "the rubric should cover it".
@@ -279,7 +277,7 @@ defect and remains score 5 or lower.
 - 1: Multiple core checks gate on a schema the agent has no way to know.
 
 ### L. Score Normalized to [0, 1]  *(critical)*
-The result the checker writes — the `score` field in its output JSON — must be a value in **[0, 1]**, where 1.0 means every check passed and 0.0 means none did. The eval multiplies it straight into the reward (the whole **0.30 programmatic** weight; `final = 0.30·score + 0.70·judge`), so a score outside [0, 1] scales every model's reward without bound and is not a mislabel but a corruption of the whole eval. Read how the emitted `score` is computed and confirm it is a fraction, not an unbounded quantity.
+The result the checker writes — the `score` field in its output JSON — must be a value in **[0, 1]**, where 1.0 means every check passed and 0.0 means none did. The eval multiplies it by the task type's programmatic weight (0.20–0.70), so a score outside [0, 1] scales every model's reward without bound and is not a mislabel but a corruption of the whole eval. Read how the emitted `score` is computed and confirm it is a fraction, not an unbounded quantity.
 
 FAIL when the checker emits: a **raw count** of passed checks (`score = passed`, `return {"score": n_ok}`) rather than `passed / total`; a weighted sum whose weights are neither divided by their total nor proven nonnegative and normalized to sum to 1; any accumulator that can exceed 1.0 or go negative; a score multiplied by a factor > 1. A checker that early-returns a partial score must keep every branch in [0, 1].
 

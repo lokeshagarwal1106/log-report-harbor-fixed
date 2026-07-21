@@ -8,11 +8,17 @@ A strong rubric should identify whether the attempt shows the scientific correct
 
 ## Scoring Context
 
-SciCode tasks use a fixed combined score:
+SciCode tasks use a fixed split by task type:
 
-```text
-final_score = 0.30 * programmatic_score + 0.70 * llm_judge_score
-```
+| Task type | Programmatic | Judge |
+| --- | ---: | ---: |
+| Code Generation | 70% | 30% |
+| Error Diagnosis | 65% | 35% |
+| Tool Orchestration | 55% | 45% |
+| End-to-end Analysis | 50% | 50% |
+| Hypothesis Validation | 50% | 50% |
+| Result Interpretation | 45% | 55% |
+| Literature Synthesis | 20% | 80% |
 
 Use the rubric for the LLM-judge portion. Do not re-test exact computable output values, invariants, or executable API behavior already covered by `check_programmatic.py`, unless the criterion tests scientific interpretation, validation behavior, or communication around those values. Do include prompt-required file presence/readability, declared JSON/schema shape, report sections, and figures: those are rubric responsibilities.
 

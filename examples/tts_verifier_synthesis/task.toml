@@ -49,18 +49,11 @@ figures = [
   "method_evidence_matrix.png",
   "scaling_failure_map.png",
 ]
-report_sections = [
-  "Scope",
-  "Methods Across Sources",
-  "Findings",
-  "Disagreements",
-  "Gaps",
-  "Future Work",
-]
+artifact_files = []
 
 [eval_config]
-programmatic_weight = 0.15
-llm_judge_weight = 0.85
+programmatic_weight = 0.20
+llm_judge_weight = 0.80
 judge_model = "claude-sonnet-5"
 rubric_file = "tests/rubric.json"
 
@@ -69,6 +62,7 @@ rubric_file = "tests/rubric.json"
 # the committed value is only this template string, never the secret. Without it
 # the in-container rubric judge (llm_judge.py) has no key and silently scores 0.
 ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "literature_synthesis"
 
 [reference_solution]
 script = "solution/solve.py"

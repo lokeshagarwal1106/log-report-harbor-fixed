@@ -13,8 +13,7 @@ Task layout (spec/ is eliminated; instruction.md and task.toml are authored):
     |                    reads those, and they silently override how the task is
     |                    built, run and scored (see _FORBIDDEN_HARBOR_TABLES).
     +-- README.md        task record (reviewer-facing)
-    +-- tests/           check_programmatic.py (absent for literature_synthesis,
-    |                    which is judge-only), llm_judge.py, judge_config.json,
+    +-- tests/           check_programmatic.py, llm_judge.py, judge_config.json,
     |                    rubric.json, test.sh
     +-- solution/        solve.py, report.md (+design.md for
     |                    hypothesis_validation, *.png rules per type)
@@ -140,7 +139,7 @@ _FORBIDDEN_HARBOR_TABLES: dict[str, str] = {
         "The environment is defined by environment/Dockerfile, and harbor DOES read this "
         "table. [environment].docker_image makes environment/Dockerfile OPTIONAL: the "
         "COPY data/ never runs (the agent gets no inputs at all) and the pip installs never "
-        "run, so llm_judge.py has no `anthropic` and the 0.70-weight judge silently scores "
+        "run, so llm_judge.py has no `anthropic` and the judge silently scores "
         "0. allow_internet flips the offline-grading assumption; mcp_servers injects MCP "
         "servers, which the Tool Orchestration spec forbids because its tools must be "
         "installed locally in the task image; env/cpus/memory_mb/gpus change the run "
@@ -169,8 +168,8 @@ _FORBIDDEN_HARBOR_TABLES: dict[str, str] = {
         "[[steps]] makes this a MULTI-STEP harbor task: each step gets its own agent phase, "
         "its own verifier and its own min_reward, and the trial reward is derived across "
         "them (multi_step_reward_strategy). A SciCode task is single-step by contract — one "
-        "agent rollout, one test.sh, one reward.txt scored 0.30*programmatic + 0.70*judge. "
-        "Adding steps replaces that grading model wholesale. Remove them."
+        "agent rollout, one test.sh, one reward.txt scored with the fixed programmatic/judge "
+        "split for its task type. Adding steps replaces that grading model wholesale. Remove them."
     ),
 }
 
@@ -231,6 +230,7 @@ def approved_task_toml_keys() -> set[str]:
         "eval_config", "eval_config.programmatic_weight", "eval_config.llm_judge_weight",
         "eval_config.judge_model", "eval_config.rubric_file",
         "verifier", "verifier.env", "verifier.env.ANTHROPIC_API_KEY",
+        "verifier.env.SCICODE_TASK_TYPE",
         "reference_solution", "reference_solution.script",
         "reference_solution.golden_answer_json", "reference_solution.figures",
     }
@@ -284,6 +284,8 @@ def template_placeholder_tokens() -> frozenset[str]:
 @dataclass(frozen=True)
 class TypeSpec:
     data_dir: str
+    programmatic_weight: float
+    llm_judge_weight: float
     hidden_cases: bool = False
     broken_project: bool = False
     design_md: bool = False
@@ -296,19 +298,34 @@ class TypeSpec:
 # Figure ranges follow the task-type contracts. The maxima are advisory because an author may
 # document why an additional figure carries distinct scientific evidence.
 TYPE_SPECS: dict[str, TypeSpec] = {
-    "code_generation": TypeSpec(data_dir="optional", hidden_cases=True),
-    "end_to_end": TypeSpec(data_dir="required", png_max=2),
+    "code_generation": TypeSpec(
+        data_dir="optional", programmatic_weight=0.70, llm_judge_weight=0.30,
+        hidden_cases=True,
+    ),
+    "end_to_end": TypeSpec(
+        data_dir="required", programmatic_weight=0.50, llm_judge_weight=0.50,
+        png_max=2,
+    ),
     "error_diagnosis": TypeSpec(
-        data_dir="required", hidden_cases=True, broken_project=True
+        data_dir="required", programmatic_weight=0.65, llm_judge_weight=0.35,
+        hidden_cases=True, broken_project=True,
     ),
     "hypothesis_validation": TypeSpec(
-        data_dir="required", design_md=True, png_min=1, png_max=3,
+        data_dir="required", programmatic_weight=0.50, llm_judge_weight=0.50,
+        design_md=True, png_min=1, png_max=3,
     ),
     "literature_synthesis": TypeSpec(
-        data_dir="required", png_min=1, png_max=3, rubric_min=20, rubric_max=30,
+        data_dir="required", programmatic_weight=0.20, llm_judge_weight=0.80,
+        png_min=1, png_max=3, rubric_min=20, rubric_max=30,
     ),
-    "result_interpretation": TypeSpec(data_dir="required", png_max=3),
-    "tool_orchestration": TypeSpec(data_dir="required", png_max=3),
+    "result_interpretation": TypeSpec(
+        data_dir="required", programmatic_weight=0.45, llm_judge_weight=0.55,
+        png_max=3,
+    ),
+    "tool_orchestration": TypeSpec(
+        data_dir="required", programmatic_weight=0.55, llm_judge_weight=0.45,
+        png_max=3,
+    ),
 }
 
 ALWAYS_REQUIRED: tuple[str, ...] = (
@@ -700,14 +717,22 @@ def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], 
     ev = toml_data.get("eval_config")
     if isinstance(ev, dict):
         pw, jw = ev.get("programmatic_weight"), ev.get("llm_judge_weight")
-        want = (0.0, 1.0) if task_type == "literature_synthesis" else (0.30, 0.70)
-        if (pw, jw) == want:
+        spec = TYPE_SPECS.get(task_type) if task_type is not None else None
+        want = (
+            (spec.programmatic_weight, spec.llm_judge_weight)
+            if spec is not None else None
+        )
+        if want is not None and (pw, jw) == want:
             report.passed("task.toml", f"[eval_config] weights {pw}/{jw} match {task_type}")
         else:
             report.fail(
                 "task.toml",
                 f"[eval_config] programmatic_weight/llm_judge_weight are {pw}/{jw} but should be "
-                f"{want[0]}/{want[1]} for {task_type}; set them to match the task type",
+                + (
+                    f"{want[0]}/{want[1]} for {task_type}; set them to match the task type"
+                    if want is not None else
+                    f"a known fixed pair; task type {task_type!r} is not recognized"
+                ),
             )
         if ev.get("rubric_file") != "tests/rubric.json":
             report.fail("task.toml", "[eval_config] rubric_file must be 'tests/rubric.json'; "
@@ -729,7 +754,7 @@ def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], 
     # Harbor injects env into the VERIFIER container only via [verifier.env]
     # (values are ${VAR} templates resolved from the host at verify time, so no
     # secret is ever committed). Without this, llm_judge.py runs keyless in
-    # harbor evals and silently zeroes the 0.7-weight judge component.
+    # harbor evals and silently zeroes the judge component.
     want_key = "${ANTHROPIC_API_KEY}"
     ver_env = (toml_data.get("verifier") or {}).get("env") or {}
     if ver_env.get("ANTHROPIC_API_KEY") == want_key:
@@ -741,6 +766,24 @@ def check_task_toml_schema(toml_data: dict[str, Any], task_type: Optional[str], 
             "(a template harbor resolves from the host at verify time). Without it the "
             "rubric judge (llm_judge.py) has no key in harbor's verifier container and "
             "silently scores 0.",
+        )
+
+    raw_verifier_task_type = ver_env.get("SCICODE_TASK_TYPE")
+    verifier_task_type = (
+        normalize_type(raw_verifier_task_type)
+        if isinstance(raw_verifier_task_type, str) else None
+    )
+    if task_type is not None and verifier_task_type == task_type:
+        report.passed(
+            "task.toml",
+            "[verifier.env] SCICODE_TASK_TYPE matches [metadata].task_type",
+        )
+    else:
+        report.fail(
+            "task.toml",
+            "[verifier.env] SCICODE_TASK_TYPE must name the same recognized task type as "
+            "[metadata].task_type so canonical tests/test.sh selects the correct grading split; "
+            f"got {raw_verifier_task_type!r}",
         )
 
 
@@ -854,37 +897,18 @@ def check_hidden_cases(task_dir: Path, task_type: str, report: Report) -> None:
 
 
 def check_required_files(task_dir: Path, spec: TypeSpec, task_type: str, report: Report) -> None:
-    # There is one deterministic grader concept, check_programmatic.py:
-    #   - every type but literature_synthesis ships it as the whole 0.30 programmatic score;
-    #   - literature_synthesis ships NO deterministic grader (no numbers to recompute), so it
-    #     is judge-only and shipping check_programmatic.py is a FAIL.
+    # Every task type ships one deterministic grader, check_programmatic.py, as its
+    # complete programmatic component. The component's task-level share is fixed by
+    # TYPE_SPECS; the checker itself always emits a normalized score in [0, 1].
     # check_structural.py is retired for every type: the canonical judge's deterministic
     # preflight owns required-result presence, readability, and basic format validation.
     # check_tests_allowlist() rejects it (and every other undeclared verifier-side file)
     # rather than letting dead code influence a later QC layer.
-    lit_synth = task_type == "literature_synthesis"
-    required = [
-        rel for rel in ALWAYS_REQUIRED
-        if not (lit_synth and rel == "tests/check_programmatic.py")
-    ]
-    for rel in required:
+    for rel in ALWAYS_REQUIRED:
         if (task_dir / rel).is_file():
             report.passed("files", f"{rel} exists")
         else:
             report.fail("files", f"{rel} is missing (required for all types); create {rel}")
-
-    if lit_synth:
-        cp = task_dir / "tests" / "check_programmatic.py"
-        if cp.is_file():
-            report.fail(
-                "files",
-                "literature_synthesis must not ship a check_programmatic.py; it is judge-only "
-                "(no deterministic grader). Remove tests/check_programmatic.py.",
-            )
-        else:
-            report.passed(
-                "files", "tests/check_programmatic.py absent (correct for literature_synthesis)"
-            )
 
     if spec.hidden_cases:
         check_hidden_cases(task_dir, task_type, report)
@@ -945,9 +969,7 @@ def check_tests_allowlist(task_dir: Path, task_type: str, report: Report) -> Non
     tests_dir = task_dir / "tests"
     if not tests_dir.is_dir():
         return  # required-file checks already report the missing directory contents
-    allowed = set(COMMON_TEST_FILES)
-    if task_type != "literature_synthesis":
-        allowed.add("check_programmatic.py")
+    allowed = set(COMMON_TEST_FILES) | {"check_programmatic.py"}
     entries = [
         entry for entry in tests_dir.iterdir()
         if not _is_ignored_managed_path(entry, tests_dir)
@@ -2949,16 +2971,12 @@ EXPECTED_LLM_JUDGE_SHA256 = (
 # into every task, and refresh the corresponding hash below.
 #
 #   solve.sh                       -> templates/_common/solution/solve.sh
-#   test.sh (default)              -> templates/_common/tests/test.sh
-#   test.sh (literature_synthesis) -> templates/literature-synthesis/tests/test.sh
+#   test.sh                        -> templates/_common/tests/test.sh
 EXPECTED_SOLVESH_SHA256 = (
     "ebdc26eb0bf92817589400c56fe5286c44cba27ff5b5ce009d8c54413b9b6230"
 )
 EXPECTED_TESTSH_SHA256_DEFAULT = (
-    "cb72b2b483d13e978c33416e5fc50e6df55d4ae0fc1002c31636f9529a5d4a0a"
-)
-EXPECTED_TESTSH_SHA256_LITSYNTH = (
-    "d7b5bc3849dc72b5fb2d353bc420354c8695f0fe3adffdf18707c0df64bea023"
+    "76363c3962d88b6ec0c973dd921404ea6710bedc2c60833b1541bf24807cb7ca"
 )
 
 
@@ -2979,24 +2997,18 @@ def check_solvesh_unmodified(task_dir: Path, report: Report) -> None:
 
 
 def check_testsh_unmodified(task_dir: Path, task_type: Optional[str], report: Report) -> None:
-    """tests/test.sh must be byte-for-byte the canonical version for its task type."""
+    """tests/test.sh must be byte-for-byte the canonical version."""
     path = task_dir / "tests" / "test.sh"
     if not path.is_file():
         return  # absence is handled by the required-files check
-    if task_type == "literature_synthesis":
-        expected = EXPECTED_TESTSH_SHA256_LITSYNTH
-        template = "templates/literature-synthesis/tests/test.sh"
-    else:
-        expected = EXPECTED_TESTSH_SHA256_DEFAULT
-        template = "templates/_common/tests/test.sh"
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest == expected:
+    if digest == EXPECTED_TESTSH_SHA256_DEFAULT:
         report.passed("test.sh", "tests/test.sh matches the canonical version")
     else:
         report.fail(
             "test.sh",
             "tests/test.sh does not match the canonical version; restore it from the "
-            f"skill template at {template}.",
+            "skill template at templates/_common/tests/test.sh.",
         )
 
 
