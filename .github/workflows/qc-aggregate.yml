@@ -391,11 +391,106 @@ jobs:
             -f description="$STATUS_DESC" \
             -f target_url="${{ github.event.workflow_run.html_url }}" > /dev/null
           echo "status_published=true" >> "$GITHUB_OUTPUT"
+          echo "gate=$GATE" >> "$GITHUB_OUTPUT"
+          echo "status_state=$STATUS_STATE" >> "$GITHUB_OUTPUT"
           echo "published QC Aggregate=$STATUS_STATE on $HEAD_SHA"
           if [ "$GATE" = "REJECT" ] || [ "$GATE" = "ERROR" ]; then
             echo "::error::aggregate QC found blocking issues ($GATE)"
             exit 1
           fi
+
+      # Post the aggregate verdict back to the Studio task's `qc_gate` custom field so a Studio
+      # flow-edge validation can gate the "Request Review" transition on QC actually passing.
+      # Scoped to the Sci Agent world/campaign — literals are intentional and this workflow
+      # only processes Sci Agent tasks. Non-fatal: any Studio API error is a warning; QC PR
+      # review is never blocked by this step being unable to reach Studio.
+      #
+      # Only writes on TERMINAL verdicts — when the aggregate is still `pending` (Auto QC done
+      # but Eval Baseline hasn't reported yet), we skip. Otherwise a passing Auto QC would flip
+      # qc_gate="passed" and open the Studio gate before evals even ran; a second write from the
+      # eval-triggered aggregate run would arrive later, but the writer already had a window to
+      # submit. The eval-triggered aggregate run is the one that has status_state=success/failure
+      # and does the actual write.
+      - name: Update Studio task qc_gate custom field
+        if: (success() || failure()) && steps.head.outputs.fresh == 'true' && steps.publish.outputs.status_published == 'true' && steps.publish.outputs.status_state != 'pending'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ needs.resolve.outputs.number }}
+          BRANCH: ${{ needs.resolve.outputs.branch }}
+          GATE: ${{ steps.publish.outputs.gate }}
+          RLS_API_KEY: ${{ secrets.RLS_API_KEY }}
+          STUDIO_API: https://api.studio.mercor.com
+          WORLD_ID: world_307adc7d20f04e9491639a7bdd339faf
+          CAMPAIGN_ID: camp_e11400a3f7f04e70b726303013a6000e
+          COMPANY_ID: comp_2fa4115109d741cd94a3c409ed89e61f
+        continue-on-error: true
+        run: |
+          set +e
+          if [ -z "$RLS_API_KEY" ]; then
+            echo "::warning::RLS_API_KEY not set — skipping Studio task update"
+            exit 0
+          fi
+          HEAD_REPO=$(gh api "repos/$REPO/pulls/$PR" --jq '.head.repo.full_name' 2>/dev/null)
+          if [ -z "$HEAD_REPO" ] || [ -z "$BRANCH" ]; then
+            echo "::warning::missing PR head repo or branch — skipping Studio update"
+            exit 0
+          fi
+
+          case "$GATE" in
+            APPROVE|NEEDS_REVIEW) QC_GATE_VALUE="passed" ;;
+            REJECT|ERROR)         QC_GATE_VALUE="" ;;
+            *) echo "::warning::unknown GATE=$GATE — skipping"; exit 0 ;;
+          esac
+
+          # SQL-escape untrusted inputs (double any single quotes), then wrap in single quotes.
+          # jq then JSON-escapes the full query string for the request body.
+          ESC_WID=$(printf '%s' "$WORLD_ID" | sed "s/'/''/g")
+          ESC_REPO=$(printf '%s' "$HEAD_REPO" | sed "s/'/''/g")
+          ESC_BRANCH=$(printf '%s' "$BRANCH" | sed "s/'/''/g")
+          SQL="select task_id from tasks where world_id = '${ESC_WID}' and custom_fields->>'gh_repo' = '${ESC_REPO}' and custom_fields->>'gh_branch' = '${ESC_BRANCH}' limit 2"
+          Q=$(jq -nc --arg q "$SQL" '{query: $q}')
+
+          TASK_RESP=$(curl -sS -X POST \
+            -H "Authorization: Bearer $RLS_API_KEY" \
+            -H "X-Campaign-Id: $CAMPAIGN_ID" \
+            -H "X-Company-Id: $COMPANY_ID" \
+            -H "Content-Type: application/json" \
+            -d "$Q" \
+            "$STUDIO_API/querier/task-ids" -w "\n%{http_code}")
+          HTTP=$(echo "$TASK_RESP" | tail -n1)
+          BODY=$(echo "$TASK_RESP" | sed '$d')
+          if [ "$HTTP" != "200" ]; then
+            echo "::warning::Studio querier returned HTTP $HTTP; body: $BODY"
+            exit 0
+          fi
+          TASK_IDS=$(echo "$BODY" | jq -r '.task_ids[]?' 2>/dev/null)
+          COUNT=$(echo "$TASK_IDS" | sed '/^$/d' | wc -l | tr -d ' ')
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::warning::no Studio task found for repo=$HEAD_REPO branch=$BRANCH — skipping"
+            exit 0
+          fi
+          if [ "$COUNT" -gt 1 ]; then
+            echo "::warning::multiple ($COUNT) Studio tasks match repo=$HEAD_REPO branch=$BRANCH — refusing to update"
+            exit 0
+          fi
+          TASK_ID=$(echo "$TASK_IDS" | head -1)
+
+          PATCH_BODY=$(jq -nc --arg v "$QC_GATE_VALUE" '{custom_fields: {qc_gate: $v}}')
+          UPDATE_RESP=$(curl -sS -X PATCH \
+            -H "Authorization: Bearer $RLS_API_KEY" \
+            -H "X-Campaign-Id: $CAMPAIGN_ID" \
+            -H "X-Company-Id: $COMPANY_ID" \
+            -H "Content-Type: application/json" \
+            -d "$PATCH_BODY" \
+            "$STUDIO_API/tasks/$TASK_ID" -w "\n%{http_code}")
+          UHTTP=$(echo "$UPDATE_RESP" | tail -n1)
+          if [ "$UHTTP" != "200" ]; then
+            UBODY=$(echo "$UPDATE_RESP" | sed '$d')
+            echo "::warning::Studio task PATCH returned HTTP $UHTTP; body: $UBODY"
+            exit 0
+          fi
+          echo "Updated Studio task $TASK_ID: qc_gate=\"$QC_GATE_VALUE\" (verdict=$GATE)"
 
       - name: Fail the PR-head status if aggregation crashed
         if: failure() && steps.publish.outputs.status_published != 'true' && steps.stale.outputs.status_published != 'true'
