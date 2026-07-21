@@ -53,11 +53,17 @@ CONFIG_FILE = Path(__file__).resolve().parent / "judge_config.json"
 # Fixed judge model + token budget (engine mechanics, not per-task config).
 # RESERVE_TOKENS covers the judge's output + prompt scaffolding (figures aren't
 # counted). CHARS_PER_TOKEN under-counts on purpose so char caps stay in-window.
+# MAX_OUTPUT_TOKENS must absorb the model's internal deliberation plus a full
+# per-criterion verdict array: at 16_384 the judge hit stop_reason=max_tokens on
+# 20-30-criterion rubrics exactly when a submission failed many criteria (long
+# explanations), discarding the strongest-discrimination runs as verifier
+# failures. Set to the model's output ceiling so the cap can never be the
+# reason a graded run is discarded.
 JUDGE_MODEL = "claude-sonnet-5"
 MAX_CONTEXT_TOKENS = 1_000_000
-RESERVE_TOKENS = 32_000
+RESERVE_TOKENS = 144_000
 CHARS_PER_TOKEN = 3
-MAX_OUTPUT_TOKENS = 16_384
+MAX_OUTPUT_TOKENS = 128_000
 # A malformed verdict list (duplicate/missing id, a truncation) is usually a
 # one-off LLM formatting hiccup — a fresh call returns a clean per-criterion
 # list. Re-ask this many extra times before failing closed. The parser stays
