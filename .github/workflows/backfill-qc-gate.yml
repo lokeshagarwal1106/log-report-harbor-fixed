@@ -36,6 +36,10 @@ jobs:
                   app-id: ${{ secrets.GH_APP_ID }}
                   private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
                   owner: mercor-code-envs
+                  # Explicitly downscope: we only need to read commit statuses
+                  # across env repos to look up "QC Aggregate" verdict.
+                  permission-statuses: read
+                  permission-metadata: read
 
             - name: Checkout repository
               uses: actions/checkout@v4
