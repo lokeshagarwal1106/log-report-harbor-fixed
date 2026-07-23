@@ -1,0 +1,57 @@
+name: Backfill Sci Agent QC Gate
+
+# Manually-triggered backfill for the Sci Agent world (world_307adc7d...).
+# Scans Studio for tasks whose qc_gate is unset, checks each task's PR head
+# for a `QC Aggregate = success` status on GitHub, and PATCHes qc_gate="passed"
+# for the ones that already passed. Non-destructive by default; requires the
+# `dry_run` input to be explicitly toggled off to write.
+
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+on:
+    workflow_dispatch:
+        inputs:
+            dry_run:
+                description: "Dry-run (no writes to Studio)"
+                type: boolean
+                default: true
+
+permissions:
+    contents: read
+
+jobs:
+    backfill:
+        # HARD GATE: only run in the template repo. Prevents accidental fleet-wide
+        # execution if this file ever propagates to expert forks via sync-forks.
+        if: github.event.repository.name == 'scicode-template'
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Generate GitHub App token
+              id: app-token
+              uses: actions/create-github-app-token@v1
+              with:
+                  app-id: ${{ secrets.GH_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+                  owner: mercor-code-envs
+
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Set up Python
+              uses: actions/setup-python@v5
+              with:
+                  python-version: "3.12"
+
+            - name: Install dependencies
+              run: pip install requests==2.32.3
+
+            - name: Backfill qc_gate
+              env:
+                  RLS_API_KEY: ${{ secrets.RLS_API_KEY }}
+                  GH_PAT: ${{ steps.app-token.outputs.token }}
+                  DRY_RUN: ${{ inputs.dry_run }}
+                  PYTHONUNBUFFERED: "1"
+              run: python .github/scripts/backfill_qc_gate.py
