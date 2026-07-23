@@ -1,0 +1,45 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI09-TO-2026-02"
+domain = "SCI-09"
+domain_name = "Physics Expansion"
+tags = ["TOOL-03", "TOOL-05", "COG-04", "DATA-03", "INT-02", "TSK-07"]
+task_type = "tool_orchestration"
+
+[task]
+name = "sciagent/physics-expansion-tool-orchestration-02"
+description = "Orchestrate atomistic relaxation, periodic local-order analysis, topology, and model fitting to locate a finite-size orientational crossover."
+
+[input_data]
+description = "A seven-state periodic binary Lennard-Jones crystal sequence and a complete crossover protocol."
+data_path = "/home/agent/data/"
+files = [
+  { name = "snapshots.json", size_mb = 0.11, format = "JSON", description = "Periodic particle states with types, coordinates, and control parameters." },
+  { name = "protocol.json", size_mb = 0.01, format = "JSON", description = "Interaction, relaxation, local-order, fitting, and selection parameters." },
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Claim-source provenance URL." },
+]
+
+[expected_output]
+description = "A rerunnable scientific pipeline, auditable stage handoffs, crossover decision, and bounded interpretation."
+
+[expected_output.schema]
+answer_json_keys = ["transition_state_id", "transition_control_parameter", "aicc_gap_power_minus_exponential", "largest_defect_component_fraction", "dominant_winding_axis"]
+code_files = ["code/pipeline.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.55
+llm_judge_weight = 0.45
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "tool_orchestration"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

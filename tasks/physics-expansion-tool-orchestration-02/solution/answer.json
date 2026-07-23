@@ -1,0 +1,7 @@
+{
+  "transition_state_id": 5,
+  "transition_control_parameter": 0.1,
+  "aicc_gap_power_minus_exponential": -19.94963377,
+  "largest_defect_component_fraction": 0.125,
+  "dominant_winding_axis": "x"
+}

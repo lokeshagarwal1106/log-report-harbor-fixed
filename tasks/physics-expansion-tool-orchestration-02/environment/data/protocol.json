@@ -1,0 +1,47 @@
+{
+  "pair_style": {
+    "name": "lj/cut",
+    "cutoff": 2.5
+  },
+  "pair_coefficients": {
+    "1-1": {
+      "epsilon": 1,
+      "sigma": 1
+    },
+    "1-2": {
+      "epsilon": 1.2,
+      "sigma": 0.92
+    },
+    "2-2": {
+      "epsilon": 0.8,
+      "sigma": 1.08
+    }
+  },
+  "masses": {
+    "1": 1,
+    "2": 1.35
+  },
+  "minimization": {
+    "style": "fire",
+    "restraint_stiffness": 80,
+    "energy_tolerance": 1e-10,
+    "force_tolerance": 1e-10,
+    "max_iterations": 2500,
+    "max_evaluations": 25000
+  },
+  "local_order": {
+    "neighbors": 6,
+    "defect_magnitude_threshold": 0.985,
+    "radial_bins": 18,
+    "minimum_fit_bins": 7
+  },
+  "model_selection": {
+    "delta_aicc_required": -20,
+    "minimum_defect_component_fraction": 0.025,
+    "require_periodic_winding": true
+  },
+  "perturbation_contract": {
+    "control_parameter_may_be_shifted": true,
+    "positions_may_receive_periodic_displacements_up_to": 0.012
+  }
+}

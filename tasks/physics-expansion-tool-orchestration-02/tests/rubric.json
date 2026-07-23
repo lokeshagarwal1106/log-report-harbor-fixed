@@ -1,0 +1,124 @@
+{
+  "rubrics": [
+  {
+    "id": 1,
+    "category": "Scientific Correctness",
+    "weight": 5,
+    "criterion": "Explains why the reported state is a finite-size orientational crossover diagnostic rather than proof of a thermodynamic phase transition.",
+    "description": "The report must distinguish the fixture-level decision from a bulk critical point and connect that limitation to finite box size or absent finite-size scaling.",
+    "grader_inputs": ["report.md"]
+  },
+  {
+    "id": 2,
+    "category": "Scientific Correctness",
+    "weight": 4,
+    "criterion": "Explains why all three selection gates must be satisfied jointly.",
+    "description": "The discussion must give distinct scientific roles to correlation-model competition, component extent, and periodic winding.",
+    "grader_inputs": ["report.md", "intermediate/local_order.csv", "intermediate/correlation_fits.csv"]
+  },
+  {
+    "id": 3,
+    "category": "Scientific Correctness",
+    "weight": 4,
+    "criterion": "Interprets the sign and threshold crossing of power-minus-exponential AICc without claiming that the exponential model wins when the gap is negative.",
+    "description": "A negative difference favors the power model; crossing the supplied negative boundary only makes the exponential alternative comparatively less disfavored.",
+    "grader_inputs": ["report.md", "intermediate/correlation_fits.csv"]
+  },
+  {
+    "id": 4,
+    "category": "Scientific Correctness",
+    "weight": 4,
+    "criterion": "Uses the preceding protocol state as the immediate scientific control for the first-passage decision.",
+    "description": "The report must identify which relevant gate was not yet met before the selected state rather than merely repeat the selected row.",
+    "grader_inputs": ["report.md", "intermediate/local_order.csv", "intermediate/correlation_fits.csv"]
+  },
+  {
+    "id": 5,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "Explains why energy or shear stress alone cannot establish the requested crossover.",
+    "description": "Energetic or mechanical trends may support context but do not replace orientational and topological evidence.",
+    "grader_inputs": ["report.md", "intermediate/lammps_observables.csv"]
+  },
+  {
+    "id": 6,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "Explains the physical meaning of the sixfold complex bond-order field for the triangular crystal.",
+    "description": "The explanation must relate phase-sensitive local orientational coherence to sixfold coordination.",
+    "grader_inputs": ["report.md", "intermediate/selected_state_particles.csv"]
+  },
+  {
+    "id": 7,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "Explains why the defect definition combines Voronoi coordination and hexatic magnitude.",
+    "description": "The two tests must be interpreted as complementary structural and orientational indicators.",
+    "grader_inputs": ["report.md", "intermediate/selected_state_particles.csv"]
+  },
+  {
+    "id": 8,
+    "category": "Scientific Correctness",
+    "weight": 4,
+    "criterion": "Distinguishes a periodic winding cycle from a component that merely crosses a displayed box boundary.",
+    "description": "The interpretation must refer to nonzero lifted cycle displacement or an equivalent periodic-topology argument.",
+    "grader_inputs": ["report.md", "code/pipeline.py"]
+  },
+  {
+    "id": 9,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "Explains why a large but contractible defect cluster is insufficient.",
+    "description": "The report must connect winding to system-spanning topology rather than cluster size alone.",
+    "grader_inputs": ["report.md", "intermediate/local_order.csv"]
+  },
+  {
+    "id": 10,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "Interprets the fitted power-law and exponential forms as competing finite-system descriptions.",
+    "description": "The report must avoid treating either fit as a universal law beyond the sampled radial range.",
+    "grader_inputs": ["report.md", "intermediate/correlation_fits.csv"]
+  },
+  {
+    "id": 11,
+    "category": "Execution & Validation",
+    "weight": 4,
+    "criterion": "Documents the load-bearing LAMMPS-to-freud coordinate and identifier handoff.",
+    "description": "The report and code must show that relaxed coordinates, periodic box geometry, and stable particle IDs reach local-order analysis.",
+    "grader_inputs": ["report.md", "code/pipeline.py", "intermediate/selected_state_particles.csv"]
+  },
+  {
+    "id": 12,
+    "category": "Execution & Validation",
+    "weight": 4,
+    "criterion": "Documents the load-bearing freud-to-NetworkX adjacency and periodic-offset handoff.",
+    "description": "The workflow must retain enough periodic edge information for lifted-cycle winding analysis.",
+    "grader_inputs": ["report.md", "code/pipeline.py"]
+  },
+  {
+    "id": 13,
+    "category": "Execution & Validation",
+    "weight": 3,
+    "criterion": "Documents the load-bearing freud-to-SciPy complex-order handoff.",
+    "description": "Radial correlation fitting must use the computed complex hexatic values and relaxed periodic separations.",
+    "grader_inputs": ["report.md", "code/pipeline.py"]
+  },
+  {
+    "id": 14,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "States the limitations of the restrained static relaxation protocol.",
+    "description": "The report must not equate a restrained minimized sequence with unconstrained equilibrium dynamics or kinetics.",
+    "grader_inputs": ["report.md", "intermediate/lammps_observables.csv"]
+  },
+  {
+    "id": 15,
+    "category": "Scientific Correctness",
+    "weight": 3,
+    "criterion": "States a concrete uncertainty or sensitivity not resolved by the fixture.",
+    "description": "Acceptable examples include box-size effects, radial-bin sensitivity, restraint strength, interaction-parameter uncertainty, or absence of ensemble sampling.",
+    "grader_inputs": ["report.md"]
+  }
+  ]
+}

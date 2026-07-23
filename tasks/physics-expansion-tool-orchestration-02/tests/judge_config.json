@@ -1,0 +1,15 @@
+{
+  "task_context": "You are evaluating a condensed-matter Tool Orchestration workflow that locates a finite-size orientational crossover in a periodic binary Lennard-Jones crystal. Exact numerical correctness belongs to the programmatic checker; judge the scientific reasoning, interpretation, and evidenced handoffs.",
+  "text_deliverables": [
+    {"label": "scientific report", "tag": "agent_report", "path": "report.md"},
+    {"label": "pipeline code", "tag": "agent_code", "code_dir": "code", "required_files": ["pipeline.py"], "max_files": 2},
+    {"label": "answer", "tag": "agent_answer", "path": "answer.json"},
+    {"label": "LAMMPS handoff", "tag": "agent_lammps", "path": "intermediate/lammps_observables.csv"},
+    {"label": "local-order handoff", "tag": "agent_order", "path": "intermediate/local_order.csv"},
+    {"label": "fit handoff", "tag": "agent_fits", "path": "intermediate/correlation_fits.csv"},
+    {"label": "selected-particle handoff", "tag": "agent_particles", "path": "intermediate/selected_state_particles.csv"},
+    {"label": "trajectory excerpt", "tag": "agent_trajectory", "path": "/logs/agent/trajectory.json", "optional": true}
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}
