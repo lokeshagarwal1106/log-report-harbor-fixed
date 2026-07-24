@@ -331,6 +331,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_ANTHROPIC_API_KEY }}
           OPENAI_API_KEY: ${{ env.LLM_KEYS_CODE_ENVS_OPENAI_API_KEY }}
+          QCEVAL_GOLDEN_ARTIFACT_DIR: ${{ runner.temp }}/golden-verifier-artifacts
         run: |
           poetry run python -m qceval run --project scicode \
             --task "${{ github.workspace }}/${{ needs.detect-task.outputs.task }}" \
@@ -338,6 +339,13 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: qceval-docker, path: /tmp/docker.json }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-verifier-artifacts
+          path: ${{ runner.temp }}/golden-verifier-artifacts
+          retention-days: 7
+          if-no-files-found: ignore
 
   report:
     needs: [pr-context, detect-task, static, llm, docker]
