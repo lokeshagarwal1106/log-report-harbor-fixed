@@ -96,6 +96,104 @@ class ProgrammaticComponentContractTests(unittest.TestCase):
         self.assertIn("missing components.programmatic.score", result.detail)
 
 
+class GoldenVerifierArtifactTests(unittest.TestCase):
+    def test_preserves_only_component_results_and_logs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "tests/test.sh").write_text("# test\n", encoding="utf-8")
+            (root / "solution").mkdir()
+            artifacts = root / "artifacts"
+            programmatic = b'{"score": 1.0, "n_fail": 0}\n'
+            programmatic_trace = b'{"score": 1.0, "n_fail": 0}\n'
+            judge = b'{"score_fraction": 1.0, "scores": {}}\n'
+            judge_trace = b'{"score_fraction": 1.0, "scores": {}}\n'
+
+            def docker_run(_tag, _command, *, mounts, env):
+                del env
+                mounted = {}
+                for mount in mounts:
+                    host, container, _mode = mount.rsplit(":", 2)
+                    mounted[container] = Path(host)
+                eval_dir = mounted["/tmp/eval"]
+                logs_dir = mounted["/logs/verifier"]
+                (eval_dir / "programmatic.json").write_bytes(programmatic)
+                (eval_dir / "llm_judge.json").write_bytes(judge)
+                (logs_dir / "check_programmatic.log").write_bytes(programmatic_trace)
+                (logs_dir / "llm_judge.log").write_bytes(judge_trace)
+                (logs_dir / "reward.txt").write_text("1.0\n", encoding="utf-8")
+                (logs_dir / "reward_details.json").write_text(
+                    json.dumps({
+                        "components": {
+                            "programmatic": {"score": 1.0},
+                            "llm_judge": {"score": 1.0},
+                        },
+                        "programmatic_details": {"score": 1.0, "n_fail": 0},
+                    }),
+                    encoding="utf-8",
+                )
+                return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+            ctx = SimpleNamespace(
+                manifest=SimpleNamespace(
+                    mount_paths={},
+                    canonical_test_sh=None,
+                ),
+                docker=SimpleNamespace(run=docker_run),
+            )
+            reward, details = execution._run_verifier(
+                ctx,
+                "task-image",
+                TaskBundle(root),
+                root / "solution",
+                artifact_dir=artifacts,
+            )
+
+            self.assertEqual(1.0, reward)
+            self.assertEqual(1.0, details["components"]["programmatic"]["score"])
+            self.assertEqual(
+                {
+                    "programmatic.json",
+                    "check_programmatic.log",
+                    "llm_judge.json",
+                    "llm_judge.log",
+                },
+                {path.name for path in artifacts.iterdir()},
+            )
+            self.assertEqual(programmatic, (artifacts / "programmatic.json").read_bytes())
+            self.assertEqual(
+                programmatic_trace,
+                (artifacts / "check_programmatic.log").read_bytes(),
+            )
+            self.assertEqual(judge, (artifacts / "llm_judge.json").read_bytes())
+            self.assertEqual(judge_trace, (artifacts / "llm_judge.log").read_bytes())
+
+    def test_artifact_copy_ignores_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            eval_dir = root / "eval"
+            logs_dir = root / "logs"
+            artifacts = root / "artifacts"
+            eval_dir.mkdir()
+            logs_dir.mkdir()
+            secret = root / "secret"
+            secret.write_text("do not copy\n", encoding="utf-8")
+            (eval_dir / "programmatic.json").symlink_to(secret)
+            (logs_dir / "check_programmatic.log").write_text(
+                "safe trace\n", encoding="utf-8",
+            )
+
+            execution._preserve_golden_verifier_artifacts(
+                eval_dir, logs_dir, artifacts,
+            )
+
+            self.assertFalse((artifacts / "programmatic.json").exists())
+            self.assertEqual(
+                "safe trace\n",
+                (artifacts / "check_programmatic.log").read_text(encoding="utf-8"),
+            )
+
+
 class ScoringPolicyTests(unittest.TestCase):
     EXPECTED = {
         "code_generation": (0.70, 0.30),
@@ -482,6 +580,51 @@ class OracleComponentAttributionTests(unittest.TestCase):
         self.assertFalse(checks["llm_judge_setup"].passed)
         self.assertEqual("critical", checks["llm_judge_setup"].severity)
         self.assertEqual("REJECT", result.verdict)
+
+    def test_artifact_capture_is_requested_only_for_the_golden_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "solution").mkdir()
+            broken = root / "broken"
+            broken.mkdir()
+            (root / "task.toml").write_text(
+                '[metadata]\ntask_type = "code_generation"\n', encoding="utf-8",
+            )
+            ctx = SimpleNamespace(
+                task=TaskBundle(root),
+                manifest=SimpleNamespace(extra={}),
+                adapter=SimpleNamespace(mutate_solution=lambda _task_dir: broken),
+            )
+            details = {
+                "setup_errors": [],
+                "components": {
+                    "programmatic": {"score": 1.0},
+                    "llm_judge": {"score": 1.0},
+                },
+            }
+            artifact_dir = root / "artifacts"
+            with (
+                mock.patch.dict(
+                    "os.environ",
+                    {
+                        "ANTHROPIC_API_KEY": "test-key",
+                        "QCEVAL_GOLDEN_ARTIFACT_DIR": str(artifact_dir),
+                    },
+                ),
+                mock.patch.object(execution, "_image", return_value="image"),
+                mock.patch.object(
+                    execution, "_run_verifier",
+                    side_effect=[(1.0, details), (0.0, {})],
+                ) as run_verifier,
+            ):
+                result = execution.oracle_bidirectional(ctx)
+
+            self.assertEqual("APPROVE", result.verdict)
+            self.assertEqual(
+                artifact_dir,
+                run_verifier.call_args_list[0].kwargs["artifact_dir"],
+            )
+            self.assertNotIn("artifact_dir", run_verifier.call_args_list[1].kwargs)
 
 
 class GraderRobustnessGoldenTests(unittest.TestCase):

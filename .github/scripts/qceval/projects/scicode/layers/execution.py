@@ -137,8 +137,38 @@ def _verifier_env(task: TaskBundle) -> list[str]:
     return env
 
 
+def _preserve_golden_verifier_artifacts(
+    eval_dir: Path, logs_dir: Path, artifact_dir: Path,
+) -> None:
+    """Keep the golden component results and traces after verifier temp cleanup.
+
+    The task's test.sh writes structured component results inside the disposable
+    container and their stdout/stderr traces into the verifier log mount. Copy only
+    those four component files; general verifier traces remain ephemeral. Artifact
+    retention is diagnostic and must never change the QC verdict.
+    """
+    try:
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    for source, name in (
+        (eval_dir / "programmatic.json", "programmatic.json"),
+        (logs_dir / "check_programmatic.log", "check_programmatic.log"),
+        (eval_dir / "llm_judge.json", "llm_judge.json"),
+        (logs_dir / "llm_judge.log", "llm_judge.log"),
+    ):
+        try:
+            # Do not follow a task-created symlink out of the temporary mount.
+            if source.is_symlink() or not source.is_file():
+                continue
+            (artifact_dir / name).write_bytes(source.read_bytes())
+        except OSError:
+            continue
+
+
 def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
-                  *, results_rw: bool = False) -> tuple[float | None, dict]:
+                  *, results_rw: bool = False,
+                  artifact_dir: Path | None = None) -> tuple[float | None, dict]:
     """Run the task's verifier in the image with prod-equivalent mounts.
     Returns (reward | None, details) where details is the verifier's own
     reward_details.json (setup_errors + component scores), {} if it wrote none."""
@@ -164,6 +194,10 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
             f"{logs}:/logs/verifier:rw",
             f"{results_src.resolve()}:{mp.get('results', '/home/agent/results')}:{'rw' if results_rw else 'ro'}",
         ]
+        eval_dir = tmpd / "eval"
+        if artifact_dir is not None:
+            eval_dir.mkdir()
+            mounts.append(f"{eval_dir}:/tmp/eval:rw")
         data = base / "environment" / "data"
         if data.is_dir():
             mounts.append(f"{data}:{mp.get('data', '/home/agent/data')}:ro")
@@ -171,6 +205,8 @@ def _run_verifier(ctx: Context, tag: str, task: TaskBundle, results_src: Path,
         res = ctx.docker.run(
             tag, f"bash {tests_c}/test.sh", mounts=mounts, env=_verifier_env(task)
         )
+        if artifact_dir is not None:
+            _preserve_golden_verifier_artifacts(eval_dir, logs, artifact_dir)
         # Infra failure must NOT be reported as a science failure. Discarding this result
         # meant a docker timeout / OOM / image-start failure produced reward=None, which
         # the caller rendered as a CRITICAL "golden must pass its own verifier; check your
@@ -357,7 +393,11 @@ def oracle_bidirectional(ctx: Context) -> LayerResult:
     gmin = float(ctx.manifest.extra.get("golden_min_reward", 0.9))
     bmax = float(ctx.manifest.extra.get("broken_max_reward", 0.3))
 
-    golden, gdetails = _run_verifier(ctx, tag, t, t.dir / "solution")
+    artifact_path = (os.environ.get("QCEVAL_GOLDEN_ARTIFACT_DIR") or "").strip()
+    golden, gdetails = _run_verifier(
+        ctx, tag, t, t.dir / "solution",
+        artifact_dir=Path(artifact_path) if artifact_path else None,
+    )
 
     # Validate the deterministic component even when test.sh also reports setup errors.
     # The old early return below hid a missing/malformed programmatic component and called
