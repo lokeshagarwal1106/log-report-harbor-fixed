@@ -1,0 +1,48 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI04-ED-2026-01"
+domain = "SCI-04"
+domain_name = "Materials Science"
+tags = ["COG-03", "COG-04", "TOOL-03", "TOOL-05", "DATA-03", "DATA-06", "INT-01", "INT-02", "TSK-01", "TSK-07"]
+task_type = "error_diagnosis"
+
+[task]
+name = "sciagent/materials-science-error-diagnosis-01"
+description = "Diagnose and minimally repair a silent crystallographic coordinate-convention regression in periodic non-diagonal supercell registration."
+
+[input_data]
+description = "A broken pymatgen-derived crystal matcher with two reproducible chemically ordered supercell failures."
+data_path = "/home/agent/data/"
+files = [
+  { name = "source_url.txt", size_mb = 0.001, format = "text", description = "Upstream pymatgen repository provenance." },
+  { name = "broken_project/crystal_matcher.py", size_mb = 0.052, format = "Python", description = "Broken vendored periodic structure matcher." },
+  { name = "broken_project/case_factory.py", size_mb = 0.004, format = "Python", description = "Public crystallographic case definitions and structure construction." },
+  { name = "broken_project/reproduce.py", size_mb = 0.003, format = "Python", description = "Deterministic public symptom reproducer." },
+  { name = "broken_project/README.md", size_mb = 0.001, format = "Markdown", description = "Project execution notes." },
+  { name = "broken_project/LICENSE", size_mb = 0.002, format = "text", description = "Upstream MIT license." },
+]
+
+[expected_output]
+description = "A minimally patched matcher, unchanged reproducer, public validation evidence, bounded scientific diagnosis, and structured fix status."
+
+[expected_output.schema]
+answer_json_keys = ["bug_type", "fixed"]
+code_files = ["code/crystal_matcher.py", "code/case_factory.py", "code/reproduce.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.65
+llm_judge_weight = 0.35
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "error_diagnosis"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

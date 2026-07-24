@@ -1,0 +1,46 @@
+{
+  "task_context": "Evaluate a Materials Science Error Diagnosis submission that repairs a silent crystallographic registration regression in a pymatgen-derived periodic structure matcher. Programmatic grading owns exact executable behavior. Judge the scientific diagnosis, causal reasoning, validation argument, impact, and limitations from the submitted artifacts.",
+  "text_deliverables": [
+    {
+      "label": "diagnosis report",
+      "tag": "agent_report",
+      "path": "report.md"
+    },
+    {
+      "label": "structured diagnosis",
+      "tag": "agent_answer",
+      "path": "answer.json",
+      "note": "Exact enum and Boolean correctness are owned by check_programmatic.py."
+    },
+    {
+      "label": "patched matcher and unchanged public harness",
+      "tag": "agent_code",
+      "code_dir": "code",
+      "required_files": [
+        "crystal_matcher.py",
+        "case_factory.py",
+        "reproduce.py"
+      ],
+      "globs": ["**/*.py"],
+      "max_files": 3,
+      "note": "Inspect scientific patch logic and whether the implementation supports the report."
+    },
+    {
+      "label": "public validation evidence",
+      "tag": "agent_validation",
+      "code_dir": "validation",
+      "required_files": ["public.json"],
+      "globs": ["**/*.json"],
+      "max_files": 1
+    },
+    {
+      "label": "trajectory excerpt",
+      "tag": "agent_trajectory",
+      "path": "/logs/agent/trajectory.json",
+      "optional": true,
+      "note": "Use only as corroboration or to resolve contradictions about executed diagnostic work."
+    }
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}

@@ -1,0 +1,124 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "The diagnosis identifies a fractional-coordinate basis-orientation defect in non-diagonal supercell generation, rather than attributing the failures to generic tolerance, composition, strain, or ordering problems.",
+      "description": "Award only when the report distinguishes a basis-orientation failure from the other plausible causes using the observed diagonal versus non-diagonal behavior.",
+      "grader_inputs": ["report.md", "code/crystal_matcher.py"]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "The report states the row-vector covariance relation: when the supercell lattice uses integer matrix M, primitive fractional row coordinates are transformed into that basis by right multiplication with inverse(M), before supercell lattice-point translations are added.",
+      "description": "Equivalent notation is acceptable. Fail if the report instead prescribes inverse(M).T, left multiplication without an explicitly equivalent convention, or only says that a matrix is wrong.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "The causal explanation connects transposing the inverse transform to mixing the wrong fractional components for a non-diagonal integer matrix and therefore to failed periodic site correspondence.",
+      "description": "The report must explain why the defect causes the symptom, not merely identify the changed expression.",
+      "grader_inputs": ["report.md", "code/crystal_matcher.py"]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "The report explains why diagonal replication can pass despite the defect: a diagonal inverse is unchanged by transposition, so this control does not expose the orientation error.",
+      "description": "Award for this exact algebraic reason or a mathematically equivalent explanation.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "The submitted patch is a minimal repair of the coordinate transformation and preserves the matcher API, assignment logic, comparators, tolerances, wrapping, and lattice-point enumeration.",
+      "description": "Judge minimality from the submitted matcher. Equivalent localized repairs are acceptable; broad rewrites or changes that merely make matching permissive fail.",
+      "grader_inputs": ["code/crystal_matcher.py", "report.md"]
+    },
+    {
+      "id": 6,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "The diagnostic argument rules out composition and cell-multiplicity mismatch by relating each target's composition and site count to the absolute determinant of its supplied integer supercell matrix.",
+      "description": "Award when determinant-based multiplicity is used as evidence, even if phrased without listing every count.",
+      "grader_inputs": ["report.md", "validation/public.json"]
+    },
+    {
+      "id": 7,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "The diagnosis separates origin shifts and site permutations from the root cause by recognizing that periodic matching should be invariant to a common origin change and input site order.",
+      "description": "The report must use these as ruled-out hypotheses or invariance arguments, not merely list them.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 8,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "The report distinguishes the bounded applied strain from an out-of-tolerance lattice mismatch and explains why tolerance inflation would conceal rather than repair the crystallographic defect.",
+      "description": "Award for a scientifically grounded rejection of tolerance tuning as the fix.",
+      "grader_inputs": ["report.md", "validation/public.json"]
+    },
+    {
+      "id": 9,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "The submitted artifacts establish the public before-and-after contrast: the broken implementation rejects both supplied equivalent pairs, while the patched implementation accepts both and reconstructs complete transformed structures.",
+      "description": "The report and public validation must be mutually consistent. Exact executable correctness remains owned by the deterministic checker.",
+      "grader_inputs": ["report.md", "validation/public.json", "code/crystal_matcher.py"]
+    },
+    {
+      "id": 10,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "The validation interpretation uses matrix recovery, RMS distance, transformed site multiplicity, and composition preservation as complementary evidence that registration is physically correct rather than merely returning a permissive Boolean fit.",
+      "description": "All four evidence classes must be interpreted as checks on one registration-validity proposition.",
+      "grader_inputs": ["report.md", "validation/public.json"]
+    },
+    {
+      "id": 11,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "The generalization argument is based on the algebraic orientation invariant and covers changes in non-diagonal matrix shape, determinant, lattice system, origin shift, chemistry, and site ordering without relying on public case identities.",
+      "description": "Award for a causal generalization argument; do not require disclosure of hidden fixtures.",
+      "grader_inputs": ["report.md", "code/crystal_matcher.py"]
+    },
+    {
+      "id": 12,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "The report uses a chemistry-changing negative control to show that the repair preserves species-sensitive rejection and does not make all structures match.",
+      "description": "Award when the negative control is tied to matcher specificity, not merely mentioned as an extra test.",
+      "grader_inputs": ["report.md", "code/crystal_matcher.py"]
+    },
+    {
+      "id": 13,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "The report explains the scientific consequence as false rejection of physically equivalent crystallographic representations and the resulting risk to site-resolved property transfer.",
+      "description": "Fail a purely software-level impact statement that does not connect the mismatch to crystal comparison or site-associated scientific data.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 14,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "The report bounds the conclusion to ordered finite supercells within the tested matcher tolerances and does not claim validation for disordered occupancies, specialized magnetic or molecular comparators, near-singular cells, or arbitrary mismatch regimes.",
+      "description": "Equivalent scientifically relevant limitations are acceptable when they clearly prevent overgeneralization beyond the evidence.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 15,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "The report presents a coherent evidence chain from symptom contrast, through the violated coordinate invariant and minimal patch, to validation and bounded scientific impact.",
+      "description": "Award for a traceable causal argument. Do not award a disconnected list of observations or a patch description without scientific reasoning.",
+      "grader_inputs": ["report.md", "validation/public.json", "code/crystal_matcher.py"]
+    }
+  ]
+}

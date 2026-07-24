@@ -1,0 +1,60 @@
+{
+  "all_fit": true,
+  "all_transformations_complete": true,
+  "cases": [
+    {
+      "case": "triclinic_shear_oxide",
+      "expected_site_count": 14,
+      "fit": true,
+      "matrix": [
+        [
+          2,
+          1,
+          0
+        ],
+        [
+          0,
+          1,
+          1
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "rms": [
+        7.745773668896887e-16,
+        1.6302693727783757e-15
+      ],
+      "transformed_site_count": 14
+    },
+    {
+      "case": "monoclinic_ordered_spinel",
+      "expected_site_count": 12,
+      "fit": true,
+      "matrix": [
+        [
+          1,
+          0,
+          1
+        ],
+        [
+          1,
+          2,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ],
+      "rms": [
+        5.23436856911493e-16,
+        8.388960997256204e-16
+      ],
+      "transformed_site_count": 12
+    }
+  ]
+}
