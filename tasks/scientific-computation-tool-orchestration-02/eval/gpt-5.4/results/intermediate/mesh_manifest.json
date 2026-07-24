@@ -1,0 +1,46 @@
+{
+  "meshes": [
+    {
+      "level": 0,
+      "h": 0.16,
+      "path": "intermediate/mesh_level_0.msh",
+      "n_vertices": 226,
+      "n_triangles": 387,
+      "n_boundary_lines": 67,
+      "surface_tags": [
+        11
+      ],
+      "boundary_tags": [
+        21
+      ]
+    },
+    {
+      "level": 1,
+      "h": 0.105,
+      "path": "intermediate/mesh_level_1.msh",
+      "n_vertices": 488,
+      "n_triangles": 875,
+      "n_boundary_lines": 103,
+      "surface_tags": [
+        11
+      ],
+      "boundary_tags": [
+        21
+      ]
+    },
+    {
+      "level": 2,
+      "h": 0.072,
+      "path": "intermediate/mesh_level_2.msh",
+      "n_vertices": 961,
+      "n_triangles": 1774,
+      "n_boundary_lines": 150,
+      "surface_tags": [
+        11
+      ],
+      "boundary_tags": [
+        21
+      ]
+    }
+  ]
+}

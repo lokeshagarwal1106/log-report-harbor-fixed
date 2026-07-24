@@ -1,0 +1,45 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI02-TOOL-2026-002"
+domain = "SCI-02"
+domain_name = "Scientific Computation"
+tags = ["COG-01", "COG-02", "COG-06", "TOOL-02", "DATA-05", "INT-02", "INT-05", "TSK-07"]
+task_type = "tool_orchestration"
+
+[task]
+name = "sciagent/scientific-computation-tool-orchestration-02"
+description = "Orchestrate tagged unstructured meshing, finite-element assembly, sparse generalized eigensolution, and cross-mesh modal tracking for a heterogeneous perforated membrane."
+
+[input_data]
+description = "A Gmsh geometry and a JSON scientific protocol mounted under /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "geometry.geo", size_mb = 0.01, format = "geo", description = "Parameterized perforated-membrane geometry with physical surface and boundary tags." },
+  { name = "problem.json", size_mb = 0.01, format = "json", description = "Material tensor, mesh ladder, eigensolver controls, matching rules, and selection protocol." },
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the scientific-computing source project." }
+]
+
+[expected_output]
+description = "A rerunnable four-tool workflow, three tagged-mesh handoffs, modal correspondence evidence, convergence evidence, a compact final decision, and a scientific report."
+
+[expected_output.schema]
+answer_json_keys = ["selected_track_id", "selected_extrapolated_frequency", "selected_uncertainty", "selected_boundary_participation", "selected_minimum_mac"]
+code_files = ["code/pipeline.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.55
+llm_judge_weight = 0.45
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "tool_orchestration"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

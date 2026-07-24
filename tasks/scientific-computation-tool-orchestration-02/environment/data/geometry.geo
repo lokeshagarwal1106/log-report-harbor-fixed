@@ -1,0 +1,13 @@
+SetFactory("OpenCASCADE");
+DefineConstant[lc = {0.14, Name "Parameters/lc"}];
+Rectangle(1) = {0, 0, 0, 2.4, 1.6};
+Disk(2) = {0.78, 0.82, 0, 0.23, 0.23};
+Disk(3) = {1.73, 0.57, 0, 0.17, 0.17};
+domain() = BooleanDifference{ Surface{1}; Delete; }{ Surface{2,3}; Delete; };
+Physical Surface("membrane", 11) = {domain()};
+outer[] = Curve In BoundingBox{-1e-8,-1e-8,-1e-8,2.40000001,1.60000001,1e-8};
+Physical Curve("boundary", 21) = {Boundary{ Surface{domain()}; }};
+Mesh.MeshSizeMin = lc;
+Mesh.MeshSizeMax = lc;
+Mesh.Algorithm = 6;
+Mesh.Optimize = 1;

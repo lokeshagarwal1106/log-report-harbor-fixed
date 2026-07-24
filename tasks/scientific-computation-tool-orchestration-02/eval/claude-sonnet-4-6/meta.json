@@ -1,0 +1,18 @@
+{
+  "task": "scientific-computation-tool-orchestration-02",
+  "model": "claude-sonnet-4-6",
+  "agent": "claude-code",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-24T16:13:21Z",
+  "exit_code": 0,
+  "final_reward": 0.2822,
+  "task_fingerprint": "81342224fed76ed164ae830e9bd54174bdc13bcfd5f33752dd3ebcdce1edfd51",
+  "found": {
+    "reward_details": "2026-07-24__15-42-51/eval_baseline_stage_gxTvlj__v4fyqnu/verifier/reward_details.json",
+    "reward_txt": "2026-07-24__15-42-51/eval_baseline_stage_gxTvlj__v4fyqnu/verifier/reward.txt",
+    "trajectory": "2026-07-24__15-42-51/eval_baseline_stage_gxTvlj__v4fyqnu/agent/trajectory.json",
+    "agent_log": "2026-07-24__15-42-51/eval_baseline_stage_gxTvlj__v4fyqnu/agent/claude-code.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_scientific-computation-tool-orchestration-02__claude-sonnet-4-6.log",
+    "results_src": "2026-07-24__15-42-51/eval_baseline_stage_gxTvlj__v4fyqnu/artifacts/home/agent/results"
+  }
+}

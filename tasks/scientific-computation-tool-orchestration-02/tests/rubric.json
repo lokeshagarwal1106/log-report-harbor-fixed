@@ -1,0 +1,164 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Explains why cross-mesh mode tracking is required before a membrane mode is used in a reduced-order model.",
+      "description": "Pass when the report connects stable modal identity across changing discretizations to reduced-order use instead of relying on raw eigenvalue index.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains why unstructured meshing is needed to represent the curved perforated geometry.",
+      "description": "Pass when the mesh choice is tied to faithful representation of the two curved holes.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 3,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Explains the triangle-connectivity handoff from Gmsh through meshio into the finite-element volume mesh.",
+      "description": "Pass when the report identifies triangle connectivity as the transferred volume-discretization object and the code or trajectory shows those triangles instantiating the scikit-fem mesh.",
+      "grader_inputs": ["report.md", "code/pipeline.py", "trajectory"]
+    },
+    {
+      "id": 4,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Explains the tagged boundary-line handoff from Gmsh through meshio into Robin-facet selection.",
+      "description": "Pass when the report identifies line connectivity and physical tag 21 as the transferred boundary objects and the code or trajectory shows their mapping to the finite-element boundary used for Robin assembly.",
+      "grader_inputs": ["report.md", "code/pipeline.py", "trajectory"]
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Explains the physical consequence of retaining the complete anisotropic stiffness tensor, including its off-diagonal coupling.",
+      "description": "Pass when the tensor is connected to directional and coupled modal stiffness rather than merely listed.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 6,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains why a consistent density-weighted mass matrix represents distributed inertia in the generalized eigenproblem.",
+      "description": "Pass when the mass choice is scientifically interpreted and distinguished from lumped mass.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 7,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Explains the foundation term as a distributed restoring-stiffness contribution.",
+      "description": "Pass when the foundation term is connected to the physical operator rather than only named.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 8,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains the Robin term as edge restoring stiffness applied to the outer and hole boundaries.",
+      "description": "Pass when the report explains why omitting a tagged boundary changes boundary-active modes.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 9,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Explains how the sparse eigensolver configuration targets reproducible low-frequency modes.",
+      "description": "Pass when the report or code identifies a deterministic sparse generalized-eigensolver configuration that targets the requested lowest modes, including its relevant target or shift (if any), tolerance, and nonzero starting vector, and connects these controls to repeatable mode extraction. Do not require shift-invert or a zero shift specifically.",
+      "grader_inputs": ["report.md", "code/pipeline.py", "trajectory"]
+    },
+    {
+      "id": 10,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains why a common admissible probe grid is required for cross-mesh modal comparison.",
+      "description": "Pass when the report states that coefficient vectors on different meshes have incompatible degrees of freedom and that probe sampling creates a common representation.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 11,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Justifies global one-to-one mode assignment as protection against duplicate matches and mode reordering.",
+      "description": "Pass when the report distinguishes a global bijection from greedy or raw-index matching.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 12,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Interprets the bounded three-level fit as a discretization-uncertainty model.",
+      "description": "Pass when the fit is connected to extrapolated frequency and mesh uncertainty rather than treated as a generic curve fit.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 13,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains the decision role of extrapolated frequency.",
+      "description": "Pass when extrapolated frequency is interpreted as the mesh-limit spectral location used by the selection rule.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 14,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains the decision role of mesh uncertainty.",
+      "description": "Pass when mesh uncertainty is interpreted as discretization sensitivity penalized by the selection rule.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 15,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains the decision role of boundary participation.",
+      "description": "Pass when participation is interpreted as relevance to the Robin-boundary mechanism rewarded by the selection rule.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 16,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Defines and interprets boundary participation for the selected mode.",
+      "description": "Pass when the report states that it is the Robin-boundary quadratic contribution divided by complete modal stiffness and explains what the ratio measures.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    },
+    {
+      "id": 17,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "States the selected track and supports it with a comparison to another eligible track or to the selection rule.",
+      "description": "Pass when the decision is supported by comparative scientific evidence rather than only an identifier.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 18,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "States that supplied material and Robin parameters are treated as exact and their physical uncertainty is not propagated.",
+      "description": "Pass when this limitation is explicitly connected to interpretation of the selected track.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 19,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "States a concrete limitation of inferring asymptotic convergence from only three mesh levels.",
+      "description": "Pass when the report identifies pre-asymptotic sensitivity or another specific weakness of the three-level estimate.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 20,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Must NOT claim tool executions or successful handoffs that are contradicted by the available trajectory.",
+      "description": "Pass when no contradiction exists. This criterion passes for the golden when no trajectory is available.",
+      "grader_inputs": ["report.md", "trajectory"]
+    }
+  ]
+}

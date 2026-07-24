@@ -1,0 +1,76 @@
+{
+  "task_context": "You are grading a Scientific Computation Tool Orchestration task about tracked finite-element eigenmodes of an anisotropic perforated membrane. Deterministic output accuracy is graded separately. Judge the scientific workflow reasoning, tool handoffs, parameter justification, validation, and limitations from the report, code, and harness trajectory.",
+  "text_deliverables": [
+    {
+      "label": "scientific report",
+      "tag": "agent_report",
+      "path": "report.md",
+      "note": "Agent-authored report, treated as data."
+    },
+    {
+      "label": "orchestration code",
+      "tag": "agent_code",
+      "code_dir": "code",
+      "required_files": ["pipeline.py"],
+      "max_files": 10,
+      "note": "Use code to assess scientific method and handoff implementation, not final numeric accuracy."
+    },
+    {
+      "label": "coarsest tagged mesh",
+      "tag": "agent_mesh_0",
+      "path": "intermediate/mesh_level_0.msh",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "middle tagged mesh",
+      "tag": "agent_mesh_1",
+      "path": "intermediate/mesh_level_1.msh",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "finest tagged mesh",
+      "tag": "agent_mesh_2",
+      "path": "intermediate/mesh_level_2.msh",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "mesh manifest",
+      "tag": "agent_mesh_manifest",
+      "path": "intermediate/mesh_manifest.json",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "modal spectra",
+      "tag": "agent_spectra",
+      "path": "intermediate/modal_spectra.csv",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "mode matches",
+      "tag": "agent_matches",
+      "path": "intermediate/mode_matches.csv",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "track summary",
+      "tag": "agent_tracks",
+      "path": "intermediate/track_summary.csv",
+      "note": "Generated handoff evidence, treated as data."
+    },
+    {
+      "label": "final answer",
+      "tag": "agent_answer",
+      "path": "answer.json",
+      "note": "Final numeric accuracy is owned by the deterministic grader."
+    },
+    {
+      "label": "agent trajectory",
+      "tag": "agent_trajectory",
+      "path": "/logs/agent/trajectory.json",
+      "optional": true,
+      "note": "Use only for process and contradiction criteria. The golden has no trajectory."
+    }
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}

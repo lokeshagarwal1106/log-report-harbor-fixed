@@ -1,0 +1,36 @@
+{
+  "mesh_sizes": [0.16, 0.105, 0.072],
+  "material": {
+    "tensor": [[3.1, 0.72], [0.72, 1.45]],
+    "density": 1.7,
+    "foundation": 0.38,
+    "robin_alpha": 2.4
+  },
+  "eigensolver": {
+    "requested_modes": 9,
+    "sigma": 0.0,
+    "tolerance": 1e-10,
+    "max_iterations": 18000
+  },
+  "matching": {
+    "probe_grid": [31, 23],
+    "probe_bounds": [0.03, 2.37, 0.03, 1.57],
+    "hole_exclusion_radii": [0.23, 0.17],
+    "minimum_mac": 0.72,
+    "cluster_relative_gap": 0.025
+  },
+  "selection": {
+    "frequency_band": [0.35, 0.78],
+    "minimum_boundary_participation": 0.20,
+    "weights": {
+      "extrapolated_frequency": 0.55,
+      "mesh_uncertainty": 0.30,
+      "boundary_participation": 0.15
+    }
+  },
+  "rounding": {
+    "frequency": 8,
+    "mac": 7,
+    "participation": 7
+  }
+}
