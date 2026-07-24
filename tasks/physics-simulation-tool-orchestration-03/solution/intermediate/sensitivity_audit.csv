@@ -1,0 +1,6 @@
+scenario_id,prominence_db,window_seconds,selected_candidate_id,selected_score,runner_up_candidate_id,score_margin
+0,7,0.16,folded_labyrinth_A,0.154868157233,microperforated_C,0.30492502171
+1,8,0.192,folded_labyrinth_A,0.15353043631,microperforated_C,0.313571297827
+2,9,0.224,folded_labyrinth_A,0.156129000091,microperforated_C,0.310908860878
+3,10,0.256,folded_labyrinth_A,0.152948808405,microperforated_C,0.308967969493
+4,7.5,0.256,folded_labyrinth_A,0.152948808405,microperforated_C,0.308967969493

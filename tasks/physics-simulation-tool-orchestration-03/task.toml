@@ -1,0 +1,48 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI06-TOOL-2026-003"
+domain = "SCI-06"
+domain_name = "Physics Simulation"
+tags = ["COG-01", "COG-02", "COG-05", "COG-06", "COG-07", "TOOL-01", "TOOL-02", "TOOL-06", "DATA-04", "DATA-05", "INT-02", "INT-03", "INT-05", "TSK-01", "TSK-03", "TSK-06"]
+task_type = "tool_orchestration"
+
+[task]
+name = "sciagent/physics-simulation-tool-orchestration-03"
+description = "Orchestrate acoustic waveform reading, time-frequency modal extraction, candidate modal assignment, graph-based cross-temperature validation, and sensitivity auditing for a liner-state selection problem."
+
+[input_data]
+description = "Two-channel acoustic pressure responses, candidate modal catalogs, and a JSON protocol mounted under /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "protocol.json", size_mb = 0.01, format = "json", description = "Trial metadata, signal-processing controls, scoring weights, and sensitivity scenarios." },
+  { name = "candidate_modes.csv", size_mb = 0.01, format = "csv", description = "Candidate acoustic liner modal frequencies, temperature coefficients, quality factors, pressure ratios, and weights." },
+  { name = "cold_load.wav", size_mb = 0.10, format = "wav", description = "Two-channel cold-state pressure response." },
+  { name = "nominal_load.wav", size_mb = 0.10, format = "wav", description = "Two-channel nominal-state pressure response." },
+  { name = "warm_load.wav", size_mb = 0.10, format = "wav", description = "Two-channel warm-state pressure response." },
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the acoustic signal-processing source project." }
+]
+
+[expected_output]
+description = "A rerunnable multi-tool acoustic workflow, four intermediate handoff tables, a compact final liner-state answer, and a scientific report."
+
+[expected_output.schema]
+answer_json_keys = ["selected_candidate_id", "selected_mode_count", "selected_score_margin", "selected_mean_quality_factor", "selected_stability_fraction"]
+code_files = ["code/pipeline.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.55
+llm_judge_weight = 0.45
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "tool_orchestration"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

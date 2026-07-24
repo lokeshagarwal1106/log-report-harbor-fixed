@@ -1,0 +1,43 @@
+{
+  "task_context": "Physics Simulation Tool Orchestration task: evaluate whether the submitted artifacts show a valid acoustics workflow for selecting a temperature-compensated acoustic liner modal state from two-channel pressure responses. The deterministic checker owns exact numeric output correctness. The rubric grades scientific reasoning, workflow orchestration, validation, interpretation, and communication from the submitted artifacts and optional trajectory.",
+  "text_deliverables": [
+    {
+      "label": "Report",
+      "tag": "report",
+      "path": "report.md"
+    },
+    {
+      "label": "Answer JSON",
+      "tag": "answer",
+      "path": "answer.json"
+    },
+    {
+      "label": "Pipeline Code",
+      "tag": "code",
+      "code_dir": "code",
+      "required_files": ["pipeline.py"],
+      "globs": ["*.py"],
+      "max_files": 4
+    },
+    {
+      "label": "Intermediate Evidence",
+      "tag": "intermediate",
+      "code_dir": "intermediate",
+      "required_files": [
+        "spectral_peaks.csv",
+        "mode_assignments.csv",
+        "candidate_scores.csv",
+        "sensitivity_audit.csv"
+      ],
+      "globs": ["*.csv"],
+      "max_files": 8
+    },
+    {
+      "label": "Agent Trajectory",
+      "tag": "trajectory",
+      "path": "/logs/agent/trajectory.json",
+      "optional": true
+    }
+  ],
+  "figure_files": []
+}

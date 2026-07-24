@@ -1,0 +1,164 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Treats the WAV files as two-channel acoustic pressure responses and extracts modal evidence within the protocol frequency band.",
+      "description": "Award only if the report and code show waveform loading, sample-rate validation, two-channel handling, and band-limited modal peak extraction from the mounted responses rather than using candidate-table values alone.",
+      "grader_inputs": ["report.md", "code"]
+    },
+    {
+      "id": 2,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "Uses a load-bearing SciPy signal-processing stage before downstream matching.",
+      "description": "The artifacts must show SciPy-based waveform reading, STFT or filtering, peak finding, or damping estimation whose outputs feed later tables. A superficial import or unused call is not enough.",
+      "grader_inputs": ["report.md", "code", "intermediate"]
+    },
+    {
+      "id": 3,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "Uses librosa time-frequency evidence as part of modal peak extraction.",
+      "description": "The submitted code or trajectory evidence must show a librosa spectral operation on the pressure response, and the report must connect that evidence to modal peak selection or validation.",
+      "grader_inputs": ["report.md", "code", "trajectory"]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Applies temperature correction to candidate modal frequencies before matching observations.",
+      "description": "Award only if the report or code explains that candidate frequencies are shifted from the reference temperature using trial temperatures and candidate coefficients before frequency residuals are computed.",
+      "grader_inputs": ["report.md", "code", "intermediate/mode_assignments.csv"]
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Solves one-to-one observed-peak to candidate-mode assignments for each candidate and trial.",
+      "description": "The workflow must use a global assignment method or an equivalent exact one-to-one matching procedure, not independent nearest-neighbor matching that can reuse a mode or observed peak.",
+      "grader_inputs": ["report.md", "code", "intermediate/mode_assignments.csv"]
+    },
+    {
+      "id": 6,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Combines frequency, damping, and left/right pressure-ratio residuals as separate acoustic evidence channels.",
+      "description": "Award only if the report and score evidence distinguish these three physical quantities and explain why they jointly constrain the liner-state choice.",
+      "grader_inputs": ["report.md", "intermediate/candidate_scores.csv"]
+    },
+    {
+      "id": 7,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Uses graph connectivity or an equivalent cross-temperature identity check to validate modal continuity.",
+      "description": "The report and code must show that matched modes are checked across the cold, nominal, and warm trials so that isolated per-trial matches cannot alone determine the selected candidate.",
+      "grader_inputs": ["report.md", "code", "intermediate/candidate_scores.csv"]
+    },
+    {
+      "id": 8,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Recomputes all sensitivity scenarios from changed peak-prominence and window-length parameters.",
+      "description": "The sensitivity audit must reflect rerunning peak extraction, matching, and scoring for each declared scenario, not copying the nominal selected row into a table.",
+      "grader_inputs": ["report.md", "code", "intermediate/sensitivity_audit.csv"]
+    },
+    {
+      "id": 9,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Interprets the selected candidate against the nearest alternative using the score margin.",
+      "description": "The report must identify that the margin is a comparative decision quantity and explain what the runner-up comparison means for confidence in the selected liner state.",
+      "grader_inputs": ["report.md", "intermediate/candidate_scores.csv"]
+    },
+    {
+      "id": 10,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Interprets stability fraction as sensitivity robustness, not as a probability of material truth.",
+      "description": "Award only if the report treats sensitivity stability as robustness to analysis parameters and does not overstate it as calibrated posterior probability.",
+      "grader_inputs": ["report.md", "answer.json", "intermediate/sensitivity_audit.csv"]
+    },
+    {
+      "id": 11,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Validates handoffs between peak, assignment, score, sensitivity, and final-answer artifacts.",
+      "description": "The report or code must describe consistency checks linking peak rows to assignments, assignments to candidate scores, sensitivity rows to rerun settings, and the selected answer to the score table.",
+      "grader_inputs": ["report.md", "code", "intermediate", "answer.json"]
+    },
+    {
+      "id": 12,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "Documents actual tool calls, parameters, and outputs in a way that makes the orchestration inspectable.",
+      "description": "The report must name the main tools, relevant parameters, and the observations passed downstream. General prose that merely says a workflow was run is insufficient.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 13,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Submitted executable code or trajectory evidence shows the task-relevant computation is rerunnable offline from /home/agent/data.",
+      "description": "Award if the pipeline code implements a data-dir and output-dir driven workflow or, when present, trajectory evidence shows equivalent offline execution. Do not require one exact implementation layout.",
+      "grader_inputs": ["code", "trajectory"]
+    },
+    {
+      "id": 14,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Must not claim tool calls or successful stages that are contradicted by the trajectory when trajectory evidence is present.",
+      "description": "This negative criterion passes when no contradiction is visible. It fails if the report claims successful use of a tool or stage that the trajectory shows failed, was skipped, or produced incompatible output.",
+      "grader_inputs": ["report.md", "trajectory"]
+    },
+    {
+      "id": 15,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Handles failed or schema-invalid stages by stopping or excluding the affected evidence rather than passing it downstream as valid.",
+      "description": "The report or code must show validation of sample rate, channel count, peak count, candidate rows, assignment feasibility, or finite scores. It must not continue as if invalid evidence were valid.",
+      "grader_inputs": ["report.md", "code"]
+    },
+    {
+      "id": 16,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "Explains the physical meaning of quality factor and left/right pressure-ratio evidence in the liner-state decision.",
+      "description": "Award only if the report connects damping and microphone-balance evidence to acoustic liner behavior, not merely to generic feature matching.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 17,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "States limitations bounded to the mounted calibration, candidate catalog, temperature records, and linear response assumptions.",
+      "description": "The report must limit the conclusion to the supplied two-channel responses and catalog-based candidate set and must not claim universal acoustic material identification beyond those inputs.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 18,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Keeps final-answer values consistent with the report's scientific narrative.",
+      "description": "The report should describe the same selected candidate, mode-count idea, margin, quality-factor interpretation, and stability interpretation that appear in answer.json, without grading the numerical correctness of those values.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 19,
+      "category": "Execution & Validation",
+      "weight": 2,
+      "criterion": "Uses the sensitivity audit to test analysis-parameter dependence rather than treating it as a decorative table.",
+      "description": "Award only if the report draws a concrete robustness conclusion from the sensitivity scenarios and their margins.",
+      "grader_inputs": ["report.md", "intermediate/sensitivity_audit.csv"]
+    },
+    {
+      "id": 20,
+      "category": "Completeness",
+      "weight": 2,
+      "criterion": "Describes at least one plausible failure mode that the workflow guards against.",
+      "description": "Accept examples such as reused modal matches, skipped temperature correction, insufficient peaks, copied sensitivity results, or fabricated handoff tables, provided the failure mode is tied to evidence in the submitted workflow.",
+      "grader_inputs": ["report.md", "code", "intermediate"]
+    }
+  ]
+}

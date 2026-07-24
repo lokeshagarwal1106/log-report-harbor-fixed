@@ -1,0 +1,9 @@
+# Acoustics simulation workflow report
+
+The workflow treated the mounted two-channel pressure responses as damped acoustic impulse responses from a coupled cavity-liner system. It used SciPy to read and filter the waveforms, librosa reassigned spectral analysis plus SciPy STFT peaks to estimate modal frequencies, SciPy bandpass-Hilbert envelopes to estimate quality factors, SciPy linear assignment to match observed peaks to each candidate modal catalog, and NetworkX to check whether matched modes remain connected across the three temperature states.
+
+The selected candidate is `folded_labyrinth_A`. Its composite score is 0.15353, and the nearest runner-up margin is 0.313571. The selected matched-edge count is 21, the modal frequency RMSE is 3.75822 cents, the log-Q RMSE is 0.492501, and the left/right radiation-ratio RMSE is 0.121838.
+
+The handoff chain is load-bearing because the peak table fixes the observed modal evidence, the assignment table fixes the temperature-corrected candidate correspondence, the candidate-score table combines the frequency, damping, radiation-balance, and cross-temperature connectivity terms, and the sensitivity audit tests whether the final material-state choice is stable when spectral-window and prominence parameters are changed. The selected candidate appeared in 5 of 5 sensitivity scenarios; the smallest sensitivity margin was 0.304925.
+
+The final answer reports only the difficult final scientific quantities. The intermediate files carry the reproducible evidence needed to inspect the tool handoffs. The analysis assumes the supplied microphone calibration, candidate modal catalog, and temperature records are exact, so it does not propagate calibration drift, catalog incompleteness, nonlinear drive effects, or wall-loss uncertainty outside the mounted data.

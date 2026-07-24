@@ -1,0 +1,61 @@
+{
+  "task": "temperature-compensated acoustic liner modal matching",
+  "reference_temperature_c": 22.5,
+  "frequency_band_hz": [
+    320.0,
+    2350.0
+  ],
+  "peak_prominence_db": 8.0,
+  "minimum_peak_spacing_hz": 80.0,
+  "window_seconds": 0.192,
+  "min_peaks_per_trial": 6,
+  "max_peaks_per_trial": 7,
+  "score_weights": {
+    "frequency_cents": 0.52,
+    "quality_log": 0.23,
+    "ratio_log": 0.17,
+    "connectivity": 0.08
+  },
+  "sensitivity_grid": [
+    {
+      "prominence_db": 7.0,
+      "window_seconds": 0.16
+    },
+    {
+      "prominence_db": 8.0,
+      "window_seconds": 0.192
+    },
+    {
+      "prominence_db": 9.0,
+      "window_seconds": 0.224
+    },
+    {
+      "prominence_db": 10.0,
+      "window_seconds": 0.256
+    },
+    {
+      "prominence_db": 7.5,
+      "window_seconds": 0.256
+    }
+  ],
+  "trials": [
+    {
+      "trial_id": "cold_load",
+      "file": "cold_load.wav",
+      "sample_rate_hz": 16000,
+      "temperature_c": 16.0
+    },
+    {
+      "trial_id": "nominal_load",
+      "file": "nominal_load.wav",
+      "sample_rate_hz": 16000,
+      "temperature_c": 22.5
+    },
+    {
+      "trial_id": "warm_load",
+      "file": "warm_load.wav",
+      "sample_rate_hz": 16000,
+      "temperature_c": 31.0
+    }
+  ]
+}
