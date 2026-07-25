@@ -558,7 +558,7 @@ def variant_check(root, data_dir, mutator):
         shutil.rmtree(holder, ignore_errors=True)
 
 
-def pipeline_rejects(root, data_dir, mutator):
+def pipeline_rejects(root, data_dir, mutator, prohibited_outputs):
     holder, data = variant_data(Path(data_dir), mutator)
     try:
         code = Path(root) / "code" / "pipeline.py"
@@ -566,14 +566,14 @@ def pipeline_rejects(root, data_dir, mutator):
             return False
         out = Path(holder) / "out"
         proc = subprocess.run([sys.executable, str(code), "--data-dir", str(data), "--output-dir", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=190)
-        downstream = [
-            out / "answer.json",
-            out / "intermediate" / "state_spectrum.csv",
-            out / "intermediate" / "twist_tracks.csv",
-            out / "intermediate" / "candidate_scores.csv",
-            out / "intermediate" / "sensitivity_audit.csv",
-        ]
-        return proc.returncode != 0 and not any(path.exists() for path in downstream)
+        paths = {
+            "answer": out / "answer.json",
+            "state_spectrum": out / "intermediate" / "state_spectrum.csv",
+            "twist_tracks": out / "intermediate" / "twist_tracks.csv",
+            "candidate_scores": out / "intermediate" / "candidate_scores.csv",
+            "sensitivity_audit": out / "intermediate" / "sensitivity_audit.csv",
+        }
+        return proc.returncode != 0 and not any(paths[name].exists() for name in prohibited_outputs)
     except Exception:
         return False
     finally:
@@ -624,15 +624,15 @@ def main():
             checks.update(split_result_checks(prefix, func()))
         except Exception:
             checks.update(split_result_checks(prefix, None))
-    for name, mutator in [
-        ("invalid_nonfinite_hamiltonian", mutate_nonfinite_hamiltonian),
-        ("invalid_assignment_cost", mutate_assignment_cost),
-        ("invalid_observable_weights", mutate_observable_weights_bad),
-        ("invalid_candidate_rules", mutate_candidate_rules_bad),
-        ("invalid_nonfinite_score", mutate_nonfinite_score),
+    for name, mutator, prohibited in [
+        ("invalid_nonfinite_hamiltonian", mutate_nonfinite_hamiltonian, ["state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit", "answer"]),
+        ("invalid_assignment_cost", mutate_assignment_cost, ["twist_tracks", "candidate_scores", "sensitivity_audit", "answer"]),
+        ("invalid_observable_weights", mutate_observable_weights_bad, ["candidate_scores", "sensitivity_audit", "answer"]),
+        ("invalid_candidate_rules", mutate_candidate_rules_bad, ["candidate_scores", "sensitivity_audit", "answer"]),
+        ("invalid_nonfinite_score", mutate_nonfinite_score, ["candidate_scores", "sensitivity_audit", "answer"]),
     ]:
         try:
-            checks[name] = pipeline_rejects(root, data_dir, mutator)
+            checks[name] = pipeline_rejects(root, data_dir, mutator, prohibited)
         except Exception:
             checks[name] = False
     total = sum(WEIGHTS.values())

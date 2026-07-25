@@ -124,33 +124,33 @@
       "id": 16,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Rejects non-finite Hamiltonian matrices before interpretation.",
-      "description": "The code or report must show that non-finite Hamiltonian matrices are not accepted as valid inputs to the unitary spectrum stage.",
-      "grader_inputs": ["code/pipeline.py", "report.md"]
+      "criterion": "Explains why finite Hamiltonian matrices are required for spectrum interpretation.",
+      "description": "The report must explain that non-finite Hamiltonian entries would make the exponentiated Floquet unitary and its quasienergy spectrum physically uninterpretable, rather than merely stating that validation exists.",
+      "grader_inputs": ["report.md"]
     },
     {
       "id": 17,
       "category": "Execution & Validation",
       "weight": 3,
-      "criterion": "Rejects failed one-to-one assignments before track scoring.",
-      "description": "The code or report must show that a failed or non-bijective state assignment is not treated as a valid twist track.",
-      "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/twist_tracks.csv"]
+      "criterion": "Explains how the assignment terms define tracked-state continuity.",
+      "description": "The report must explain that overlap, circular quasienergy-phase distance, and staggered-imbalance distance jointly define continuity for the global one-to-one matching across adjacent twist values.",
+      "grader_inputs": ["report.md", "intermediate/twist_tracks.csv"]
     },
     {
       "id": 18,
       "category": "Execution & Validation",
       "weight": 3,
-      "criterion": "Rejects malformed scoring inputs before candidate comparison.",
-      "description": "The code or report must show that malformed scoring inputs are not accepted as valid candidate-scoring evidence. Malformed means that the observable-weight table does not contain the five required observable names exactly once with finite weights, or that any candidate-rule row lacks phase_id or any of the four finite numeric target fields.",
-      "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/candidate_scores.csv"]
+      "criterion": "Explains why finite candidate-rule targets are necessary for comparison.",
+      "description": "The report must explain that uniquely identified candidate phase rules with finite numeric target observables are necessary before rule-distance comparisons can be interpreted scientifically.",
+      "grader_inputs": ["report.md", "intermediate/candidate_scores.csv"]
     },
     {
       "id": 19,
       "category": "Execution & Validation",
       "weight": 3,
-      "criterion": "Rejects non-finite phase scores before selecting a label.",
-      "description": "The code or report must show that non-finite composite phase scores are not allowed to drive the selected finite-size phase label.",
-      "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/candidate_scores.csv"]
+      "criterion": "Explains why finite composite scores are required for ranking and margins.",
+      "description": "The report must explain that the selected phase label and runner-up margin require finite composite scores so candidate rows can be ranked and separated meaningfully.",
+      "grader_inputs": ["report.md", "intermediate/candidate_scores.csv"]
     },
     {
       "id": 20,
