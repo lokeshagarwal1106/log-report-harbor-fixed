@@ -17,6 +17,7 @@ STATE_COLUMNS = ["drive_scale", "twist", "state_index", "quasienergy_rad", "pari
 TRACK_COLUMNS = ["drive_scale", "track_id", "twist_start", "twist_stop", "mean_overlap", "phase_winding", "pi_member_count", "low_entropy_count", "imbalance_count", "connected"]
 SCORE_COLUMNS = ["drive_scale", "phase_id", "pi_fraction", "winding_index", "low_entropy_fraction", "imbalance_fraction", "connectivity_penalty", "composite_score", "score_margin", "selected"]
 SENS_COLUMNS = ["scenario_id", "scenario", "pi_window_rad", "entropy_cut", "imbalance_cut", "selected_phase_id", "selected_drive_scale", "selected_score", "runner_up_phase_id", "score_margin"]
+ORDER_COLUMNS = ["drive_scale", "twist", "ordered_phase_span", "reversed_phase_span", "ordering_phase_rms", "unitary_fro_misfit", "commutator_fro_norm"]
 
 
 def read_json(path):
@@ -103,6 +104,35 @@ def floquet_states(protocol, drive_scale, twist):
 
 def circular_phase_diff(a, b):
     return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
+
+
+def ordering_audit(protocol):
+    rows = []
+    dim = float(2 ** int(protocol["n_qubits"]))
+    for drive_scale in protocol["drive_scales"]:
+        for twist in protocol["twists"]:
+            hz, hx = build_operators(protocol, float(drive_scale), float(twist))
+            uz = expm(-1j * float(protocol["tau_z"]) * hz)
+            ux = expm(-1j * float(protocol["tau_x"]) * hx)
+            ordered = ux @ uz
+            reversed_unitary = uz @ ux
+            ordered_phases = np.sort(np.angle(eig(ordered)[0]))
+            reversed_phases = np.sort(np.angle(eig(reversed_unitary)[0]))
+            phase_diffs = [
+                circular_phase_diff(float(a), float(b))
+                for a, b in zip(ordered_phases, reversed_phases)
+            ]
+            commutator = hx @ hz - hz @ hx
+            rows.append({
+                "drive_scale": float(drive_scale),
+                "twist": float(twist),
+                "ordered_phase_span": float(np.max(ordered_phases) - np.min(ordered_phases)),
+                "reversed_phase_span": float(np.max(reversed_phases) - np.min(reversed_phases)),
+                "ordering_phase_rms": float(math.sqrt(np.mean(np.square(phase_diffs)))),
+                "unitary_fro_misfit": float(np.linalg.norm(ordered - reversed_unitary, ord="fro") / math.sqrt(dim)),
+                "commutator_fro_norm": float(np.linalg.norm(commutator, ord="fro") / dim),
+            })
+    return rows
 
 
 def track_drive(protocol, drive_scale, cuts):
@@ -305,9 +335,12 @@ def write_csv(path, columns, rows):
             writer.writerow({column: row.get(column, "") for column in columns})
 
 
-def write_report(path, answer, scores, sens_rows):
+def write_report(path, answer, scores, sens_rows, order_rows):
     selected = scores[0]
     runner = scores[1]
+    selected_order = [row for row in order_rows if abs(float(row["drive_scale"]) - answer["selected_drive_scale"]) < 1e-12]
+    selected_order_mean = float(np.mean([row["ordering_phase_rms"] for row in selected_order]))
+    selected_order_max = float(np.max([row["unitary_fro_misfit"] for row in selected_order]))
     stable = sum(
         1 for row in sens_rows
         if row["selected_phase_id"] == answer["selected_phase_id"]
@@ -323,6 +356,8 @@ def write_report(path, answer, scores, sens_rows):
 The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. It used Qiskit SparsePauliOp for Pauli matrices, SciPy for matrix exponentials, eigensystems, and assignments, NetworkX for path connectivity, and pandas to read and validate the CSV rule and weight tables before constructing score rows from candidate-rule records. The first Hamiltonian contains the periodic negative ZZ coupling, the twist-dependent boundary chiral terms, and the site-resolved Z fields. The second Hamiltonian contains the transverse X drive and XX bonds. These two noncommuting pieces are applied as the ordered Floquet product exp(-i tau_x H_x) exp(-i tau_z H_z), so they are not interchangeable in general. These operators produce the mounted spectrum and tracked observables, which are then matched against candidate-rule targets to select the reported phase label.
 
 The numerical stage exponentiates the two Hamiltonian pieces, diagonalizes the unitary Floquet operator, and normalizes every eigenvector before computing observables. The next stage solves a one-to-one assignment between neighboring twist points, which prevents the same eigenstate from being reused when tracks cross or reorder. The graph stage then checks whether each tracked near-pi path remains connected across the twist sweep. These handoffs make the tools load-bearing: changing operator construction, unitary diagonalization, assignment, or connectivity can change the final selected phase or the score margin.
+
+The order-audit table is a control for the noncommuting Floquet construction. For every drive scale and twist it recomputes the protocol with the two exponentials reversed, compares the sorted quasienergy spectra, records the ordered and reversed phase spans, and reports both a circular phase RMS and a normalized Frobenius unitary misfit. The selected drive has mean ordering phase RMS {selected_order_mean:.10g} and maximum unitary Frobenius misfit {selected_order_max:.10g}. This audit is not a second phase label; it checks that the selected evidence depends on the declared ordered kick sequence rather than on an interchangeable-product assumption.
 
 The selected phase is `{answer['selected_phase_id']}` at drive scale {answer['selected_drive_scale']:.10g}. Its composite score is {float(selected['composite_score']):.10g}; the nearest scored row is `{runner['phase_id']}` at drive scale {float(runner['drive_scale']):.10g}, giving a runner-up minus selected margin of {answer['selected_score_margin']:.10g}. The selected pi-window track fraction is {answer['selected_pi_fraction']:.10g}, and the selected winding index is {answer['selected_winding_index']:.10g}.
 
@@ -346,8 +381,10 @@ def run(data_dir, output_dir):
     write_csv(inter / "twist_tracks.csv", TRACK_COLUMNS, sorted(track_rows, key=lambda row: (row["drive_scale"], row["track_id"])))
     write_csv(inter / "candidate_scores.csv", SCORE_COLUMNS, score_rows)
     write_csv(inter / "sensitivity_audit.csv", SENS_COLUMNS, sens_rows)
+    order_rows = ordering_audit(protocol)
+    write_csv(inter / "order_audit.csv", ORDER_COLUMNS, sorted(order_rows, key=lambda row: (row["drive_scale"], row["twist"])))
     (output_dir / "answer.json").write_text(json.dumps(answer, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    write_report(output_dir / "report.md", answer, score_rows, sens_rows)
+    write_report(output_dir / "report.md", answer, score_rows, sens_rows, order_rows)
     return answer
 
 

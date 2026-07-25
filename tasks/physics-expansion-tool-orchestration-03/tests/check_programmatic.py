@@ -17,6 +17,7 @@ STATE_COLUMNS = ["drive_scale", "twist", "state_index", "quasienergy_rad", "pari
 TRACK_COLUMNS = ["drive_scale", "track_id", "twist_start", "twist_stop", "mean_overlap", "phase_winding", "pi_member_count", "low_entropy_count", "imbalance_count", "connected"]
 SCORE_COLUMNS = ["drive_scale", "phase_id", "pi_fraction", "winding_index", "low_entropy_fraction", "imbalance_fraction", "connectivity_penalty", "composite_score", "score_margin", "selected"]
 SENS_COLUMNS = ["scenario_id", "scenario", "pi_window_rad", "entropy_cut", "imbalance_cut", "selected_phase_id", "selected_drive_scale", "selected_score", "runner_up_phase_id", "score_margin"]
+ORDER_COLUMNS = ["drive_scale", "twist", "ordered_phase_span", "reversed_phase_span", "ordering_phase_rms", "unitary_fro_misfit", "commutator_fro_norm"]
 
 
 def read_json(path):
@@ -103,6 +104,35 @@ def floquet_states(protocol, drive_scale, twist):
 
 def circular_phase_diff(a, b):
     return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
+
+
+def ordering_audit(protocol):
+    rows = []
+    dim = float(2 ** int(protocol["n_qubits"]))
+    for drive_scale in protocol["drive_scales"]:
+        for twist in protocol["twists"]:
+            hz, hx = build_operators(protocol, float(drive_scale), float(twist))
+            uz = expm(-1j * float(protocol["tau_z"]) * hz)
+            ux = expm(-1j * float(protocol["tau_x"]) * hx)
+            ordered = ux @ uz
+            reversed_unitary = uz @ ux
+            ordered_phases = np.sort(np.angle(eig(ordered)[0]))
+            reversed_phases = np.sort(np.angle(eig(reversed_unitary)[0]))
+            phase_diffs = [
+                circular_phase_diff(float(a), float(b))
+                for a, b in zip(ordered_phases, reversed_phases)
+            ]
+            commutator = hx @ hz - hz @ hx
+            rows.append({
+                "drive_scale": float(drive_scale),
+                "twist": float(twist),
+                "ordered_phase_span": float(np.max(ordered_phases) - np.min(ordered_phases)),
+                "reversed_phase_span": float(np.max(reversed_phases) - np.min(reversed_phases)),
+                "ordering_phase_rms": float(math.sqrt(np.mean(np.square(phase_diffs)))),
+                "unitary_fro_misfit": float(np.linalg.norm(ordered - reversed_unitary, ord="fro") / math.sqrt(dim)),
+                "commutator_fro_norm": float(np.linalg.norm(commutator, ord="fro") / dim),
+            })
+    return rows
 
 
 def track_drive(protocol, drive_scale, cuts):
@@ -305,9 +335,12 @@ def write_csv(path, columns, rows):
             writer.writerow({column: row.get(column, "") for column in columns})
 
 
-def write_report(path, answer, scores, sens_rows):
+def write_report(path, answer, scores, sens_rows, order_rows):
     selected = scores[0]
     runner = scores[1]
+    selected_order = [row for row in order_rows if abs(float(row["drive_scale"]) - answer["selected_drive_scale"]) < 1e-12]
+    selected_order_mean = float(np.mean([row["ordering_phase_rms"] for row in selected_order]))
+    selected_order_max = float(np.max([row["unitary_fro_misfit"] for row in selected_order]))
     stable = sum(
         1 for row in sens_rows
         if row["selected_phase_id"] == answer["selected_phase_id"]
@@ -321,6 +354,8 @@ The selected phase is `{answer['selected_phase_id']}` at drive scale {answer['se
 
 The state-spectrum table supplies quasienergies, global X-parity expectation, staggered Z imbalance, and half-chain entropy. The track table uses overlap-based assignments to connect eigenstates across twists and records phase winding and localization-style counts. The candidate-score table compares those track summaries with each candidate finite-size Floquet phase rule. This makes the tools load-bearing: changing Pauli construction, diagonalization, assignment, or graph connectivity changes the final selected phase or the score margin.
 
+The order-audit table is a control for the noncommuting Floquet construction. For every drive scale and twist it recomputes the protocol with the two exponentials reversed, compares the sorted quasienergy spectra, records the ordered and reversed phase spans, and reports both a circular phase RMS and a normalized Frobenius unitary misfit. The selected drive has mean ordering phase RMS {selected_order_mean:.10g} and maximum unitary Frobenius misfit {selected_order_max:.10g}. This audit is not a second phase label; it checks that the selected evidence depends on the declared ordered kick sequence rather than on an interchangeable-product assumption.
+
 The sensitivity audit reran the complete workflow under {len(sens_rows)} changes to the pi-window, entropy, and imbalance cuts. The selected phase and drive scale remained stable in {stable} of {len(sens_rows)} scenarios. A small margin, a changed sensitivity winner, disconnected near-pi tracks, or too few near-pi tracks would limit confidence in the finite-size phase label.
 
 The result is a finite-size numerical classification of the mounted model, not a thermodynamic proof. It assumes the supplied Hamiltonian coefficients, candidate phase rules, twist grid, and drive grid are the intended quantum protocol. It does not establish behavior for larger systems, open-system decoherence, arbitrary disorder, or continuous parameter regions outside the mounted inputs.
@@ -332,13 +367,15 @@ def run(data_dir, output_dir):
     output_dir = Path(output_dir)
     protocol, state_rows, track_rows, score_rows, answer = analyze(data_dir)
     sens_rows = sensitivity(data_dir)
+    order_rows = ordering_audit(protocol)
     inter = output_dir / "intermediate"
     write_csv(inter / "state_spectrum.csv", STATE_COLUMNS, sorted(state_rows, key=lambda row: (row["drive_scale"], row["twist"], row["state_index"])))
     write_csv(inter / "twist_tracks.csv", TRACK_COLUMNS, sorted(track_rows, key=lambda row: (row["drive_scale"], row["track_id"])))
     write_csv(inter / "candidate_scores.csv", SCORE_COLUMNS, score_rows)
     write_csv(inter / "sensitivity_audit.csv", SENS_COLUMNS, sens_rows)
+    write_csv(inter / "order_audit.csv", ORDER_COLUMNS, sorted(order_rows, key=lambda row: (row["drive_scale"], row["twist"])))
     (output_dir / "answer.json").write_text(json.dumps(answer, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    write_report(output_dir / "report.md", answer, score_rows, sens_rows)
+    write_report(output_dir / "report.md", answer, score_rows, sens_rows, order_rows)
     return answer
 
 
@@ -358,26 +395,31 @@ WEIGHTS = {
     "twist_tracks": 10.0,
     "candidate_scores": 12.0,
     "sensitivity_audit": 10.0,
+    "order_audit": 12.0,
     "canonical_rerun_answer": 4.0,
     "canonical_rerun_state_spectrum": 2.0,
     "canonical_rerun_twist_tracks": 2.0,
     "canonical_rerun_candidate_scores": 2.0,
     "canonical_rerun_sensitivity_audit": 2.0,
+    "canonical_rerun_order_audit": 2.0,
     "g_base_answer": 8.0,
     "g_base_state_spectrum": 3.0,
     "g_base_twist_tracks": 3.0,
     "g_base_candidate_scores": 3.0,
     "g_base_sensitivity_audit": 3.0,
+    "g_base_order_audit": 3.0,
     "twist_answer": 8.0,
     "twist_state_spectrum": 3.0,
     "twist_twist_tracks": 3.0,
     "twist_candidate_scores": 3.0,
     "twist_sensitivity_audit": 3.0,
+    "twist_order_audit": 3.0,
     "candidate_rule_answer": 8.0,
     "candidate_rule_state_spectrum": 3.0,
     "candidate_rule_twist_tracks": 3.0,
     "candidate_rule_candidate_scores": 3.0,
     "candidate_rule_sensitivity_audit": 3.0,
+    "candidate_rule_order_audit": 3.0,
     "invalid_nonfinite_hamiltonian": 4.0,
     "invalid_assignment_cost": 4.0,
     "invalid_observable_weights": 4.0,
@@ -445,19 +487,21 @@ def answer_matches(root, expected):
 
 
 def expected(data_dir):
-    _, state_rows, track_rows, score_rows, answer = analyze(data_dir)
+    protocol, state_rows, track_rows, score_rows, answer = analyze(data_dir)
     sens_rows = sensitivity(data_dir)
+    order_rows = ordering_audit(protocol)
     return (
         sorted(state_rows, key=lambda row: (row["drive_scale"], row["twist"], row["state_index"])),
         sorted(track_rows, key=lambda row: (row["drive_scale"], row["track_id"])),
         score_rows,
         sens_rows,
+        sorted(order_rows, key=lambda row: (row["drive_scale"], row["twist"])),
         answer,
     )
 
 
 def validate_output(root, data_dir):
-    state_rows, track_rows, score_rows, sens_rows, answer = expected(data_dir)
+    state_rows, track_rows, score_rows, sens_rows, order_rows, answer = expected(data_dir)
     inter = Path(root) / "intermediate"
     return {
         "canonical_answer": answer_matches(root, answer),
@@ -465,6 +509,7 @@ def validate_output(root, data_dir):
         "twist_tracks": rows_match(read_table(inter / "twist_tracks.csv", TRACK_COLUMNS), track_rows, TRACK_COLUMNS),
         "candidate_scores": rows_match(read_table(inter / "candidate_scores.csv", SCORE_COLUMNS), score_rows, SCORE_COLUMNS),
         "sensitivity_audit": rows_match(read_table(inter / "sensitivity_audit.csv", SENS_COLUMNS), sens_rows, SENS_COLUMNS),
+        "order_audit": rows_match(read_table(inter / "order_audit.csv", ORDER_COLUMNS), order_rows, ORDER_COLUMNS),
     }
 
 
@@ -572,6 +617,7 @@ def pipeline_rejects(root, data_dir, mutator, prohibited_outputs):
             "twist_tracks": out / "intermediate" / "twist_tracks.csv",
             "candidate_scores": out / "intermediate" / "candidate_scores.csv",
             "sensitivity_audit": out / "intermediate" / "sensitivity_audit.csv",
+            "order_audit": out / "intermediate" / "order_audit.csv",
         }
         return proc.returncode != 0 and not any(paths[name].exists() for name in prohibited_outputs)
     except Exception:
@@ -588,6 +634,7 @@ def split_result_checks(prefix, result):
             f"{prefix}_twist_tracks": False,
             f"{prefix}_candidate_scores": False,
             f"{prefix}_sensitivity_audit": False,
+            f"{prefix}_order_audit": False,
         }
     return {
         f"{prefix}_answer": bool(result.get("canonical_answer")),
@@ -595,6 +642,7 @@ def split_result_checks(prefix, result):
         f"{prefix}_twist_tracks": bool(result.get("twist_tracks")),
         f"{prefix}_candidate_scores": bool(result.get("candidate_scores")),
         f"{prefix}_sensitivity_audit": bool(result.get("sensitivity_audit")),
+        f"{prefix}_order_audit": bool(result.get("order_audit")),
     }
 
 
@@ -609,7 +657,7 @@ def main():
     try:
         checks.update(validate_output(root, data_dir))
     except Exception:
-        for key in ["canonical_answer", "state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit"]:
+        for key in ["canonical_answer", "state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit", "order_audit"]:
             checks[key] = False
     try:
         checks.update(split_result_checks("canonical_rerun", rerun_pipeline(root, data_dir)))
@@ -625,7 +673,7 @@ def main():
         except Exception:
             checks.update(split_result_checks(prefix, None))
     for name, mutator, prohibited in [
-        ("invalid_nonfinite_hamiltonian", mutate_nonfinite_hamiltonian, ["state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit", "answer"]),
+        ("invalid_nonfinite_hamiltonian", mutate_nonfinite_hamiltonian, ["state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit", "order_audit", "answer"]),
         ("invalid_assignment_cost", mutate_assignment_cost, ["twist_tracks", "candidate_scores", "sensitivity_audit", "answer"]),
         ("invalid_observable_weights", mutate_observable_weights_bad, ["candidate_scores", "sensitivity_audit", "answer"]),
         ("invalid_candidate_rules", mutate_candidate_rules_bad, ["candidate_scores", "sensitivity_audit", "answer"]),

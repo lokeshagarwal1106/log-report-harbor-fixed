@@ -175,6 +175,14 @@
       "criterion": "Avoids unsupported generalization beyond the mounted protocol.",
       "description": "The report must limit the conclusion to the supplied finite system, drive grid, twist grid, Hamiltonian coefficients, and candidate rules.",
       "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 23,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Interprets the ordered-versus-reversed Floquet audit.",
+      "description": "The report must explain that order_audit.csv compares the declared ordered kick product against the reversed product using phase-span, circular phase RMS, unitary Frobenius misfit, and Hamiltonian commutator evidence, and must state that this audit checks ordering dependence rather than selecting a second phase label.",
+      "grader_inputs": ["report.md", "intermediate/order_audit.csv"]
     }
   ]
 }

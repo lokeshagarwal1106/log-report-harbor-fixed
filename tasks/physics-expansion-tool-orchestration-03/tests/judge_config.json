@@ -41,6 +41,11 @@
       "label": "sensitivity audit",
       "tag": "sensitivity_audit",
       "path": "intermediate/sensitivity_audit.csv"
+    },
+    {
+      "label": "order audit",
+      "tag": "order_audit",
+      "path": "intermediate/order_audit.csv"
     }
   ],
   "figure_files": [],

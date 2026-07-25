@@ -9,7 +9,7 @@ task_type = "tool_orchestration"
 
 [task]
 name = "sciagent/physics-expansion-tool-orchestration-03"
-description = "Orchestrate Pauli-operator construction, Floquet diagonalization, twist-state tracking, graph validation, and sensitivity scoring for a finite quantum spin ring."
+description = "Orchestrate Pauli-operator construction, ordered-versus-reversed Floquet auditing, diagonalization, twist-state tracking, graph validation, and sensitivity scoring for a finite quantum spin ring."
 
 [input_data]
 description = "A quantum Floquet protocol, candidate phase rules, observable weights, and source provenance mounted under /home/agent/data/."
@@ -22,7 +22,7 @@ files = [
 ]
 
 [expected_output]
-description = "A rerunnable quantum tool-orchestration workflow, four intermediate handoff tables, a compact final phase decision, and a scientific report."
+description = "A rerunnable quantum tool-orchestration workflow, five intermediate handoff tables, a compact final phase decision, and a scientific report."
 
 [expected_output.schema]
 answer_json_keys = ["selected_phase_id", "selected_drive_scale", "selected_score_margin", "selected_pi_fraction", "selected_winding_index"]
