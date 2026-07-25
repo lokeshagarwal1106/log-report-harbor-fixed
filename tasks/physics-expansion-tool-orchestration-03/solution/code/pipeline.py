@@ -8,7 +8,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from qiskit.quantum_info import SparsePauliOp
-from scipy.linalg import expm
+from scipy.linalg import eig, expm
 from scipy.optimize import linear_sum_assignment
 
 
@@ -46,8 +46,8 @@ def build_operators(protocol, drive_scale, twist):
         if boundary:
             z_terms.append(({i: "X", j: "Y"}, -0.19 * math.sin(twist)))
             z_terms.append(({i: "Y", j: "X"}, 0.19 * math.sin(twist)))
+        z_terms.append(({i: "Z"}, fields[i]))
         x_terms.append(({i: "X"}, -float(protocol["g_base"]) * float(drive_scale)))
-        x_terms.append(({i: "Z"}, fields[i]))
         x_terms.append(({i: "X", j: "X"}, float(protocol["x_bond"]) * (1.0 + 0.12 * math.cos(twist + i))))
     hz = sparse_op(n, z_terms)
     hx = sparse_op(n, x_terms)
@@ -78,7 +78,7 @@ def floquet_states(protocol, drive_scale, twist):
     n = int(protocol["n_qubits"])
     hz, hx = build_operators(protocol, drive_scale, twist)
     unitary = expm(-1j * float(protocol["tau_x"]) * hx) @ expm(-1j * float(protocol["tau_z"]) * hz)
-    vals, vecs = np.linalg.eig(unitary)
+    vals, vecs = eig(unitary)
     phases = np.angle(vals)
     order = np.lexsort((np.arange(len(phases)), phases))
     phases = phases[order]
@@ -293,15 +293,19 @@ def write_report(path, answer, scores, sens_rows):
     )
     report = f"""# Quantum Floquet phase report
 
-The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. Qiskit SparsePauliOp objects encoded the noncommuting Pauli Hamiltonian terms for each twist and drive scale. SciPy exponentiated the two Hamiltonian pieces, diagonalized the unitary Floquet operator, and solved the one-to-one state tracking assignments. NetworkX then checked whether tracked near-pi states remained connected across the twist sweep. CSV tables record the handoffs between these stages.
+The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. It used Qiskit SparsePauliOp for Pauli matrices, SciPy for matrix exponentials, eigensystems, and assignments, NetworkX for path connectivity, and pandas for the rule and score tables. The first Hamiltonian contains the periodic negative ZZ coupling, the twist-dependent boundary chiral terms, and the site-resolved Z fields. The second Hamiltonian contains the transverse X drive and XX bonds. These operators are built for the mounted drive scales and twist grid before the numerical unitary is formed, so the phase label comes from the quantum model rather than from the candidate-rule table.
 
-The selected phase is `{answer['selected_phase_id']}` at drive scale {answer['selected_drive_scale']:.10g}. Its composite score is {float(selected['composite_score']):.10g}; the nearest alternative is `{runner['phase_id']}` at drive scale {float(runner['drive_scale']):.10g}, giving a runner-up minus selected margin of {answer['selected_score_margin']:.10g}. The selected pi-window track fraction is {answer['selected_pi_fraction']:.10g}, and the selected winding index is {answer['selected_winding_index']:.10g}.
+The numerical stage exponentiates the two Hamiltonian pieces, diagonalizes the unitary Floquet operator, and normalizes every eigenvector before computing observables. The next stage solves a one-to-one assignment between neighboring twist points, which prevents the same eigenstate from being reused when tracks cross or reorder. The graph stage then checks whether each tracked near-pi path remains connected across the twist sweep. These handoffs make the tools load-bearing: changing operator construction, unitary diagonalization, assignment, or connectivity can change the final selected phase or the score margin.
 
-The state-spectrum table supplies quasienergies, global X-parity expectation, staggered Z imbalance, and half-chain entropy. The track table uses overlap-based assignments to connect eigenstates across twists and records phase winding and localization-style counts. The candidate-score table compares those track summaries with each candidate finite-size Floquet phase rule. This makes the tools load-bearing: changing Pauli construction, diagonalization, assignment, or graph connectivity changes the final selected phase or the score margin.
+The selected phase is `{answer['selected_phase_id']}` at drive scale {answer['selected_drive_scale']:.10g}. Its composite score is {float(selected['composite_score']):.10g}; the nearest scored row is `{runner['phase_id']}` at drive scale {float(runner['drive_scale']):.10g}, giving a runner-up minus selected margin of {answer['selected_score_margin']:.10g}. The selected pi-window track fraction is {answer['selected_pi_fraction']:.10g}, and the selected winding index is {answer['selected_winding_index']:.10g}.
 
-The sensitivity audit reran the complete workflow under {len(sens_rows)} changes to the pi-window, entropy, and imbalance cuts. The selected phase and drive scale remained stable in {stable} of {len(sens_rows)} scenarios. A small margin, a changed sensitivity winner, disconnected near-pi tracks, or too few near-pi tracks would limit confidence in the finite-size phase label.
+The state-spectrum table supplies quasienergies, global X-parity expectation, staggered Z imbalance, and half-chain entropy. Near-pi quasienergy membership is used as a finite-size Floquet diagnostic, not as a standalone proof of a phase. Half-chain entropy helps separate localized or weakly mixed eigenstates from more mixed states, while staggered imbalance measures ordered structure in the computational basis. X-parity is kept as a separate symmetry diagnostic so it is not collapsed into the quasienergy evidence. The track table records the mean overlap, phase winding, pi membership count, low-entropy count, imbalance count, and lowercase connected flag for each tracked path. The selected winding index is the mean absolute tracked quasienergy winding of the near-pi paths across the boundary twist sweep.
 
-The result is a finite-size numerical classification of the mounted model, not a thermodynamic proof. It assumes the supplied Hamiltonian coefficients, candidate phase rules, twist grid, and drive grid are the intended quantum protocol. It does not establish behavior for larger systems, open-system decoherence, arbitrary disorder, or continuous parameter regions outside the mounted inputs.
+The candidate-score table compares the computed track summaries with each finite-size phase rule only after the spectrum and track evidence have been produced. The selected row is therefore an evidence-based finite-size match to the mounted protocol, and the runner-up margin reports how sharply that match separates from the nearest scored row.
+
+The sensitivity audit reran the complete workflow under {len(sens_rows)} changes to the pi-window, entropy, and imbalance cuts. The selected phase and drive scale remained stable in {stable} of {len(sens_rows)} scenarios. This is a robustness check over declared analysis choices, not a calibrated probability that the phase is true. A small margin, a changed sensitivity winner, disconnected near-pi tracks, or too few near-pi tracks would limit confidence in the finite-size phase label.
+
+The code rejects non-finite Hamiltonian matrices, failed one-to-one assignments, malformed observable-weight tables, and non-finite phase scores before treating downstream tables as valid scientific evidence. The result is a finite-size numerical classification of the mounted model, not a thermodynamic proof. It assumes the supplied Hamiltonian coefficients, candidate phase rules, twist grid, and drive grid are the intended quantum protocol. It does not establish behavior for larger systems, open-system decoherence, arbitrary disorder, or continuous parameter regions outside the mounted inputs.
 """
     path.write_text(report, encoding="utf-8")
 

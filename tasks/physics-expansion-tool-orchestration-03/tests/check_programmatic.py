@@ -8,7 +8,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 from qiskit.quantum_info import SparsePauliOp
-from scipy.linalg import expm
+from scipy.linalg import eig, expm
 from scipy.optimize import linear_sum_assignment
 
 
@@ -46,8 +46,8 @@ def build_operators(protocol, drive_scale, twist):
         if boundary:
             z_terms.append(({i: "X", j: "Y"}, -0.19 * math.sin(twist)))
             z_terms.append(({i: "Y", j: "X"}, 0.19 * math.sin(twist)))
+        z_terms.append(({i: "Z"}, fields[i]))
         x_terms.append(({i: "X"}, -float(protocol["g_base"]) * float(drive_scale)))
-        x_terms.append(({i: "Z"}, fields[i]))
         x_terms.append(({i: "X", j: "X"}, float(protocol["x_bond"]) * (1.0 + 0.12 * math.cos(twist + i))))
     hz = sparse_op(n, z_terms)
     hx = sparse_op(n, x_terms)
@@ -78,7 +78,7 @@ def floquet_states(protocol, drive_scale, twist):
     n = int(protocol["n_qubits"])
     hz, hx = build_operators(protocol, drive_scale, twist)
     unitary = expm(-1j * float(protocol["tau_x"]) * hx) @ expm(-1j * float(protocol["tau_z"]) * hz)
-    vals, vecs = np.linalg.eig(unitary)
+    vals, vecs = eig(unitary)
     phases = np.angle(vals)
     order = np.lexsort((np.arange(len(phases)), phases))
     phases = phases[order]
@@ -293,7 +293,7 @@ def write_report(path, answer, scores, sens_rows):
     )
     report = f"""# Quantum Floquet phase report
 
-The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. Qiskit SparsePauliOp objects encoded the noncommuting Pauli Hamiltonian terms for each twist and drive scale. SciPy exponentiated the two Hamiltonian pieces, diagonalized the unitary Floquet operator, and solved the one-to-one state tracking assignments. NetworkX then checked whether tracked near-pi states remained connected across the twist sweep. CSV tables record the handoffs between these stages.
+The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. Qiskit SparsePauliOp objects encoded the noncommuting Pauli Hamiltonian terms for each twist and drive scale. SciPy exponentiated the two Hamiltonian pieces, diagonalized the unitary Floquet operator, and solved the one-to-one state tracking assignments. NetworkX then checked whether tracked near-pi states remained connected across the twist sweep. pandas-loaded tables record the rule and score handoffs between these stages.
 
 The selected phase is `{answer['selected_phase_id']}` at drive scale {answer['selected_drive_scale']:.10g}. Its composite score is {float(selected['composite_score']):.10g}; the nearest alternative is `{runner['phase_id']}` at drive scale {float(runner['drive_scale']):.10g}, giving a runner-up minus selected margin of {answer['selected_score_margin']:.10g}. The selected pi-window track fraction is {answer['selected_pi_fraction']:.10g}, and the selected winding index is {answer['selected_winding_index']:.10g}.
 
