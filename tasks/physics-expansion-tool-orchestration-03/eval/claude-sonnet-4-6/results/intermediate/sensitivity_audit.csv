@@ -1,0 +1,6 @@
+scenario_id,scenario,pi_window_rad,entropy_cut,imbalance_cut,selected_phase_id,selected_drive_scale,selected_score,runner_up_phase_id,score_margin
+0,narrow_pi_window,0.34,0.74,0.18,trivial_prethermal_bulk,0.82,0.765046161372087,trivial_prethermal_bulk,0.00483053299565517
+1,wide_pi_window,0.5,0.74,0.18,trivial_prethermal_bulk,0.94,0.520162478966143,trivial_prethermal_bulk,0.227912433521285
+2,strict_entropy,0.42,0.66,0.18,trivial_prethermal_bulk,0.94,0.273441165387445,trivial_prethermal_bulk,0.379658368579506
+3,strict_imbalance,0.42,0.74,0.24,trivial_prethermal_bulk,0.94,0.473441165387445,trivial_prethermal_bulk,0.179658368579506
+4,joint_strict,0.36,0.68,0.22,trivial_prethermal_bulk,0.82,0.765046161372087,trivial_prethermal_bulk,0.00483053299565517

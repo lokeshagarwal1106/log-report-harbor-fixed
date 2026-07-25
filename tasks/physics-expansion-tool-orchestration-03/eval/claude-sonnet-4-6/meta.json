@@ -1,0 +1,18 @@
+{
+  "task": "physics-expansion-tool-orchestration-03",
+  "model": "claude-sonnet-4-6",
+  "agent": "claude-code",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-25T06:06:31Z",
+  "exit_code": 0,
+  "final_reward": 0.5685,
+  "task_fingerprint": "86f72bd46de6bd7202e6cd7210e470b89927e98f48a3644d6ad8984fe0bb40ef",
+  "found": {
+    "reward_details": "2026-07-25__05-48-11/eval_baseline_stage_qg0eNA__8gEfSme/verifier/reward_details.json",
+    "reward_txt": "2026-07-25__05-48-11/eval_baseline_stage_qg0eNA__8gEfSme/verifier/reward.txt",
+    "trajectory": "2026-07-25__05-48-11/eval_baseline_stage_qg0eNA__8gEfSme/agent/trajectory.json",
+    "agent_log": "2026-07-25__05-48-11/eval_baseline_stage_qg0eNA__8gEfSme/agent/claude-code.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_physics-expansion-tool-orchestration-03__claude-sonnet-4-6.log",
+    "results_src": "2026-07-25__05-48-11/eval_baseline_stage_qg0eNA__8gEfSme/artifacts/home/agent/results"
+  }
+}
