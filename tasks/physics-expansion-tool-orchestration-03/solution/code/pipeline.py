@@ -167,7 +167,23 @@ def track_drive(protocol, drive_scale, cuts):
 
 
 def load_rules(path):
-    return pd.read_csv(path).to_dict(orient="records")
+    rows = pd.read_csv(path).to_dict(orient="records")
+    required = {
+        "phase_id",
+        "target_pi_fraction",
+        "target_winding",
+        "target_low_entropy_fraction",
+        "target_imbalance_fraction",
+    }
+    if not rows:
+        raise ValueError("candidate phase rules are empty")
+    for row in rows:
+        if not required.issubset(row.keys()) or not str(row.get("phase_id", "")).strip():
+            raise ValueError("candidate phase rule table is malformed")
+        for key in required - {"phase_id"}:
+            if not math.isfinite(float(row[key])):
+                raise ValueError("candidate phase rule target is non-finite")
+    return rows
 
 
 def score_drive(track_rows, rules, protocol):
@@ -214,8 +230,14 @@ def analyze(data_dir, cuts=None):
     data_dir = Path(data_dir)
     protocol = read_json(data_dir / "protocol.json")
     weights_table = pd.read_csv(data_dir / "observable_weights.csv")
-    if set(weights_table["observable"]) != {"pi_fraction", "winding", "low_entropy_fraction", "imbalance_fraction", "connectivity_penalty"}:
+    required_observables = {"pi_fraction", "winding", "low_entropy_fraction", "imbalance_fraction", "connectivity_penalty"}
+    if not {"observable", "weight"}.issubset(set(weights_table.columns)):
+        raise ValueError("observable weight table has malformed columns")
+    if set(weights_table["observable"]) != required_observables or len(weights_table) != len(required_observables):
         raise ValueError("observable weight table does not match required score terms")
+    for value in weights_table["weight"]:
+        if not math.isfinite(float(value)):
+            raise ValueError("observable weight table has non-finite weights")
     rules = load_rules(data_dir / "candidate_phase_rules.csv")
     if cuts is None:
         cuts = {
@@ -298,7 +320,7 @@ def write_report(path, answer, scores, sens_rows):
     )
     report = f"""# Quantum Floquet phase report
 
-The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. It used Qiskit SparsePauliOp for Pauli matrices, SciPy for matrix exponentials, eigensystems, and assignments, NetworkX for path connectivity, and CSV table joins for the rule and score handoffs. The first Hamiltonian contains the periodic negative ZZ coupling, the twist-dependent boundary chiral terms, and the site-resolved Z fields. The second Hamiltonian contains the transverse X drive and XX bonds. These operators are built for the mounted drive scales and twist grid before the numerical unitary is formed, so the phase label comes from the quantum model rather than from the candidate-rule table.
+The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. It used Qiskit SparsePauliOp for Pauli matrices, SciPy for matrix exponentials, eigensystems, and assignments, NetworkX for path connectivity, and pandas to read and validate the CSV rule and weight tables before constructing score rows from candidate-rule records. The first Hamiltonian contains the periodic negative ZZ coupling, the twist-dependent boundary chiral terms, and the site-resolved Z fields. The second Hamiltonian contains the transverse X drive and XX bonds. These two noncommuting pieces are applied as the ordered Floquet product exp(-i tau_x H_x) exp(-i tau_z H_z), so they are not interchangeable in general. These operators are built for the mounted drive scales and twist grid before the numerical unitary is formed, so the phase label comes from the quantum model rather than from the candidate-rule table.
 
 The numerical stage exponentiates the two Hamiltonian pieces, diagonalizes the unitary Floquet operator, and normalizes every eigenvector before computing observables. The next stage solves a one-to-one assignment between neighboring twist points, which prevents the same eigenstate from being reused when tracks cross or reorder. The graph stage then checks whether each tracked near-pi path remains connected across the twist sweep. These handoffs make the tools load-bearing: changing operator construction, unitary diagonalization, assignment, or connectivity can change the final selected phase or the score margin.
 
@@ -310,7 +332,7 @@ The candidate-score table compares the computed track summaries with each finite
 
 The sensitivity audit reran the complete workflow under {len(sens_rows)} changes to the pi-window, entropy, and imbalance cuts. The selected phase and drive scale remained stable in {stable} of {len(sens_rows)} scenarios, {stability_text}. This is a robustness check over declared analysis choices, not a calibrated probability that the phase is true. A small margin, a changed sensitivity winner, disconnected near-pi tracks, or too few near-pi tracks would limit confidence in the finite-size phase label.
 
-The code rejects non-finite Hamiltonian matrices, failed one-to-one assignments, malformed observable-weight tables, and non-finite phase scores before treating downstream tables as valid scientific evidence. The result is a finite-size numerical classification of the mounted model, not a thermodynamic proof. It assumes the supplied Hamiltonian coefficients, candidate phase rules, twist grid, and drive grid are the intended quantum protocol. It does not establish behavior for larger systems, open-system decoherence, arbitrary disorder, or continuous parameter regions outside the mounted inputs.
+The code rejects non-finite Hamiltonian matrices, failed one-to-one assignments, observable-weight tables that do not contain exactly the five required score terms with finite weights, candidate-rule rows missing a phase id or finite numeric targets, and non-finite phase scores before treating downstream tables as valid scientific evidence. The result is a finite-size numerical classification of the mounted model, not a thermodynamic proof. It assumes the supplied Hamiltonian coefficients, candidate phase rules, twist grid, and drive grid are the intended quantum protocol. It does not establish behavior for larger systems, open-system decoherence, arbitrary disorder, or continuous parameter regions outside the mounted inputs.
 """
     path.write_text(report, encoding="utf-8")
 

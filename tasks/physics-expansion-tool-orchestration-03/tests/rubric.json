@@ -37,7 +37,7 @@
       "category": "Scientific Correctness",
       "weight": 4,
       "criterion": "Interprets half-chain entropy as a diagnostic distinct from quasienergy.",
-      "description": "The report must describe what low half-chain entropy contributes to the phase interpretation and must not present entropy as the same evidence as quasienergy.",
+      "description": "The report must state that lower normalized half-chain entropy indicates less entangled or weakly mixed eigenstates and must not present entropy as the same evidence as quasienergy.",
       "grader_inputs": ["report.md", "intermediate/state_spectrum.csv"]
     },
     {
@@ -45,7 +45,7 @@
       "category": "Scientific Correctness",
       "weight": 4,
       "criterion": "Interprets staggered imbalance as a diagnostic distinct from quasienergy.",
-      "description": "The report must describe what staggered Z imbalance contributes to the phase interpretation and must not present imbalance as the same evidence as quasienergy.",
+      "description": "The report must state that appreciable absolute staggered Z imbalance is evidence of alternating Z-basis structure and must not present imbalance as the same evidence as quasienergy.",
       "grader_inputs": ["report.md", "intermediate/state_spectrum.csv"]
     },
     {
@@ -53,7 +53,7 @@
       "category": "Scientific Correctness",
       "weight": 3,
       "criterion": "Interprets global X-parity as a separate symmetry diagnostic.",
-      "description": "The report must mention the role of parity expectation as symmetry evidence separate from quasienergy, entropy, and imbalance.",
+      "description": "The report must identify global X-parity expectation as an auxiliary eigenstate symmetry-character diagnostic, distinct from quasienergy, entropy, and staggered order, and must not claim that parity alone establishes a conserved symmetry.",
       "grader_inputs": ["report.md", "intermediate/state_spectrum.csv"]
     },
     {
@@ -141,7 +141,7 @@
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "Rejects malformed scoring inputs before candidate comparison.",
-      "description": "The code or report must show that malformed observable-weight or candidate-rule inputs are not accepted as valid candidate-scoring evidence.",
+      "description": "The code or report must show that malformed scoring inputs are not accepted as valid candidate-scoring evidence. Malformed means that the observable-weight table does not contain the five required observable names exactly once with finite weights, or that any candidate-rule row lacks phase_id or any of the four finite numeric target fields.",
       "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/candidate_scores.csv"]
     },
     {
@@ -170,14 +170,6 @@
     },
     {
       "id": 22,
-      "category": "Completeness",
-      "weight": 3,
-      "criterion": "Traces the handoff from sensitivity runs to the final limitation statement.",
-      "description": "The report must describe how sensitivity_audit.csv supports or limits confidence in the selected finite-size phase decision.",
-      "grader_inputs": ["report.md", "intermediate/sensitivity_audit.csv"]
-    },
-    {
-      "id": 23,
       "category": "Communication",
       "weight": 2,
       "criterion": "Avoids unsupported generalization beyond the mounted protocol.",

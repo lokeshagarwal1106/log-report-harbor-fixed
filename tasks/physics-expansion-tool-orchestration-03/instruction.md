@@ -9,7 +9,7 @@ This is a Tool Orchestration task. Correctness depends on transferring quantum e
 1. Qiskit builds the Pauli-operator Hamiltonian pieces for each drive scale and twist.
 2. SciPy exponentiates the Hamiltonian pieces, diagonalizes the Floquet unitary, and solves global one-to-one state assignments.
 3. NetworkX validates connected tracked-state graphs across the twist sweep.
-4. pandas-compatible table joins compare tracked observables with candidate finite-size Floquet phase rules and rerun sensitivity scenarios.
+4. pandas-readable rule and weight tables compare tracked observables with candidate finite-size Floquet phase rules and rerun sensitivity scenarios.
 
 ## Environment and inputs
 

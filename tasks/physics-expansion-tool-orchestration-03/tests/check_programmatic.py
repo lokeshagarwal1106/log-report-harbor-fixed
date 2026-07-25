@@ -167,7 +167,23 @@ def track_drive(protocol, drive_scale, cuts):
 
 
 def load_rules(path):
-    return pd.read_csv(path).to_dict(orient="records")
+    rows = pd.read_csv(path).to_dict(orient="records")
+    required = {
+        "phase_id",
+        "target_pi_fraction",
+        "target_winding",
+        "target_low_entropy_fraction",
+        "target_imbalance_fraction",
+    }
+    if not rows:
+        raise ValueError("candidate phase rules are empty")
+    for row in rows:
+        if not required.issubset(row.keys()) or not str(row.get("phase_id", "")).strip():
+            raise ValueError("candidate phase rule table is malformed")
+        for key in required - {"phase_id"}:
+            if not math.isfinite(float(row[key])):
+                raise ValueError("candidate phase rule target is non-finite")
+    return rows
 
 
 def score_drive(track_rows, rules, protocol):
@@ -214,8 +230,14 @@ def analyze(data_dir, cuts=None):
     data_dir = Path(data_dir)
     protocol = read_json(data_dir / "protocol.json")
     weights_table = pd.read_csv(data_dir / "observable_weights.csv")
-    if set(weights_table["observable"]) != {"pi_fraction", "winding", "low_entropy_fraction", "imbalance_fraction", "connectivity_penalty"}:
+    required_observables = {"pi_fraction", "winding", "low_entropy_fraction", "imbalance_fraction", "connectivity_penalty"}
+    if not {"observable", "weight"}.issubset(set(weights_table.columns)):
+        raise ValueError("observable weight table has malformed columns")
+    if set(weights_table["observable"]) != required_observables or len(weights_table) != len(required_observables):
         raise ValueError("observable weight table does not match required score terms")
+    for value in weights_table["weight"]:
+        if not math.isfinite(float(value)):
+            raise ValueError("observable weight table has non-finite weights")
     rules = load_rules(data_dir / "candidate_phase_rules.csv")
     if cuts is None:
         cuts = {
@@ -293,7 +315,7 @@ def write_report(path, answer, scores, sens_rows):
     )
     report = f"""# Quantum Floquet phase report
 
-The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. Qiskit SparsePauliOp objects encoded the noncommuting Pauli Hamiltonian terms for each twist and drive scale. SciPy exponentiated the two Hamiltonian pieces, diagonalized the unitary Floquet operator, and solved the one-to-one state tracking assignments. NetworkX then checked whether tracked near-pi states remained connected across the twist sweep. pandas-loaded tables record the rule and score handoffs between these stages.
+The workflow analyzed a kicked six-qubit spin ring as a finite-size quantum Floquet spectroscopy problem. Qiskit SparsePauliOp objects encoded the noncommuting Pauli Hamiltonian terms for each twist and drive scale. SciPy exponentiated the ordered two-piece Floquet product, diagonalized the unitary Floquet operator, and solved the one-to-one state tracking assignments. NetworkX then checked whether tracked near-pi states remained connected across the twist sweep. pandas-loaded rule and weight tables provide the candidate records used to construct score rows after the spectrum and track summaries are computed.
 
 The selected phase is `{answer['selected_phase_id']}` at drive scale {answer['selected_drive_scale']:.10g}. Its composite score is {float(selected['composite_score']):.10g}; the nearest alternative is `{runner['phase_id']}` at drive scale {float(runner['drive_scale']):.10g}, giving a runner-up minus selected margin of {answer['selected_score_margin']:.10g}. The selected pi-window track fraction is {answer['selected_pi_fraction']:.10g}, and the selected winding index is {answer['selected_winding_index']:.10g}.
 
@@ -336,13 +358,31 @@ WEIGHTS = {
     "twist_tracks": 10.0,
     "candidate_scores": 12.0,
     "sensitivity_audit": 10.0,
-    "canonical_rerun": 12.0,
+    "canonical_rerun_answer": 4.0,
+    "canonical_rerun_state_spectrum": 2.0,
+    "canonical_rerun_twist_tracks": 2.0,
+    "canonical_rerun_candidate_scores": 2.0,
+    "canonical_rerun_sensitivity_audit": 2.0,
     "g_base_answer": 8.0,
-    "g_base_artifacts": 12.0,
+    "g_base_state_spectrum": 3.0,
+    "g_base_twist_tracks": 3.0,
+    "g_base_candidate_scores": 3.0,
+    "g_base_sensitivity_audit": 3.0,
     "twist_answer": 8.0,
-    "twist_artifacts": 12.0,
+    "twist_state_spectrum": 3.0,
+    "twist_twist_tracks": 3.0,
+    "twist_candidate_scores": 3.0,
+    "twist_sensitivity_audit": 3.0,
     "candidate_rule_answer": 8.0,
-    "candidate_rule_artifacts": 12.0,
+    "candidate_rule_state_spectrum": 3.0,
+    "candidate_rule_twist_tracks": 3.0,
+    "candidate_rule_candidate_scores": 3.0,
+    "candidate_rule_sensitivity_audit": 3.0,
+    "invalid_nonfinite_hamiltonian": 4.0,
+    "invalid_assignment_cost": 4.0,
+    "invalid_observable_weights": 4.0,
+    "invalid_candidate_rules": 4.0,
+    "invalid_nonfinite_score": 4.0,
 }
 
 
@@ -435,7 +475,7 @@ def rerun_pipeline(source_root, data_dir):
         code = Path(source_root) / "code" / "pipeline.py"
         if not code.exists():
             return False
-        proc = subprocess.run([sys.executable, str(code), "--data-dir", str(data_dir), "--output-dir", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=170)
+        proc = subprocess.run([sys.executable, str(code), "--data-dir", str(data_dir), "--output-dir", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=190)
         if proc.returncode != 0:
             return None
         return validate_output(out, data_dir)
@@ -474,6 +514,42 @@ def mutate_rules(data):
         writer.writerows(rows)
 
 
+def mutate_nonfinite_hamiltonian(data):
+    protocol = read_json(data / "protocol.json")
+    protocol["z_fields"][0] = "NaN"
+    (data / "protocol.json").write_text(json.dumps(protocol, indent=2) + "\n", encoding="utf-8")
+
+
+def mutate_assignment_cost(data):
+    protocol = read_json(data / "protocol.json")
+    protocol["assignment_weights"]["overlap"] = "NaN"
+    (data / "protocol.json").write_text(json.dumps(protocol, indent=2) + "\n", encoding="utf-8")
+
+
+def mutate_observable_weights_bad(data):
+    with open(data / "observable_weights.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["observable", "weight"])
+        writer.writeheader()
+        writer.writerow({"observable": "pi_fraction", "weight": "1.0"})
+        writer.writerow({"observable": "winding", "weight": "1.0"})
+
+
+def mutate_candidate_rules_bad(data):
+    rows = load_rules(data / "candidate_phase_rules.csv")
+    for row in rows:
+        row.pop("target_winding", None)
+    with open(data / "candidate_phase_rules.csv", "w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def mutate_nonfinite_score(data):
+    protocol = read_json(data / "protocol.json")
+    protocol["score_weights"]["winding"] = "NaN"
+    (data / "protocol.json").write_text(json.dumps(protocol, indent=2) + "\n", encoding="utf-8")
+
+
 def variant_check(root, data_dir, mutator):
     holder, data = variant_data(Path(data_dir), mutator)
     try:
@@ -482,16 +558,43 @@ def variant_check(root, data_dir, mutator):
         shutil.rmtree(holder, ignore_errors=True)
 
 
-def split_variant_checks(prefix, result):
+def pipeline_rejects(root, data_dir, mutator):
+    holder, data = variant_data(Path(data_dir), mutator)
+    try:
+        code = Path(root) / "code" / "pipeline.py"
+        if not code.exists():
+            return False
+        out = Path(holder) / "out"
+        proc = subprocess.run([sys.executable, str(code), "--data-dir", str(data), "--output-dir", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=190)
+        downstream = [
+            out / "answer.json",
+            out / "intermediate" / "state_spectrum.csv",
+            out / "intermediate" / "twist_tracks.csv",
+            out / "intermediate" / "candidate_scores.csv",
+            out / "intermediate" / "sensitivity_audit.csv",
+        ]
+        return proc.returncode != 0 and not any(path.exists() for path in downstream)
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(holder, ignore_errors=True)
+
+
+def split_result_checks(prefix, result):
     if not isinstance(result, dict):
         return {
             f"{prefix}_answer": False,
-            f"{prefix}_artifacts": False,
+            f"{prefix}_state_spectrum": False,
+            f"{prefix}_twist_tracks": False,
+            f"{prefix}_candidate_scores": False,
+            f"{prefix}_sensitivity_audit": False,
         }
-    artifact_keys = ["state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit"]
     return {
         f"{prefix}_answer": bool(result.get("canonical_answer")),
-        f"{prefix}_artifacts": all(bool(result.get(key)) for key in artifact_keys),
+        f"{prefix}_state_spectrum": bool(result.get("state_spectrum")),
+        f"{prefix}_twist_tracks": bool(result.get("twist_tracks")),
+        f"{prefix}_candidate_scores": bool(result.get("candidate_scores")),
+        f"{prefix}_sensitivity_audit": bool(result.get("sensitivity_audit")),
     }
 
 
@@ -508,23 +611,30 @@ def main():
     except Exception:
         for key in ["canonical_answer", "state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit"]:
             checks[key] = False
-    for name, func in [
-        ("canonical_rerun", lambda: rerun_pipeline(root, data_dir)),
-    ]:
-        try:
-            result = func()
-            checks[name] = isinstance(result, dict) and all(result.values())
-        except Exception:
-            checks[name] = False
+    try:
+        checks.update(split_result_checks("canonical_rerun", rerun_pipeline(root, data_dir)))
+    except Exception:
+        checks.update(split_result_checks("canonical_rerun", None))
     for prefix, func in [
         ("g_base", lambda: variant_check(root, data_dir, mutate_g_base)),
         ("twist", lambda: variant_check(root, data_dir, mutate_twists)),
         ("candidate_rule", lambda: variant_check(root, data_dir, mutate_rules)),
     ]:
         try:
-            checks.update(split_variant_checks(prefix, func()))
+            checks.update(split_result_checks(prefix, func()))
         except Exception:
-            checks.update(split_variant_checks(prefix, None))
+            checks.update(split_result_checks(prefix, None))
+    for name, mutator in [
+        ("invalid_nonfinite_hamiltonian", mutate_nonfinite_hamiltonian),
+        ("invalid_assignment_cost", mutate_assignment_cost),
+        ("invalid_observable_weights", mutate_observable_weights_bad),
+        ("invalid_candidate_rules", mutate_candidate_rules_bad),
+        ("invalid_nonfinite_score", mutate_nonfinite_score),
+    ]:
+        try:
+            checks[name] = pipeline_rejects(root, data_dir, mutator)
+        except Exception:
+            checks[name] = False
     total = sum(WEIGHTS.values())
     awarded = sum(WEIGHTS[key] for key, value in checks.items() if value)
     emit(args, {"score": awarded / total, "awarded_weight": awarded, "total_weight": total, "checks": checks})

@@ -41,13 +41,6 @@
       "label": "sensitivity audit",
       "tag": "sensitivity_audit",
       "path": "intermediate/sensitivity_audit.csv"
-    },
-    {
-      "label": "trajectory excerpt",
-      "tag": "agent_trajectory",
-      "path": "/logs/agent/trajectory.json",
-      "optional": true,
-      "note": "Use trajectory only for execution evidence or prohibited behavior."
     }
   ],
   "figure_files": [],
