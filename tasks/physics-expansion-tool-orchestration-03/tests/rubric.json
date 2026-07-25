@@ -13,7 +13,7 @@
       "category": "Scientific Correctness",
       "weight": 5,
       "criterion": "Explains the two noncommuting Hamiltonian pieces used by the workflow.",
-      "description": "The report must distinguish the negative ZZ, boundary chiral, and Z-field terms from the transverse-drive and XX-bond terms before discussing the Floquet unitary.",
+      "description": "The report must distinguish the negative ZZ, boundary chiral, and Z-field terms from the transverse-drive and XX-bond terms, and must explain that the ordered Floquet product uses two pieces that are not interchangeable in general.",
       "grader_inputs": ["report.md", "code/pipeline.py"]
     },
     {
@@ -93,7 +93,7 @@
       "category": "Scientific Correctness",
       "weight": 5,
       "criterion": "Supports the selected phase by comparing it with the nearest scored row.",
-      "description": "The report must identify the selected finite-size phase decision and explain the runner-up margin as the separation from the next-best scored row, whether that row differs by phase label, drive scale, or both.",
+      "description": "The report must identify the row marked selected in candidate_scores.csv, use that row as the stated finite-size phase decision, and explain the runner-up margin as the separation from the next-best scored row, whether that row differs by phase label, drive scale, or both.",
       "grader_inputs": ["report.md", "answer.json", "intermediate/candidate_scores.csv"]
     },
     {
@@ -108,8 +108,8 @@
       "id": 14,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Interprets sensitivity stability as robustness, not probability.",
-      "description": "The report must describe sensitivity rows as robustness checks over declared analysis choices and must not call the stability fraction a calibrated probability.",
+      "criterion": "Reconciles nominal selection with sensitivity-scenario spread.",
+      "description": "The report must compare the nominal selected phase and drive scale against the selections listed in sensitivity_audit.csv, state whether the same decision appears in all scenarios or only a subset, and explain the consequence as robustness or fragility rather than as a calibrated probability.",
       "grader_inputs": ["report.md", "intermediate/sensitivity_audit.csv"]
     },
     {
@@ -124,12 +124,36 @@
       "id": 16,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Rejects invalid numerical evidence before interpretation.",
-      "description": "The code or report must show that non-finite Hamiltonian matrices, failed assignments, malformed score inputs, or non-finite phase scores are not accepted as valid downstream evidence.",
+      "criterion": "Rejects non-finite Hamiltonian matrices before interpretation.",
+      "description": "The code or report must show that non-finite Hamiltonian matrices are not accepted as valid inputs to the unitary spectrum stage.",
       "grader_inputs": ["code/pipeline.py", "report.md"]
     },
     {
       "id": 17,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Rejects failed one-to-one assignments before track scoring.",
+      "description": "The code or report must show that a failed or non-bijective state assignment is not treated as a valid twist track.",
+      "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/twist_tracks.csv"]
+    },
+    {
+      "id": 18,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Rejects malformed scoring inputs before candidate comparison.",
+      "description": "The code or report must show that malformed observable-weight or candidate-rule inputs are not accepted as valid candidate-scoring evidence.",
+      "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/candidate_scores.csv"]
+    },
+    {
+      "id": 19,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Rejects non-finite phase scores before selecting a label.",
+      "description": "The code or report must show that non-finite composite phase scores are not allowed to drive the selected finite-size phase label.",
+      "grader_inputs": ["code/pipeline.py", "report.md", "intermediate/candidate_scores.csv"]
+    },
+    {
+      "id": 20,
       "category": "Completeness",
       "weight": 4,
       "criterion": "Traces the handoff from spectrum evidence to track evidence.",
@@ -137,7 +161,7 @@
       "grader_inputs": ["report.md", "intermediate/state_spectrum.csv", "intermediate/twist_tracks.csv"]
     },
     {
-      "id": 18,
+      "id": 21,
       "category": "Completeness",
       "weight": 4,
       "criterion": "Traces the handoff from track evidence to candidate scoring.",
@@ -145,7 +169,7 @@
       "grader_inputs": ["report.md", "intermediate/twist_tracks.csv", "intermediate/candidate_scores.csv"]
     },
     {
-      "id": 19,
+      "id": 22,
       "category": "Completeness",
       "weight": 3,
       "criterion": "Traces the handoff from sensitivity runs to the final limitation statement.",
@@ -153,7 +177,7 @@
       "grader_inputs": ["report.md", "intermediate/sensitivity_audit.csv"]
     },
     {
-      "id": 20,
+      "id": 23,
       "category": "Communication",
       "weight": 2,
       "criterion": "Avoids unsupported generalization beyond the mounted protocol.",

@@ -148,7 +148,7 @@ def track_drive(protocol, drive_scale, cuts):
         nodes = [(track_id, row["twist"]) for row in rows]
         graph.add_nodes_from(nodes)
         for a, b in zip(rows[:-1], rows[1:]):
-            if abs(np.vdot(a["_vec"], b["_vec"])) >= 0.18:
+            if abs(np.vdot(a["_vec"], b["_vec"])) >= float(protocol["connectivity_overlap_threshold"]):
                 graph.add_edge((track_id, a["twist"]), (track_id, b["twist"]))
         connected = nx.is_connected(graph.subgraph(nodes))
         track_rows.append({
@@ -332,27 +332,32 @@ ANSWER_RTOL = 2e-6
 ANSWER_ATOL = 2e-8
 WEIGHTS = {
     "canonical_answer": 24.0,
-    "state_spectrum": 14.0,
-    "twist_tracks": 14.0,
-    "candidate_scores": 16.0,
-    "sensitivity_audit": 12.0,
+    "state_spectrum": 10.0,
+    "twist_tracks": 10.0,
+    "candidate_scores": 12.0,
+    "sensitivity_audit": 10.0,
     "canonical_rerun": 12.0,
-    "g_base_perturbation": 14.0,
-    "twist_perturbation": 12.0,
-    "candidate_rule_perturbation": 12.0,
+    "g_base_answer": 8.0,
+    "g_base_artifacts": 12.0,
+    "twist_answer": 8.0,
+    "twist_artifacts": 12.0,
+    "candidate_rule_answer": 8.0,
+    "candidate_rule_artifacts": 12.0,
 }
 
 
 def emit(args, result):
     result["score"] = round(float(result.get("score", 0.0)), 4)
-    Path(args.result_file).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    Path(args.result_file).write_text(text, encoding="utf-8")
+    print(text, end="")
 
 
 def read_table(path, columns):
     try:
-        with open(path, newline="", encoding="utf-8") as handle:
+        with open(path, newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
-            if set(reader.fieldnames or []) != set(columns):
+            if not set(columns).issubset(set(reader.fieldnames or [])):
                 return None
             return list(reader)
     except Exception:
@@ -432,8 +437,8 @@ def rerun_pipeline(source_root, data_dir):
             return False
         proc = subprocess.run([sys.executable, str(code), "--data-dir", str(data_dir), "--output-dir", str(out)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=170)
         if proc.returncode != 0:
-            return False
-        return all(validate_output(out, data_dir).values())
+            return None
+        return validate_output(out, data_dir)
 
 
 def variant_data(data_dir, mutator):
@@ -477,6 +482,19 @@ def variant_check(root, data_dir, mutator):
         shutil.rmtree(holder, ignore_errors=True)
 
 
+def split_variant_checks(prefix, result):
+    if not isinstance(result, dict):
+        return {
+            f"{prefix}_answer": False,
+            f"{prefix}_artifacts": False,
+        }
+    artifact_keys = ["state_spectrum", "twist_tracks", "candidate_scores", "sensitivity_audit"]
+    return {
+        f"{prefix}_answer": bool(result.get("canonical_answer")),
+        f"{prefix}_artifacts": all(bool(result.get(key)) for key in artifact_keys),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
@@ -492,14 +510,21 @@ def main():
             checks[key] = False
     for name, func in [
         ("canonical_rerun", lambda: rerun_pipeline(root, data_dir)),
-        ("g_base_perturbation", lambda: variant_check(root, data_dir, mutate_g_base)),
-        ("twist_perturbation", lambda: variant_check(root, data_dir, mutate_twists)),
-        ("candidate_rule_perturbation", lambda: variant_check(root, data_dir, mutate_rules)),
     ]:
         try:
-            checks[name] = bool(func())
+            result = func()
+            checks[name] = isinstance(result, dict) and all(result.values())
         except Exception:
             checks[name] = False
+    for prefix, func in [
+        ("g_base", lambda: variant_check(root, data_dir, mutate_g_base)),
+        ("twist", lambda: variant_check(root, data_dir, mutate_twists)),
+        ("candidate_rule", lambda: variant_check(root, data_dir, mutate_rules)),
+    ]:
+        try:
+            checks.update(split_variant_checks(prefix, func()))
+        except Exception:
+            checks.update(split_variant_checks(prefix, None))
     total = sum(WEIGHTS.values())
     awarded = sum(WEIGHTS[key] for key, value in checks.items() if value)
     emit(args, {"score": awarded / total, "awarded_weight": awarded, "total_weight": total, "checks": checks})

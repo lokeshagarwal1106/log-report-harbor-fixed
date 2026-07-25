@@ -1,7 +1,7 @@
 {
-  "selected_drive_scale": 1.06,
+  "selected_drive_scale": 0.82,
   "selected_phase_id": "trivial_prethermal_bulk",
-  "selected_pi_fraction": 0.09375,
-  "selected_score_margin": 0.0203416314,
-  "selected_winding_index": 0.0006601486
+  "selected_pi_fraction": 0.046875,
+  "selected_score_margin": 0.004830533,
+  "selected_winding_index": 0.0015928356
 }

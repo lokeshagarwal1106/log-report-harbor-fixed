@@ -12,6 +12,7 @@
   "pi_window_rad": 0.42,
   "entropy_cut": 0.74,
   "imbalance_cut": 0.18,
+  "connectivity_overlap_threshold": 0.90,
   "assignment_weights": {
     "overlap": 1.0,
     "phase": 0.45,
