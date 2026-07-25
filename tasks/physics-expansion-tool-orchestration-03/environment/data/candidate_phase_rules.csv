@@ -1,0 +1,6 @@
+phase_id,target_pi_fraction,target_winding,target_low_entropy_fraction,target_imbalance_fraction,notes
+pi_spin_glass_edge,0.28,0.50,0.62,0.55,pi-localized edge response with half winding
+trivial_prethermal_bulk,0.08,0.00,0.25,0.20,bulk-like trivial response
+thermal_resonant_mixer,0.18,0.00,0.05,0.05,high-entropy resonant mixing
+anomalous_floquet_pump,0.24,1.00,0.35,0.30,full winding anomalous pump
+symmetry_locked_doublet,0.38,0.00,0.68,0.60,near-pi doublets without winding

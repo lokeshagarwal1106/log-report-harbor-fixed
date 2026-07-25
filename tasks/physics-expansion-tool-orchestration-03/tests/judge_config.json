@@ -1,0 +1,55 @@
+{
+  "task_context": "You are an expert evaluator of quantum physics tool orchestration. You are grading an AI agent that had to build a local Qiskit, SciPy, NetworkX, and table-based workflow to classify a finite-size Floquet spin-ring phase.",
+  "text_deliverables": [
+    {
+      "label": "report",
+      "tag": "agent_report",
+      "path": "report.md"
+    },
+    {
+      "label": "code",
+      "tag": "agent_code",
+      "code_dir": "code",
+      "required_files": [
+        "pipeline.py"
+      ],
+      "max_files": 8,
+      "note": "Verify implementation criteria against the code and report, not only prose."
+    },
+    {
+      "label": "answer.json",
+      "tag": "agent_answer",
+      "path": "answer.json",
+      "note": "Exact numeric correctness is owned by check_programmatic.py; judge only interpretation and consistency."
+    },
+    {
+      "label": "state spectrum",
+      "tag": "state_spectrum",
+      "path": "intermediate/state_spectrum.csv"
+    },
+    {
+      "label": "twist tracks",
+      "tag": "twist_tracks",
+      "path": "intermediate/twist_tracks.csv"
+    },
+    {
+      "label": "candidate scores",
+      "tag": "candidate_scores",
+      "path": "intermediate/candidate_scores.csv"
+    },
+    {
+      "label": "sensitivity audit",
+      "tag": "sensitivity_audit",
+      "path": "intermediate/sensitivity_audit.csv"
+    },
+    {
+      "label": "trajectory excerpt",
+      "tag": "agent_trajectory",
+      "path": "/logs/agent/trajectory.json",
+      "optional": true,
+      "note": "Use trajectory only for execution evidence or prohibited behavior."
+    }
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}

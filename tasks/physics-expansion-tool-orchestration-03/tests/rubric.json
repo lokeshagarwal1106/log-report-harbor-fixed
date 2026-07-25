@@ -1,0 +1,234 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Correctly frames the task as finite-size Floquet phase classification from executed quantum evidence.",
+      "description": "The report must explain that the selected phase label is a finite-size classification based on the mounted kicked spin-ring protocol, not a thermodynamic or open-system proof.",
+      "grader_inputs": [
+        "report.md",
+        "answer.json",
+        "intermediate/candidate_scores.csv"
+      ]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Uses Qiskit Pauli operators as the Hamiltonian handoff rather than treating candidate rules as the data source.",
+      "description": "The submitted code or trajectory must show Pauli-string construction for the two Hamiltonian pieces, and the report must connect that construction to the Floquet spectra.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md",
+        "trajectory"
+      ]
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Uses SciPy numerical linear algebra for the Floquet unitary and eigenstate evidence.",
+      "description": "The workflow must compute matrix exponentials or equivalent unitary evolution and diagonalize the resulting unitary to obtain eigenphases and eigenvectors used downstream.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md",
+        "intermediate/state_spectrum.csv",
+        "trajectory"
+      ]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Interprets quasienergy near-pi structure as a Floquet diagnostic with finite-size limitations.",
+      "description": "The report must discuss the role of pi-window membership or quasienergy structure in the phase decision without claiming exact many-body phase order.",
+      "grader_inputs": [
+        "report.md",
+        "intermediate/twist_tracks.csv"
+      ]
+    },
+    {
+      "id": 5,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Interprets entanglement and staggered imbalance as distinct eigenstate diagnostics.",
+      "description": "The report must explain why half-chain entropy and staggered imbalance provide information not contained in quasienergy alone.",
+      "grader_inputs": [
+        "report.md",
+        "intermediate/state_spectrum.csv"
+      ]
+    },
+    {
+      "id": 6,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "Propagates twist-state tracking through a global one-to-one assignment.",
+      "description": "The report, code, or intermediate table must support that tracks are built by one-to-one matching across twist values and that those tracks feed candidate scoring.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md",
+        "intermediate/twist_tracks.csv",
+        "trajectory"
+      ]
+    },
+    {
+      "id": 7,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Uses graph connectivity as a load-bearing validation of tracked near-pi states.",
+      "description": "The workflow evidence must show a connectedness calculation over tracked states and the report must explain how disconnected pi tracks affect confidence or score.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md",
+        "intermediate/twist_tracks.csv"
+      ]
+    },
+    {
+      "id": 8,
+      "category": "Execution & Validation",
+      "weight": 5,
+      "criterion": "Runs sensitivity scenarios by recomputing the workflow rather than copying the nominal selection.",
+      "description": "The sensitivity audit must contain scenario-specific rows and the report must interpret whether the selected phase and drive scale remain stable.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md",
+        "intermediate/sensitivity_audit.csv",
+        "trajectory"
+      ]
+    },
+    {
+      "id": 9,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Supports the final selected phase with comparison against the nearest alternative.",
+      "description": "The report must identify the selected row and compare it with a runner-up using margin or score evidence from candidate_scores.csv.",
+      "grader_inputs": [
+        "report.md",
+        "intermediate/candidate_scores.csv",
+        "answer.json"
+      ]
+    },
+    {
+      "id": 10,
+      "category": "Completeness",
+      "weight": 4,
+      "criterion": "Maintains cross-artifact consistency between answer.json and candidate_scores.csv.",
+      "description": "The selected phase, drive scale, score margin, pi fraction, and winding index described in the report must agree with the selected row and answer.json.",
+      "grader_inputs": [
+        "report.md",
+        "answer.json",
+        "intermediate/candidate_scores.csv"
+      ]
+    },
+    {
+      "id": 11,
+      "category": "Completeness",
+      "weight": 4,
+      "criterion": "Explains every required intermediate table as a handoff between tools.",
+      "description": "The report must describe what state_spectrum.csv, twist_tracks.csv, candidate_scores.csv, and sensitivity_audit.csv contribute to the final decision.",
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 12,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Validates numerical and schema failures before downstream scoring.",
+      "description": "The code or report must show validation of finite Hamiltonians, eigenvectors, assignments, scores, or malformed stages, and must not treat invalid evidence as valid.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md"
+      ]
+    },
+    {
+      "id": 13,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Handles the role of boundary twist in the quantum protocol.",
+      "description": "The report must connect the twist sweep to phase winding or tracked-state continuity, not merely list twist values.",
+      "grader_inputs": [
+        "report.md",
+        "intermediate/twist_tracks.csv"
+      ]
+    },
+    {
+      "id": 14,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Explains the meaning of the selected winding index.",
+      "description": "The report must describe winding as a tracked quasienergy response across twist, with the magnitude-based interpretation used by the workflow.",
+      "grader_inputs": [
+        "report.md",
+        "answer.json"
+      ]
+    },
+    {
+      "id": 15,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Uses candidate phase rules only after computing quantum observables.",
+      "description": "The workflow must not select a phase solely from candidate_phase_rules.csv; computed spectrum and track summaries must feed the comparison.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "report.md",
+        "intermediate/state_spectrum.csv",
+        "intermediate/twist_tracks.csv"
+      ]
+    },
+    {
+      "id": 16,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "States limitations bounded to the mounted finite spin ring and supplied protocol.",
+      "description": "The report must state that conclusions are limited to the finite system size and mounted protocol, including the closed-system unitary model.",
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 17,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Reports selected stability under sensitivity without overclaiming probability.",
+      "description": "The report must discuss sensitivity stability as robustness to declared analysis choices rather than as a calibrated probability of the phase being true.",
+      "grader_inputs": [
+        "report.md",
+        "intermediate/sensitivity_audit.csv"
+      ]
+    },
+    {
+      "id": 18,
+      "category": "Execution & Validation",
+      "weight": 3,
+      "criterion": "Produces rerunnable offline code using only mounted inputs.",
+      "description": "The submitted code must be runnable with --data-dir and --output-dir, use local inputs, and avoid live network dependence.",
+      "grader_inputs": [
+        "code/pipeline.py",
+        "trajectory"
+      ]
+    },
+    {
+      "id": 19,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Keeps parity, imbalance, entropy, and quasienergy diagnostics scientifically separated.",
+      "description": "The report should not collapse all observables into a single unexplained score; it must identify at least two distinct diagnostic roles.",
+      "grader_inputs": [
+        "report.md"
+      ]
+    },
+    {
+      "id": 20,
+      "category": "Communication",
+      "weight": 2,
+      "criterion": "Presents the result as a reproducible workflow decision.",
+      "description": "The report must be concise and make clear how another researcher can inspect the intermediate evidence to reproduce the decision.",
+      "grader_inputs": [
+        "report.md",
+        "intermediate/candidate_scores.csv"
+      ]
+    }
+  ]
+}
