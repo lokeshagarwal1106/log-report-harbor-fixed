@@ -3,16 +3,16 @@
   "model": "gpt-5.4",
   "agent": "codex",
   "harbor_version": "0.18.0",
-  "timestamp_utc": "2026-07-25T05:53:43Z",
+  "timestamp_utc": "2026-07-25T14:57:19Z",
   "exit_code": 0,
-  "final_reward": 0.8875,
-  "task_fingerprint": "86f72bd46de6bd7202e6cd7210e470b89927e98f48a3644d6ad8984fe0bb40ef",
+  "final_reward": 0.6743,
+  "task_fingerprint": "95086e39faf0ee314794f8c05d25f370a102fa44c2288e1625ba550a041abbe9",
   "found": {
-    "reward_details": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/verifier/reward_details.json",
-    "reward_txt": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/verifier/reward.txt",
-    "trajectory": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/agent/trajectory.json",
-    "agent_log": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/agent/codex.txt",
+    "reward_details": "2026-07-25__14-51-10/eval_baseline_stage_x8V99B__APQqBaz/verifier/reward_details.json",
+    "reward_txt": "2026-07-25__14-51-10/eval_baseline_stage_x8V99B__APQqBaz/verifier/reward.txt",
+    "trajectory": "2026-07-25__14-51-10/eval_baseline_stage_x8V99B__APQqBaz/agent/trajectory.json",
+    "agent_log": "2026-07-25__14-51-10/eval_baseline_stage_x8V99B__APQqBaz/agent/codex.txt",
     "harbor_stdout": "/tmp/harbor_baseline_physics-expansion-tool-orchestration-03__gpt-5.4.log",
-    "results_src": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/artifacts/home/agent/results"
+    "results_src": "2026-07-25__14-51-10/eval_baseline_stage_x8V99B__APQqBaz/artifacts/home/agent/results"
   }
 }

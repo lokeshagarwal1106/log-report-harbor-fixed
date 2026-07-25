@@ -1,42 +1,63 @@
 {
-  "final_reward": 0.8875,
+  "final_reward": 0.6743,
   "setup_errors": [],
   "components": {
     "programmatic": {
       "weight": 0.55,
-      "score": 1.0
+      "score": 0.6266
     },
     "llm_judge": {
       "weight": 0.45,
-      "score": 0.75
+      "score": 0.7326
     }
   },
   "programmatic_details": {
-    "awarded_weight": 130.0,
+    "awarded_weight": 99.0,
     "checks": {
-      "candidate_rule_perturbation": true,
-      "candidate_scores": true,
+      "candidate_rule_answer": true,
+      "candidate_rule_candidate_scores": false,
+      "candidate_rule_sensitivity_audit": false,
+      "candidate_rule_state_spectrum": true,
+      "candidate_rule_twist_tracks": false,
+      "candidate_scores": false,
       "canonical_answer": true,
-      "canonical_rerun": true,
-      "g_base_perturbation": true,
-      "sensitivity_audit": true,
+      "canonical_rerun_answer": true,
+      "canonical_rerun_candidate_scores": false,
+      "canonical_rerun_sensitivity_audit": false,
+      "canonical_rerun_state_spectrum": true,
+      "canonical_rerun_twist_tracks": false,
+      "g_base_answer": true,
+      "g_base_candidate_scores": false,
+      "g_base_sensitivity_audit": true,
+      "g_base_state_spectrum": true,
+      "g_base_twist_tracks": false,
+      "invalid_assignment_cost": true,
+      "invalid_candidate_rules": true,
+      "invalid_nonfinite_hamiltonian": true,
+      "invalid_nonfinite_score": true,
+      "invalid_observable_weights": true,
+      "sensitivity_audit": false,
       "state_spectrum": true,
-      "twist_perturbation": true,
-      "twist_tracks": true
+      "twist_answer": true,
+      "twist_candidate_scores": false,
+      "twist_sensitivity_audit": true,
+      "twist_state_spectrum": true,
+      "twist_tracks": false,
+      "twist_twist_tracks": false
     },
-    "score": 1.0,
-    "total_weight": 130.0
+    "score": 0.6266,
+    "total_weight": 158.0
   },
   "llm_judge_details": {
     "artifact_preflight": {
       "failures": [],
       "passed": true
     },
-    "max_score": 80.0,
+    "max_score": 86.0,
     "mode": "anthropic_per_criterion",
-    "rubric_items": 20,
-    "score": 0.75,
-    "score_fraction": 0.75,
+    "rubric_items": 22,
+    "score": 0.7326,
+    "score_fraction": 0.7326,
     "scores": {
       "1": {
         "pass": true,
@@ -49,8 +70,8 @@
         "weight": 4.0
       },
       "11": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 4.0
       },
       "12": {
@@ -64,13 +85,13 @@
         "weight": 4.0
       },
       "14": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "15": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "16": {
@@ -81,24 +102,34 @@
       "17": {
         "pass": true,
         "verdict": "PASS",
-        "weight": 4.0
+        "weight": 3.0
       },
       "18": {
         "pass": true,
         "verdict": "PASS",
-        "weight": 4.0
+        "weight": 3.0
       },
       "19": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       },
       "2": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "20": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 4.0
+      },
+      "21": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 4.0
+      },
+      "22": {
         "pass": true,
         "verdict": "PASS",
         "weight": 2.0
@@ -114,18 +145,18 @@
         "weight": 4.0
       },
       "5": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 4.0
       },
       "6": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 4.0
       },
       "7": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 3.0
       },
       "8": {
@@ -134,16 +165,14 @@
         "weight": 4.0
       },
       "9": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 4.0
       }
     },
     "stop_reason": "end_turn",
-    "total_score": 60.0,
-    "verdicts_returned": 20,
-    "warnings": [
-      "trajectory.json: trajectory filtered to 21 'steps' events (long fields/arrays capped)"
-    ]
+    "total_score": 63.0,
+    "verdicts_returned": 22,
+    "warnings": []
   }
 }
