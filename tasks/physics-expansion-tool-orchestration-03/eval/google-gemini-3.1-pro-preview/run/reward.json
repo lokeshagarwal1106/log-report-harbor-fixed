@@ -1,0 +1,149 @@
+{
+  "final_reward": 0.2928,
+  "setup_errors": [],
+  "components": {
+    "programmatic": {
+      "weight": 0.55,
+      "score": 0.2154
+    },
+    "llm_judge": {
+      "weight": 0.45,
+      "score": 0.3875
+    }
+  },
+  "programmatic_details": {
+    "awarded_weight": 28.0,
+    "checks": {
+      "candidate_rule_perturbation": false,
+      "candidate_scores": false,
+      "canonical_answer": false,
+      "canonical_rerun": false,
+      "g_base_perturbation": false,
+      "sensitivity_audit": false,
+      "state_spectrum": true,
+      "twist_perturbation": false,
+      "twist_tracks": true
+    },
+    "score": 0.2154,
+    "total_weight": 130.0
+  },
+  "llm_judge_details": {
+    "artifact_preflight": {
+      "failures": [],
+      "passed": true
+    },
+    "max_score": 80.0,
+    "mode": "anthropic_per_criterion",
+    "rubric_items": 20,
+    "score": 0.3875,
+    "score_fraction": 0.3875,
+    "scores": {
+      "1": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 5.0
+      },
+      "10": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "11": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "12": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 5.0
+      },
+      "13": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "14": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 4.0
+      },
+      "15": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "16": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "17": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "18": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "19": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 3.0
+      },
+      "2": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "20": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 2.0
+      },
+      "3": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "4": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "5": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 4.0
+      },
+      "6": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 4.0
+      },
+      "7": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 3.0
+      },
+      "8": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 4.0
+      },
+      "9": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      }
+    },
+    "stop_reason": "end_turn",
+    "total_score": 31.0,
+    "verdicts_returned": 20,
+    "warnings": [
+      "trajectory.json: trajectory filtered to 50 'steps' events (long fields/arrays capped)"
+    ]
+  }
+}
