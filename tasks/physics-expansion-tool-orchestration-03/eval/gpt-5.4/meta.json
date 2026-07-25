@@ -1,0 +1,18 @@
+{
+  "task": "physics-expansion-tool-orchestration-03",
+  "model": "gpt-5.4",
+  "agent": "codex",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-25T05:53:43Z",
+  "exit_code": 0,
+  "final_reward": 0.8875,
+  "task_fingerprint": "86f72bd46de6bd7202e6cd7210e470b89927e98f48a3644d6ad8984fe0bb40ef",
+  "found": {
+    "reward_details": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/verifier/reward_details.json",
+    "reward_txt": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/verifier/reward.txt",
+    "trajectory": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/agent/trajectory.json",
+    "agent_log": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/agent/codex.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_physics-expansion-tool-orchestration-03__gpt-5.4.log",
+    "results_src": "2026-07-25__05-48-15/eval_baseline_stage_tJUq8x__ELrwUjb/artifacts/home/agent/results"
+  }
+}
