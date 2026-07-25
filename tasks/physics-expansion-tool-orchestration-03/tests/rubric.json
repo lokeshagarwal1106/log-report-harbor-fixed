@@ -141,7 +141,7 @@
       "category": "Execution & Validation",
       "weight": 3,
       "criterion": "Explains why finite candidate-rule targets are necessary for comparison.",
-      "description": "The report must explain that uniquely identified candidate phase rules with finite numeric target observables are necessary before rule-distance comparisons can be interpreted scientifically.",
+      "description": "The report must explain that finite numeric candidate-rule target observables are necessary before rule-distance comparisons can be interpreted scientifically.",
       "grader_inputs": ["report.md", "intermediate/candidate_scores.csv"]
     },
     {
