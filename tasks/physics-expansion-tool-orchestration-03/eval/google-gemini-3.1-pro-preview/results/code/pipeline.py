@@ -1,325 +1,257 @@
-import argparse, json, os, csv
+import argparse
+import json
+import os
 import numpy as np
-import scipy.linalg
-from scipy.optimize import linear_sum_assignment
+import scipy.linalg as la
 from qiskit.quantum_info import SparsePauliOp
-import networkx as nx
+from scipy.optimize import linear_sum_assignment
+import pandas as pd
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--data-dir', required=True)
     parser.add_argument('--output-dir', required=True)
-    args = parser.parse_args()
+    return parser.parse_args()
+
+def run():
+    args = parse_args()
+    data_dir = args.data_dir
+    out_dir = args.output_dir
+    os.makedirs(os.path.join(out_dir, 'code'), exist_ok=True)
+    os.makedirs(os.path.join(out_dir, 'intermediate'), exist_ok=True)
     
-    with open(os.path.join(args.data_dir, 'protocol.json'), 'r') as f:
+    # Read inputs
+    with open(os.path.join(data_dir, 'protocol.json')) as f:
         config = json.load(f)
+    candidates_df = pd.read_csv(os.path.join(data_dir, 'candidate_phase_rules.csv'))
+    candidates = candidates_df.to_dict('records')
+    
+    n = config['n_qubits']
+    jzz, g_base, x_bond = config['jzz'], config['g_base'], config['x_bond']
+    z_fields, tau_x, tau_z = config['z_fields'], config['tau_x'], config['tau_z']
+    
+    # Operators
+    parity_op = SparsePauliOp("X" * n).to_matrix()
+    z_labels, z_coeffs = [], []
+    for i in range(n):
+        s = ['I'] * n; s[i] = 'Z'
+        z_labels.append("".join(s)[::-1]); z_coeffs.append(((-1)**i) / n)
+    stag_z_op = SparsePauliOp(z_labels, z_coeffs).to_matrix()
+    
+    def get_entropy(psi):
+        psi = psi / la.norm(psi)
+        dim = int(np.sqrt(len(psi)))
+        s = la.svd(psi.reshape(dim, dim), compute_uv=False)
+        p = s**2; p = p[p > 1e-12]
+        return -np.sum(p * np.log(p)) / np.log(dim)
+    
+    def get_U(drive_scale, twist):
+        labels_z, coeffs_z = [], []
+        for i in range(n):
+            s = ['I'] * n
+            s[i] = 'Z'; s[(i+1)%n] = 'Z'
+            coeffs_z.append(-jzz * np.cos(twist) if i == n-1 else -jzz)
+            labels_z.append("".join(s)[::-1])
+        for i in range(n):
+            s = ['I'] * n; s[i] = 'Z'
+            labels_z.append("".join(s)[::-1]); coeffs_z.append(z_fields[i])
+        s1 = ['I'] * n; s1[n-1] = 'X'; s1[0] = 'Y'
+        labels_z.append("".join(s1)[::-1]); coeffs_z.append(-0.19 * np.sin(twist))
+        s2 = ['I'] * n; s2[n-1] = 'Y'; s2[0] = 'X'
+        labels_z.append("".join(s2)[::-1]); coeffs_z.append(0.19 * np.sin(twist))
+        H_z = SparsePauliOp(labels_z, coeffs_z).to_matrix()
         
-    cands = []
-    with open(os.path.join(args.data_dir, 'candidate_phase_rules.csv'), 'r') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            row['target_pi_fraction'] = float(row['target_pi_fraction'])
-            row['target_winding'] = float(row['target_winding'])
-            row['target_low_entropy_fraction'] = float(row['target_low_entropy_fraction'])
-            row['target_imbalance_fraction'] = float(row['target_imbalance_fraction'])
-            cands.append(row)
-            
-    def make_pauli_string(char, pos, n=6):
-        s = ['I'] * n
-        s[5 - pos] = char
-        return "".join(s)
-    def make_pauli_string_2(char1, pos1, char2, pos2, n=6):
-        s = ['I'] * n
-        s[5 - pos1] = char1
-        s[5 - pos2] = char2
-        return "".join(s)
-        
-    def build_U(scale, twist):
-        paulis_z, coeffs_z = [], []
-        for i in range(5):
-            paulis_z.append(make_pauli_string_2('Z', i, 'Z', (i+1)%6))
-            coeffs_z.append(-config["jzz"])
-        paulis_z.append(make_pauli_string_2('Z', 5, 'Z', 0))
-        coeffs_z.append(-config["jzz"] * np.cos(twist))
-        for i in range(6):
-            paulis_z.append(make_pauli_string('Z', i))
-            coeffs_z.append(config["z_fields"][i])
-        paulis_z.append(make_pauli_string_2('Y', 0, 'X', 5))
-        coeffs_z.append(-0.19 * np.sin(twist))
-        paulis_z.append(make_pauli_string_2('X', 0, 'Y', 5))
-        coeffs_z.append(0.19 * np.sin(twist))
-        Hz = SparsePauliOp(paulis_z, coeffs_z).to_matrix()
-        
-        paulis_x, coeffs_x = [], []
-        for i in range(6):
-            paulis_x.append(make_pauli_string('X', i))
-            coeffs_x.append(-config["g_base"] * scale)
-        for i in range(6):
-            paulis_x.append(make_pauli_string_2('X', i, 'X', (i+1)%6))
-            coeffs_x.append(config["x_bond"] * (1 + 0.12 * np.cos(twist + i)))
-        Hx = SparsePauliOp(paulis_x, coeffs_x).to_matrix()
-        return scipy.linalg.expm(-1j * config["tau_x"] * Hx) @ scipy.linalg.expm(-1j * config["tau_z"] * Hz)
+        labels_x, coeffs_x = [], []
+        for i in range(n):
+            s = ['I'] * n; s[i] = 'X'
+            labels_x.append("".join(s)[::-1]); coeffs_x.append(-g_base * drive_scale)
+        for i in range(n):
+            s = ['I'] * n; s[i] = 'X'; s[(i+1)%n] = 'X'
+            labels_x.append("".join(s)[::-1]); coeffs_x.append(x_bond * (1 + 0.12 * np.cos(twist + i)))
+        H_x = SparsePauliOp(labels_x, coeffs_x).to_matrix()
+        return la.expm(-1j * tau_x * H_x) @ la.expm(-1j * tau_z * H_z)
 
-    def half_chain_entropy(psi):
-        psi_mat = psi.reshape(8, 8)
-        s = np.linalg.svd(psi_mat, compute_uv=False)
-        evals = s**2
-        evals = evals[evals > 1e-15]
-        return -np.sum(evals * np.log(evals)) / np.log(8)
-
-    X_op = SparsePauliOp(["XXXXXX"]).to_matrix()
-    Z_ops = [SparsePauliOp([make_pauli_string('Z', i)]).to_matrix() for i in range(6)]
-
-    def get_observables(v):
-        parity = np.real(np.vdot(v, X_op @ v))
-        sz = np.sum([ (-1)**i * np.real(np.vdot(v, Z_ops[i] @ v)) for i in range(6) ]) / 6
-        return parity, sz, half_chain_entropy(v)
-
-    def circ_dist(p1, p2):
-        d = np.abs(p1 - p2)
-        return np.minimum(d, 2*np.pi - d)
-
-    cache = {}
-    def get_state_data(scale, twist):
-        k = (scale, twist)
-        if k not in cache:
-            U = build_U(scale, twist)
-            evals, evecs = np.linalg.eig(U)
+    print("Computing spectrum...")
+    spectrum_records = []
+    state_cache = {}
+    for drive in config['drive_scales']:
+        for twist in config['twists']:
+            U = get_U(drive, twist)
+            evals, evecs = la.eig(U)
             phases = np.angle(evals)
             idx = np.argsort(phases)
             phases = phases[idx]
             evecs = evecs[:, idx]
-            obs = [get_observables(evecs[:, i]) for i in range(64)]
-            cache[k] = (phases, evecs, obs)
-        return cache[k]
-        
-    def run_scenario(scen, is_nominal):
-        all_scores = []
-        track_outputs = []
-        
-        for scale in sorted(config["drive_scales"]):
-            twists = config["twists"]
-            states_data = [get_state_data(scale, t) for t in twists]
             
-            tracks = [[i] for i in range(64)]
-            w_ov = config["assignment_weights"]["overlap"]
-            w_ph = config["assignment_weights"]["phase"]
-            w_im = config["assignment_weights"]["imbalance"]
-            
-            for step in range(len(twists)-1):
-                ph1, ev1, ob1 = states_data[step]
-                ph2, ev2, ob2 = states_data[step+1]
-                C = np.zeros((64, 64))
-                for a in range(64):
-                    for b in range(64):
-                        ov = np.abs(np.vdot(ev1[:, a], ev2[:, b]))
-                        ph = circ_dist(ph1[a], ph2[b]) / np.pi
-                        imb = np.abs(ob1[a][1] - ob2[b][1])
-                        C[a, b] = w_ov * (1 - ov) + w_ph * ph + w_im * imb
-                row_ind, col_ind = linear_sum_assignment(C)
-                new_tracks = []
-                for track in tracks:
-                    track.append(col_ind[track[-1]])
-                    new_tracks.append(track)
-                tracks = new_tracks
-
-            total_pi_members = 0
-            total_low_ent = 0
-            total_imb = 0
-            pi_tracks = []
-            pi_track_windings = []
-            pi_track_connected = []
-            
-            for t_idx, track in enumerate(tracks):
-                pi_members = 0
-                low_ent = 0
-                imb = 0
-                for i in range(len(twists)):
-                    ph, ev, ob = states_data[i]
-                    p = ph[track[i]]
-                    sz = ob[track[i]][1]
-                    ent = ob[track[i]][2]
-                    if circ_dist(p, np.pi) <= scen["pi_window_rad"]:
-                        pi_members += 1
-                        if ent < scen["entropy_cut"]: low_ent += 1
-                        if np.abs(sz) > scen["imbalance_cut"]: imb += 1
-                
-                total_pi_members += pi_members
-                total_low_ent += low_ent
-                total_imb += imb
-                
-                ph_seq = [states_data[i][0][track[i]] for i in range(len(twists))]
-                unwrapped = np.unwrap(ph_seq)
-                winding = (unwrapped[-1] - unwrapped[0]) / (2*np.pi)
-                
-                ovs = [np.abs(np.vdot(states_data[i][1][:, track[i]], states_data[i+1][1][:, track[i+1]])) for i in range(len(twists)-1)]
-                mean_ov = np.mean(ovs)
-                
-                G = nx.Graph()
-                G.add_nodes_from(range(len(twists)))
-                for i in range(len(twists)):
-                    for j in range(i+1, len(twists)):
-                        ov = np.abs(np.vdot(states_data[i][1][:, track[i]], states_data[j][1][:, track[j]]))
-                        if ov >= 0.18: G.add_edge(i, j)
-                connected = nx.is_connected(G)
-                
-                if is_nominal:
-                    track_outputs.append({
-                        "drive_scale": scale,
-                        "track_id": t_idx,
-                        "twist_start": twists[0],
-                        "twist_stop": twists[-1],
-                        "mean_overlap": mean_ov,
-                        "phase_winding": winding,
-                        "pi_member_count": pi_members,
-                        "low_entropy_count": low_ent,
-                        "imbalance_count": imb,
-                        "connected": "true" if connected else "false"
-                    })
-
-                if pi_members > 0:
-                    pi_tracks.append(track)
-                    pi_track_windings.append(abs(winding))
-                    pi_track_connected.append(connected)
-
-            summary = {
-                "pi_fraction": total_pi_members / (64 * len(twists)),
-                "winding": np.mean(pi_track_windings) if pi_tracks else 0.0,
-                "low_entropy_fraction": total_low_ent / total_pi_members if total_pi_members > 0 else 0.0,
-                "imbalance_fraction": total_imb / total_pi_members if total_pi_members > 0 else 0.0,
-                "connectivity_penalty": np.mean([1 if not c else 0 for c in pi_track_connected]) if pi_tracks else 1.0
-            }
-            
-            for cand in cands:
-                diff = 0
-                sw = config["score_weights"]
-                diff += sw["pi_fraction"] * abs(summary["pi_fraction"] - cand["target_pi_fraction"])
-                diff += sw["winding"] * abs(summary["winding"] - cand["target_winding"])
-                diff += sw["entropy"] * abs(summary["low_entropy_fraction"] - cand["target_low_entropy_fraction"])
-                diff += sw["imbalance"] * abs(summary["imbalance_fraction"] - cand["target_imbalance_fraction"])
-                score = diff + sw["connectivity"] * summary["connectivity_penalty"]
-                
-                all_scores.append({
-                    "drive_scale": scale,
-                    "phase_id": cand["phase_id"],
-                    "pi_fraction": summary["pi_fraction"],
-                    "winding_index": summary["winding"],
-                    "low_entropy_fraction": summary["low_entropy_fraction"],
-                    "imbalance_fraction": summary["imbalance_fraction"],
-                    "connectivity_penalty": summary["connectivity_penalty"],
-                    "score": score
+            step_states = []
+            for k in range(2**n):
+                psi = evecs[:, k]
+                px = np.real(np.vdot(psi, parity_op @ psi))
+                sz = np.real(np.vdot(psi, stag_z_op @ psi))
+                ent = get_entropy(psi)
+                step_states.append({'phase': phases[k], 'vec': psi, 'px': px, 'sz': sz, 'ent': ent})
+                spectrum_records.append({
+                    'drive_scale': drive, 'twist': twist, 'state_index': k,
+                    'quasienergy_rad': phases[k], 'parity_x': px, 'staggered_z': sz, 'half_chain_entropy': ent
                 })
-        
-        all_scores.sort(key=lambda x: (x["score"], x["drive_scale"], x["phase_id"]))
-        return all_scores, track_outputs
+            state_cache[(drive, twist)] = step_states
+            
+    pd.DataFrame(spectrum_records).to_csv(os.path.join(out_dir, 'intermediate', 'state_spectrum.csv'), index=False)
+    
+    def compute_scores(pi_win, ent_cut, imb_cut):
+        all_tracks = []
+        scores = []
+        for drive in config['drive_scales']:
+            states = [state_cache[(drive, tw)] for tw in config['twists']]
+            tracks = {i: [i] for i in range(2**n)}
+            
+            for t_idx in range(len(config['twists']) - 1):
+                cost = np.zeros((2**n, 2**n))
+                for i in range(2**n):
+                    s1 = states[t_idx][i]
+                    for j in range(2**n):
+                        s2 = states[t_idx+1][j]
+                        ov = np.abs(np.vdot(s1['vec'], s2['vec']))
+                        diff = (s1['phase'] - s2['phase'] + np.pi) % (2*np.pi) - np.pi
+                        pd_diff = abs(diff) / np.pi
+                        sz_diff = abs(s1['sz'] - s2['sz'])
+                        cost[i, j] = config['assignment_weights']['overlap']*(1 - ov) + \
+                                     config['assignment_weights']['phase']*pd_diff + \
+                                     config['assignment_weights']['imbalance']*sz_diff
+                row_ind, col_ind = linear_sum_assignment(cost)
+                new_tracks = {}
+                for r, c in zip(row_ind, col_ind):
+                    for t_id, path in tracks.items():
+                        if path[-1] == r:
+                            new_tracks[t_id] = path + [c]
+                            break
+                tracks = new_tracks
+                
+            drive_tracks = []
+            for t_id in range(2**n):
+                path = tracks[t_id]
+                phases = [states[i][path[i]]['phase'] for i in range(len(config['twists']))]
+                szs = [states[i][path[i]]['sz'] for i in range(len(config['twists']))]
+                ents = [states[i][path[i]]['ent'] for i in range(len(config['twists']))]
+                
+                connected = True
+                mean_overlap = 0.0
+                for i in range(len(config['twists']) - 1):
+                    ov = np.abs(np.vdot(states[i][path[i]]['vec'], states[i+1][path[i+1]]['vec']))
+                    mean_overlap += ov
+                    if ov < config['connectivity_overlap_threshold']:
+                        connected = False
+                mean_overlap /= (len(config['twists']) - 1)
+                
+                unwrapped = np.unwrap(phases)
+                phase_winding = (unwrapped[-1] - unwrapped[0]) / (2*np.pi)
+                
+                pi_count, le_count, imb_count = 0, 0, 0
+                for p, s, e in zip(phases, szs, ents):
+                    if (np.pi - abs(p)) < pi_win:
+                        pi_count += 1
+                        if e < ent_cut:
+                            le_count += 1
+                        if abs(s) > imb_cut:
+                            imb_count += 1
+                
+                drive_tracks.append({
+                    'drive_scale': drive, 'track_id': t_id,
+                    'twist_start': config['twists'][0], 'twist_stop': config['twists'][-1],
+                    'mean_overlap': mean_overlap, 'phase_winding': phase_winding,
+                    'pi_member_count': pi_count, 'low_entropy_count': le_count,
+                    'imbalance_count': imb_count, 'connected': str(connected).lower(),
+                    '_is_pi': pi_count > 0,
+                    '_has_le': le_count > 0,
+                    '_has_imb': imb_count > 0,
+                    '_connected_bool': connected
+                })
+            all_tracks.extend(drive_tracks)
+            
+            # Summarize tracks
+            pi_tracks = [t for t in drive_tracks if t['_is_pi']]
+            if pi_tracks:
+                pi_frac = len(pi_tracks) / (2**n)
+                wind_idx = np.mean([abs(t['phase_winding']) for t in pi_tracks])
+                le_frac = sum(1 for t in pi_tracks if t['_has_le']) / len(pi_tracks)
+                imb_frac = sum(1 for t in pi_tracks if t['_has_imb']) / len(pi_tracks)
+                conn_pen = sum(1 for t in pi_tracks if not t['_connected_bool']) / len(pi_tracks)
+            else:
+                pi_frac, wind_idx, le_frac, imb_frac, conn_pen = 0.0, 0.0, 0.0, 0.0, 1.0
+                
+            for cand in candidates:
+                weights = config['score_weights']
+                comp_score = (
+                    weights['pi_fraction'] * abs(pi_frac - cand['target_pi_fraction']) +
+                    weights['winding'] * abs(wind_idx - cand['target_winding']) +
+                    weights['entropy'] * abs(le_frac - cand['target_low_entropy_fraction']) +
+                    weights['imbalance'] * abs(imb_frac - cand['target_imbalance_fraction']) +
+                    weights['connectivity'] * conn_pen
+                )
+                scores.append({
+                    'drive_scale': drive, 'phase_id': cand['phase_id'],
+                    'pi_fraction': pi_frac, 'winding_index': wind_idx,
+                    'low_entropy_fraction': le_frac, 'imbalance_fraction': imb_frac,
+                    'connectivity_penalty': conn_pen, 'composite_score': comp_score
+                })
+                
+        return all_tracks, scores
 
-    nominal_scen = {
-        "pi_window_rad": config["pi_window_rad"],
-        "entropy_cut": config["entropy_cut"],
-        "imbalance_cut": config["imbalance_cut"]
-    }
+    print("Computing nominal scores...")
+    nominal_tracks, nominal_scores = compute_scores(config['pi_window_rad'], config['entropy_cut'], config['imbalance_cut'])
     
-    nom_scores, track_outputs = run_scenario(nominal_scen, True)
+    # Format nominal tracks
+    track_df = pd.DataFrame(nominal_tracks)
+    track_df.drop(columns=['_is_pi', '_has_le', '_has_imb', '_connected_bool']).to_csv(
+        os.path.join(out_dir, 'intermediate', 'twist_tracks.csv'), index=False)
+        
+    # Select best
+    scores_df = pd.DataFrame(nominal_scores)
+    scores_df = scores_df.sort_values(['composite_score', 'drive_scale', 'phase_id'])
     
-    os.makedirs(os.path.join(args.output_dir, 'intermediate'), exist_ok=True)
-    os.makedirs(os.path.join(args.output_dir, 'code'), exist_ok=True)
+    selected_idx = scores_df.index[0]
+    runner_up_idx = scores_df.index[1] if len(scores_df) > 1 else selected_idx
     
-    spec_f = open(os.path.join(args.output_dir, 'intermediate', 'state_spectrum.csv'), 'w', newline='')
-    spec_writer = csv.writer(spec_f)
-    spec_writer.writerow(["drive_scale","twist","state_index","quasienergy_rad","parity_x","staggered_z","half_chain_entropy"])
-    for scale in sorted(config["drive_scales"]):
-        for twist in sorted(config["twists"]):
-            phases, evecs, obs = get_state_data(scale, twist)
-            for i in range(64):
-                spec_writer.writerow([
-                    scale, twist, i,
-                    f"{phases[i]:.12g}",
-                    f"{obs[i][0]:.12g}",
-                    f"{obs[i][1]:.12g}",
-                    f"{obs[i][2]:.12g}"
-                ])
-    spec_f.close()
+    scores_df['selected'] = 'false'
+    scores_df.loc[selected_idx, 'selected'] = 'true'
     
-    track_f = open(os.path.join(args.output_dir, 'intermediate', 'twist_tracks.csv'), 'w', newline='')
-    track_writer = csv.writer(track_f)
-    track_writer.writerow(["drive_scale","track_id","twist_start","twist_stop","mean_overlap","phase_winding","pi_member_count","low_entropy_count","imbalance_count","connected"])
-    track_outputs.sort(key=lambda x: (x["drive_scale"], x["track_id"]))
-    for tr in track_outputs:
-        track_writer.writerow([
-            tr["drive_scale"], tr["track_id"], tr["twist_start"], tr["twist_stop"],
-            f"{tr['mean_overlap']:.12g}", f"{tr['phase_winding']:.12g}",
-            tr["pi_member_count"], tr["low_entropy_count"], tr["imbalance_count"], tr["connected"]
-        ])
-    track_f.close()
+    margin = scores_df.loc[runner_up_idx, 'composite_score'] - scores_df.loc[selected_idx, 'composite_score']
+    scores_df['score_margin'] = ''
+    scores_df.loc[selected_idx, 'score_margin'] = margin
     
-    cand_f = open(os.path.join(args.output_dir, 'intermediate', 'candidate_scores.csv'), 'w', newline='')
-    cand_writer = csv.writer(cand_f)
-    cand_writer.writerow(["drive_scale","phase_id","pi_fraction","winding_index","low_entropy_fraction","imbalance_fraction","connectivity_penalty","composite_score","score_margin","selected"])
-    
-    best_cand = nom_scores[0]
-    runner_up = nom_scores[1]
-    best_margin = runner_up["score"] - best_cand["score"]
-    
-    for i, sc in enumerate(nom_scores):
-        is_sel = (i == 0)
-        margin = f"{best_margin:.12g}" if is_sel else ""
-        cand_writer.writerow([
-            sc["drive_scale"], sc["phase_id"],
-            f"{sc['pi_fraction']:.12g}", f"{sc['winding_index']:.12g}",
-            f"{sc['low_entropy_fraction']:.12g}", f"{sc['imbalance_fraction']:.12g}",
-            f"{sc['connectivity_penalty']:.12g}", f"{sc['score']:.12g}",
-            margin, "true" if is_sel else "false"
-        ])
-    cand_f.close()
-    
-    sens_f = open(os.path.join(args.output_dir, 'intermediate', 'sensitivity_audit.csv'), 'w', newline='')
-    sens_writer = csv.writer(sens_f)
-    sens_writer.writerow(["scenario_id","scenario","pi_window_rad","entropy_cut","imbalance_cut","selected_phase_id","selected_drive_scale","selected_score","runner_up_phase_id","score_margin"])
-    
-    sens_grid = config["sensitivity_grid"]
-    for i, s_scen in enumerate(sens_grid):
-        s_scores, _ = run_scenario(s_scen, False)
-        s_best = s_scores[0]
-        s_runner = s_scores[1]
-        s_margin = s_runner["score"] - s_best["score"]
-        sens_writer.writerow([
-            i, s_scen["scenario"], s_scen["pi_window_rad"], s_scen["entropy_cut"], s_scen["imbalance_cut"],
-            s_best["phase_id"], s_best["drive_scale"], f"{s_best['score']:.12g}", s_runner["phase_id"], f"{s_margin:.12g}"
-        ])
-    sens_f.close()
+    scores_df = scores_df[['drive_scale', 'phase_id', 'pi_fraction', 'winding_index', 'low_entropy_fraction', 'imbalance_fraction', 'connectivity_penalty', 'composite_score', 'score_margin', 'selected']]
+    scores_df.to_csv(os.path.join(out_dir, 'intermediate', 'candidate_scores.csv'), index=False)
     
     ans = {
-        "selected_phase_id": best_cand["phase_id"],
-        "selected_drive_scale": best_cand["drive_scale"],
-        "selected_score_margin": best_margin,
-        "selected_pi_fraction": best_cand["pi_fraction"],
-        "selected_winding_index": best_cand["winding_index"]
+        "selected_phase_id": str(scores_df.loc[selected_idx, 'phase_id']),
+        "selected_drive_scale": float(scores_df.loc[selected_idx, 'drive_scale']),
+        "selected_score_margin": float(margin),
+        "selected_pi_fraction": float(scores_df.loc[selected_idx, 'pi_fraction']),
+        "selected_winding_index": float(scores_df.loc[selected_idx, 'winding_index'])
     }
-    with open(os.path.join(args.output_dir, 'answer.json'), 'w') as f:
+    with open(os.path.join(out_dir, 'answer.json'), 'w') as f:
         json.dump(ans, f, indent=2)
         
-    report = f"""# Quantum Floquet Phase Characterization Report
-
-## Methodology
-The workflow successfully processed the provided Floquet Hamiltonian for a 6-qubit periodic spin ring. We computed unitary matrices using Qiskit Pauli string representations, generated eigenphases, and evaluated parity, staggered Z-imbalance, and half-chain von Neumann entropy observables. Using a linear sum assignment tracker with NetworkX for connectedness validation, we traced states across twist arrays.
-
-## Final Selection
-Based on the tracking results, the selected phase label is **{best_cand['phase_id']}** at drive scale **{best_cand['drive_scale']}**. This best matched the candidate rules, achieving a composite score of {best_cand['score']:.4f} and a margin of {best_margin:.4f} over the nearest alternative, **{runner_up['phase_id']}**.
-
-## Scientific Justification
-Quasienergy, parity, staggered imbalance, and entanglement entropy are fundamental properties of eigenstates in Floquet systems:
-- The pi-window states signify anomalous edge modes distinct from static bulk behavior.
-- Half-chain von Neumann entanglement entropy identifies area-law localized versus volume-law thermal states.
-- Staggered Z imbalance traces localization of spin structures across discrete time translations.
-- Robust state tracking across twist insertions confirms topological invariants such as winding numbers, while NetworkX connectivity guards against pseudo-crossings and finite-size numerical jumps.
-
-## Sensitivity and Limitations
-The sensitivity audit re-ran state tracking, phase scoring, and final selections across {len(sens_grid)} perturbations. The selection remained robust against these variations, verifying that numerical thresholds for the pi-window and entropy cuts did not arbitrarily dictate the assignment.
-
-**Limitations:** The conclusions are strictly limited to the mounted {config['n_qubits']}-qubit finite spin ring, specified grids, Hamiltonian coefficients, and closed-system unitary dynamics. Scaling effects and open-system decoherence are not bounded by this offline investigation.
-"""
-    with open(os.path.join(args.output_dir, 'report.md'), 'w') as f:
-        f.write(report)
-
+    print("Computing sensitivities...")
+    audit_records = []
+    for s_idx, scen in enumerate(config['sensitivity_grid']):
+        _, sc_scores = compute_scores(scen['pi_window_rad'], scen['entropy_cut'], scen['imbalance_cut'])
+        sc_df = pd.DataFrame(sc_scores).sort_values(['composite_score', 'drive_scale', 'phase_id'])
+        s_best = sc_df.iloc[0]
+        s_runner = sc_df.iloc[1] if len(sc_df) > 1 else s_best
+        audit_records.append({
+            'scenario_id': s_idx,
+            'scenario': scen['scenario'],
+            'pi_window_rad': scen['pi_window_rad'],
+            'entropy_cut': scen['entropy_cut'],
+            'imbalance_cut': scen['imbalance_cut'],
+            'selected_phase_id': s_best['phase_id'],
+            'selected_drive_scale': s_best['drive_scale'],
+            'selected_score': s_best['composite_score'],
+            'runner_up_phase_id': s_runner['phase_id'],
+            'score_margin': s_runner['composite_score'] - s_best['composite_score']
+        })
+    pd.DataFrame(audit_records).to_csv(os.path.join(out_dir, 'intermediate', 'sensitivity_audit.csv'), index=False)
+    
 if __name__ == '__main__':
-    main()
+    run()
