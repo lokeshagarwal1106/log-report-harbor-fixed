@@ -1,5 +1,5 @@
 {
-  "final_reward": 0.7383,
+  "final_reward": 0.9194,
   "setup_errors": [],
   "components": {
     "programmatic": {
@@ -8,7 +8,7 @@
     },
     "llm_judge": {
       "weight": 0.5,
-      "score": 0.5
+      "score": 0.8621
     }
   },
   "programmatic_details": {
@@ -48,8 +48,8 @@
     "max_score": 58.0,
     "mode": "anthropic_per_criterion",
     "rubric_items": 16,
-    "score": 0.5,
-    "score_fraction": 0.5,
+    "score": 0.8621,
+    "score_fraction": 0.8621,
     "scores": {
       "1": {
         "pass": true,
@@ -62,13 +62,13 @@
         "weight": 3.0
       },
       "11": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 3.0
       },
       "12": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       },
       "13": {
@@ -92,38 +92,38 @@
         "weight": 3.0
       },
       "2": {
-        "pass": false,
-        "verdict": "FAIL",
-        "weight": 5.0
-      },
-      "3": {
-        "pass": false,
-        "verdict": "FAIL",
-        "weight": 5.0
-      },
-      "4": {
         "pass": true,
         "verdict": "PASS",
         "weight": 5.0
       },
-      "5": {
+      "3": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 5.0
+      },
+      "4": {
         "pass": false,
         "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "5": {
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "6": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "7": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "8": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "9": {
@@ -133,7 +133,7 @@
       }
     },
     "stop_reason": "end_turn",
-    "total_score": 29.0,
+    "total_score": 50.0,
     "verdicts_returned": 16,
     "warnings": [
       "voltage_profile.csv: truncated at 256800 chars (672993 total)"
