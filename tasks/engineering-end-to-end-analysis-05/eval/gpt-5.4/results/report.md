@@ -2,24 +2,24 @@
 
 ## Data cleaning
 
-The pipeline rebuilt a complete load time series for every non-slack bus by linearly interpolating only interior gaps up to the protocol limit and clipping negative load values to zero. PV availability was interpolated the same way and any unresolved leading or trailing gaps were set to zero available generation. The script terminates with a nonzero exit status if any required cleaned load or PV value remains non-finite after these rules, or if the feeder input fails topology or network-value validation.
+The pipeline applied the protocol cleaning rules exactly: short interior gaps up to the interpolation limit were linearly interpolated within each bus series, unresolved PV edge gaps were set to zero available generation, and negative load values were clipped to zero. The cleaned load time series are documented in `cleaned_load.csv`. The workflow is fail-fast: if required cleaned load or PV measurements remain non-finite after these steps, it exits nonzero without committing interpreted outputs.
 
-## Power-flow and hosting decision
+## Power-flow and nominal hosting result
 
-The feeder is modeled as a balanced radial single-phase equivalent. For each candidate PV scale and each time step, the script solves an AC backward-forward sweep with the substation fixed at the protocol slack voltage and iterates until the maximum change in bus-voltage magnitude is within tolerance. A candidate is feasible only when every non-slack bus stays within the voltage band and every line loading fraction stays within the thermal limit for all modeled time steps.
+A radial backward-forward sweep AC power flow was solved at every time step for every candidate PV scale on the balanced single-phase feeder equivalent, using the 12.47 kV line-to-line base and the protocol three-phase apparent-power base for per-unit impedance and current conversion. The selected nominal hosting-capacity scale is **3.2**, with critical voltage at bus **bus_08** and critical loading on line **line_01**. The binding constraint is **voltage_high**. The limiting next-higher candidate is driven by voltage-rise violations, so practical mitigation would focus on voltage control, inverter Volt/VAR or Volt/Watt behavior, or feeder voltage-regulation changes before additional PV is added.
 
-The nominal hosting-capacity selection is 3.2 per unit of the protocol PV scale grid. The binding nominal constraint is `voltage_high`. The nominal limit is driven by voltage rise, so feeder hosting would most directly improve with voltage-control or impedance-mitigation measures near the critical high-voltage area.
+`hosting_summary.csv` reports the per-scale extrema, violation counts, critical elements, and feasibility flags. `voltage_profile.csv` provides the bus-level evidence behind that decision by recording every modeled non-slack bus voltage for every time step and candidate scale.
 
-The file `voltage_profile.csv` provides the bus-by-bus modeled voltage evidence behind that decision for every time step and every candidate scale, so the full voltage-feasibility margin can be inspected directly rather than only through aggregate extrema.
+## Stress scenarios and robust decision
 
-## Stress scenarios
+Each stress scenario scaled load, PV availability, slack voltage, and effective ampacity per the protocol before rerunning the same feasibility screen across the full candidate grid. The robust hosting-capacity scale, defined as the largest candidate feasible in every stress scenario, is **2.2**. The stress scenario that first binds the next-higher robust candidate is **cool_clear_high_voltage**. Scenario-by-scenario feasibility results are in `stress_summary.csv`.
 
-The robust hosting-capacity scale, defined as the largest candidate that remains feasible in every protocol stress scenario, is 2.2. The scenario that first blocks the next larger robust candidate is `cool_clear_high_voltage`.
+## Validation and sensitivity
 
-## Validation
+Validation voltages were corrected meter-by-meter using `(voltage_pu - voltage_offset_pu) / voltage_gain` before comparing them with modeled voltages at the protocol validation PV scale. The resulting RMSE is **0.00976030393499983 pu**. Calibration summary statistics are in `validation_calibration.csv`, and row-level modeled-versus-measured residuals are in `validation_residuals.csv`.
 
-At the protocol validation PV scale, modeled voltages were compared against the held-out measurements in `validation_voltage.csv`. The resulting RMSE is 0.00938020396330529 pu. The row-level residuals are reported in `validation_residuals.csv`.
+Voltage sensitivity at the hosting-capacity scale was computed at the peak-voltage time step using a central finite difference on active-power injection. The highest absolute local sensitivity occurs at bus **bus_10**; the full per-bus sensitivities are listed in `sensitivity.csv`.
 
 ## Limitations
 
-This study uses a balanced single-phase equivalent, static time-step power flow, and the provided measurement-derived net-load and PV-availability traces. It does not represent phase imbalance, regulator or capacitor controller dynamics beyond the fixed slack-voltage scenario adjustments, or uncertainty outside the discrete candidate grid and stress scenarios supplied in the protocol.
+The study uses a balanced single-phase feeder equivalent, fixed load power at each time step, and active-power-only PV injection. It screens only the candidate scales in the protocol grid, so a feasible value between grid points is not searched. Validation is post-decision only by design and does not influence the hosting-capacity selection.

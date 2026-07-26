@@ -20,6 +20,7 @@ files = [
   { name = "load_measurements.csv", size_mb = 0.05, format = "csv", description = "Semi-raw per-bus active and reactive load time series with quality flags." },
   { name = "pv_measurements.csv", size_mb = 0.02, format = "csv", description = "Semi-raw available-PV time series with quality flags." },
   { name = "validation_voltage.csv", size_mb = 0.01, format = "csv", description = "Held-out field-meter voltage measurements used for model validation." },
+  { name = "meter_calibration.csv", size_mb = 0.01, format = "csv", description = "Per-meter voltage gain and offset used for calibration-aware held-out validation." },
   { name = "analysis_protocol.json", size_mb = 0.01, format = "json", description = "Voltage limits, thermal limits, base values, candidate PV scales, cleaning rules, stress scenarios, and validation rule." },
   { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the electrical power-system analysis project." }
 ]
@@ -31,7 +32,7 @@ description = "A complete feeder-hosting analysis pipeline, nominal and robust h
 answer_json_keys = ["hosting_capacity_scale", "robust_hosting_capacity_scale", "binding_constraint", "binding_scenario_id", "critical_bus_id", "critical_line_id", "validation_rmse_pu", "max_sensitivity_bus_id"]
 code_files = ["code/pipeline.py"]
 figures = []
-artifact_files = ["cleaned_load.csv", "hosting_summary.csv", "stress_summary.csv", "voltage_profile.csv", "validation_residuals.csv", "sensitivity.csv"]
+artifact_files = ["cleaned_load.csv", "hosting_summary.csv", "stress_summary.csv", "voltage_profile.csv", "validation_calibration.csv", "validation_residuals.csv", "sensitivity.csv"]
 
 [eval_config]
 programmatic_weight = 0.50

@@ -1,10 +1,10 @@
 {
-  "final_reward": 0.745,
+  "final_reward": 0.7383,
   "setup_errors": [],
   "components": {
     "programmatic": {
       "weight": 0.5,
-      "score": 0.99
+      "score": 0.9766
     },
     "llm_judge": {
       "weight": 0.5,
@@ -12,11 +12,12 @@
     }
   },
   "programmatic_details": {
-    "awarded_weight": 198.0,
+    "awarded_weight": 167.0,
     "checks": {
       "ampacity_mutated_rerun": true,
       "answer": true,
       "base_mva_mutated_rerun": true,
+      "calibration_mutated_rerun": true,
       "canonical_rerun": true,
       "cleaning_evidence": true,
       "combined_mutation_rerun": true,
@@ -32,11 +33,12 @@
       "stress_summary": true,
       "stricter_voltage_protocol": true,
       "topology_mutated_rerun": true,
+      "validation_calibration": true,
       "validation_residuals": true,
       "voltage_profile": true
     },
-    "score": 0.99,
-    "total_weight": 200.0
+    "score": 0.9766,
+    "total_weight": 171.0
   },
   "llm_judge_details": {
     "artifact_preflight": {
@@ -65,8 +67,8 @@
         "weight": 3.0
       },
       "12": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 3.0
       },
       "13": {
@@ -125,8 +127,8 @@
         "weight": 4.0
       },
       "9": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       }
     },
@@ -134,7 +136,7 @@
     "total_score": 29.0,
     "verdicts_returned": 16,
     "warnings": [
-      "voltage_profile.csv: truncated at 285333 chars (673031 total)"
+      "voltage_profile.csv: truncated at 256800 chars (672993 total)"
     ]
   }
 }
