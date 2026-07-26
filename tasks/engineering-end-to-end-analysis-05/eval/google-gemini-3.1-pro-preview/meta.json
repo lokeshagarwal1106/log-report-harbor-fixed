@@ -3,16 +3,16 @@
   "model": "google/gemini-3.1-pro-preview",
   "agent": "gemini-cli",
   "harbor_version": "0.18.0",
-  "timestamp_utc": "2026-07-26T20:55:29Z",
+  "timestamp_utc": "2026-07-26T21:23:20Z",
   "exit_code": 0,
-  "final_reward": 0.4296,
-  "task_fingerprint": "b9671d75165ac0a50fff520e392242894683cca8095bb48adeda01304176b247",
+  "final_reward": 0.9625,
+  "task_fingerprint": "b4406c50a340a678e41b39c59034cd7bed1eb04d37236b5cf7271091b0795bc6",
   "found": {
-    "reward_details": "2026-07-26__20-45-27/eval_baseline_stage_iylGyO__cwHVC4D/verifier/reward_details.json",
-    "reward_txt": "2026-07-26__20-45-27/eval_baseline_stage_iylGyO__cwHVC4D/verifier/reward.txt",
-    "trajectory": "2026-07-26__20-45-27/eval_baseline_stage_iylGyO__cwHVC4D/agent/trajectory.json",
-    "agent_log": "2026-07-26__20-45-27/eval_baseline_stage_iylGyO__cwHVC4D/agent/gemini-cli.txt",
+    "reward_details": "2026-07-26__21-12-02/eval_baseline_stage_3JWDAK__szPVLsZ/verifier/reward_details.json",
+    "reward_txt": "2026-07-26__21-12-02/eval_baseline_stage_3JWDAK__szPVLsZ/verifier/reward.txt",
+    "trajectory": "2026-07-26__21-12-02/eval_baseline_stage_3JWDAK__szPVLsZ/agent/trajectory.json",
+    "agent_log": "2026-07-26__21-12-02/eval_baseline_stage_3JWDAK__szPVLsZ/agent/gemini-cli.txt",
     "harbor_stdout": "/tmp/harbor_baseline_engineering-end-to-end-analysis-05__google-gemini-3.1-pro-preview.log",
-    "results_src": "2026-07-26__20-45-27/eval_baseline_stage_iylGyO__cwHVC4D/artifacts/home/agent/results"
+    "results_src": "2026-07-26__21-12-02/eval_baseline_stage_3JWDAK__szPVLsZ/artifacts/home/agent/results"
   }
 }

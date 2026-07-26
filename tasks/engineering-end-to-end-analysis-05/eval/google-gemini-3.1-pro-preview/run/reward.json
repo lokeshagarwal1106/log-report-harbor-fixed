@@ -1,43 +1,43 @@
 {
-  "final_reward": 0.4296,
+  "final_reward": 0.9625,
   "setup_errors": [],
   "components": {
     "programmatic": {
       "weight": 0.5,
-      "score": 0.4971
+      "score": 0.9766
     },
     "llm_judge": {
       "weight": 0.5,
-      "score": 0.3621
+      "score": 0.9483
     }
   },
   "programmatic_details": {
-    "awarded_weight": 85.0,
+    "awarded_weight": 167.0,
     "checks": {
-      "ampacity_mutated_rerun": false,
+      "ampacity_mutated_rerun": true,
       "answer": true,
-      "base_mva_mutated_rerun": false,
+      "base_mva_mutated_rerun": true,
       "calibration_mutated_rerun": true,
-      "canonical_rerun": false,
+      "canonical_rerun": true,
       "cleaning_evidence": true,
-      "combined_mutation_rerun": false,
-      "hosting_summary": false,
-      "impedance_mutated_rerun": false,
+      "combined_mutation_rerun": true,
+      "hosting_summary": true,
+      "impedance_mutated_rerun": true,
       "invalid_input_validation": false,
-      "load_mutated_rerun": false,
-      "pv_mutated_rerun": false,
-      "scale_grid_mutated_rerun": false,
+      "load_mutated_rerun": true,
+      "pv_mutated_rerun": true,
+      "scale_grid_mutated_rerun": true,
       "sensitivity_matrix": true,
-      "slack_voltage_mutated_rerun": false,
-      "stress_scenario_mutated_rerun": false,
-      "stress_summary": false,
-      "stricter_voltage_protocol": false,
-      "topology_mutated_rerun": false,
+      "slack_voltage_mutated_rerun": true,
+      "stress_scenario_mutated_rerun": true,
+      "stress_summary": true,
+      "stricter_voltage_protocol": true,
+      "topology_mutated_rerun": true,
       "validation_calibration": true,
       "validation_residuals": true,
       "voltage_profile": true
     },
-    "score": 0.4971,
+    "score": 0.9766,
     "total_weight": 171.0
   },
   "llm_judge_details": {
@@ -48,8 +48,8 @@
     "max_score": 58.0,
     "mode": "anthropic_per_criterion",
     "rubric_items": 16,
-    "score": 0.3621,
-    "score_fraction": 0.3621,
+    "score": 0.9483,
+    "score_fraction": 0.9483,
     "scores": {
       "1": {
         "pass": true,
@@ -67,13 +67,13 @@
         "weight": 3.0
       },
       "12": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       },
       "13": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 3.0
       },
       "14": {
@@ -92,51 +92,52 @@
         "weight": 3.0
       },
       "2": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "3": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "4": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "5": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "6": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "7": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "8": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "9": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       }
     },
     "stop_reason": "end_turn",
-    "total_score": 21.0,
+    "total_score": 55.0,
     "verdicts_returned": 16,
     "warnings": [
-      "voltage_profile.csv: truncated at 256800 chars (721021 total)"
+      "code/: 17 files match ['**/*.py', '**/*.ipynb'], only 6 shown; not shown: prep_net.py, solve_pf.py, test_binding.py, test_clean.py, test_clean2.py, test_clean_qual.py, test_pf.py, test_pf_vec.py, test_sens.py, test_validation.py, write_report.py",
+      "voltage_profile.csv: truncated at 256800 chars (721246 total)"
     ]
   }
 }

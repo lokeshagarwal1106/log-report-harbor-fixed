@@ -84,7 +84,7 @@ Write exactly these artifacts under `/home/agent/results/`:
   - `critical_line_id`: string line ID with highest loading at selected scale.
   - `validation_rmse_pu`: numeric RMSE in per unit.
   - `max_sensitivity_bus_id`: string bus ID with largest absolute sensitivity.
-- `report.md`: engineering report explaining data cleaning, power-flow method, nominal hosting decision (including the planning implication of the binding constraint — e.g., voltage-rise mitigation for `voltage_high`, thermal-capacity upgrade for `thermal`), robust stress-scenario decision, calibration-aware validation result, how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence, and limitations.
+- `report.md`: engineering report explaining data cleaning; the power-flow method; how radial branch impedance and electrical distance affect downstream voltage deviations; line loading relative to ampacity and the overheating/protection significance of exceeding the thermal limit; why time-varying load and PV require screening every analyzed time step; the nominal hosting decision and planning implication of its binding constraint; why the critical bus and critical line are the voltage and thermal planning-focus locations; the robust stress-scenario decision; the calibration-aware validation result as post-decision screening evidence rather than certification of an interconnection limit; how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence; and limitations.
 
 ## Sorting and formatting
 

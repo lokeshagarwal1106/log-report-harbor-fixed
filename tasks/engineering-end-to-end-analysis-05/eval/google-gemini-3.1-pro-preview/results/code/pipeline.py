@@ -1,500 +1,435 @@
+import argparse
+import json
 import os
 import sys
-import json
-import argparse
-import pandas as pd
 import numpy as np
-import math
+import pandas as pd
 
-def setup_argparser():
+def read_data(data_dir):
+    with open(os.path.join(data_dir, 'analysis_protocol.json')) as f:
+        protocol = json.load(f)
+    buses = pd.read_csv(os.path.join(data_dir, 'buses.csv'))
+    lines = pd.read_csv(os.path.join(data_dir, 'lines.csv'))
+    load = pd.read_csv(os.path.join(data_dir, 'load_measurements.csv'))
+    pv = pd.read_csv(os.path.join(data_dir, 'pv_measurements.csv'))
+    val = pd.read_csv(os.path.join(data_dir, 'validation_voltage.csv'))
+    cal = pd.read_csv(os.path.join(data_dir, 'meter_calibration.csv'))
+    return protocol, buses, lines, load, pv, val, cal
+
+def validate_network(buses, lines):
+    if buses['bus_id'].duplicated().any() or lines['line_id'].duplicated().any():
+        sys.exit(1)
+    for col in ['r_ohm_per_km', 'x_ohm_per_km', 'length_km', 'ampacity_a']:
+        if not np.isfinite(lines[col]).all():
+            sys.exit(1)
+            
+    bus_ids = set(buses['bus_id'])
+    substation = buses.loc[buses['bus_type'] == 'slack', 'bus_id'].iloc[0]
+    parents = {}
+    for _, row in lines.iterrows():
+        fb, tb = row['from_bus'], row['to_bus']
+        if tb in parents: sys.exit(1)
+        parents[tb] = fb
+    if len(parents) != len(bus_ids) - 1: sys.exit(1)
+    for b in bus_ids:
+        if b == substation: continue
+        curr, visited = b, set()
+        while curr in parents:
+            if curr in visited: sys.exit(1)
+            visited.add(curr)
+            curr = parents[curr]
+        if curr != substation: sys.exit(1)
+
+def clean_data(load, pv, protocol):
+    limit = protocol['cleaning']['interpolate_limit_steps']
+    load = load.sort_values(['bus_id', 'time_index']).copy()
+    load['p_kw'] = load.groupby('bus_id', group_keys=False)['p_kw'].apply(
+        lambda x: x.interpolate(method='linear', limit=limit, limit_area='inside'))
+    load['q_kvar'] = load.groupby('bus_id', group_keys=False)['q_kvar'].apply(
+        lambda x: x.interpolate(method='linear', limit=limit, limit_area='inside'))
+    if protocol['cleaning']['negative_load_action'] == 'clip_to_zero':
+        load['p_kw'] = load['p_kw'].clip(lower=0)
+        load['q_kvar'] = load['q_kvar'].clip(lower=0)
+        
+    pv = pv.sort_values(['bus_id', 'time_index']).copy()
+    pv['p_kw_available'] = pv.groupby('bus_id', group_keys=False)['p_kw_available'].apply(
+        lambda x: x.interpolate(method='linear', limit=limit, limit_area='inside'))
+    pv['p_kw_available'] = pv['p_kw_available'].fillna(0)
+    
+    if not np.isfinite(load['p_kw']).all() or not np.isfinite(load['q_kvar']).all() or not np.isfinite(pv['p_kw_available']).all():
+        sys.exit(1)
+    return load, pv
+
+def solve_pf(Net_S, Z_line, parents, children, order, slack_V, max_iter, tol):
+    N, T = Net_S.shape
+    V = np.ones((N, T), dtype=complex) * slack_V
+    I_branch = np.zeros((N, T), dtype=complex)
+    for _ in range(max_iter):
+        V_old = V.copy()
+        I_inj = np.conj(Net_S / V)
+        I_branch.fill(0)
+        for b in reversed(order):
+            if b == 0: continue
+            I_branch[b] += I_inj[b]
+            for c in children[b]: I_branch[b] += I_branch[c]
+        for b in order:
+            if b == 0: continue
+            V[b] = V[parents[b]] - I_branch[b] * Z_line[b]
+        if np.max(np.abs(np.abs(V) - np.abs(V_old))) <= tol:
+            break
+    return V, I_branch
+
+def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--data-dir', required=True)
     parser.add_argument('--output-dir', required=True)
-    return parser
-
-def main():
-    parser = setup_argparser()
     args = parser.parse_args()
-    data_dir = args.data_dir
-    out_dir = args.output_dir
-    os.makedirs(out_dir, exist_ok=True)
-    os.makedirs(os.path.join(out_dir, 'code'), exist_ok=True)
+    os.makedirs(args.output_dir, exist_ok=True)
     
-    # 1. Read files
-    with open(os.path.join(data_dir, 'analysis_protocol.json'), 'r') as f:
-        protocol = json.load(f)
-        
-    buses = pd.read_csv(os.path.join(data_dir, 'buses.csv'))
-    lines = pd.read_csv(os.path.join(data_dir, 'lines.csv'))
-    loads = pd.read_csv(os.path.join(data_dir, 'load_measurements.csv'))
-    pvs = pd.read_csv(os.path.join(data_dir, 'pv_measurements.csv'))
-    meter_cal = pd.read_csv(os.path.join(data_dir, 'meter_calibration.csv'))
-    val_volts = pd.read_csv(os.path.join(data_dir, 'validation_voltage.csv'))
-    
-    # 2. Input Validation
-    if buses['bus_id'].duplicated().any():
-        sys.exit(1)
-    if lines['line_id'].duplicated().any():
-        sys.exit(1)
-    if not np.isfinite(lines['r_ohm_per_km']).all() or \
-       not np.isfinite(lines['x_ohm_per_km']).all() or \
-       not np.isfinite(lines['length_km']).all() or \
-       not np.isfinite(lines['ampacity_a']).all():
+    try:
+        data = read_data(args.data_dir)
+        protocol, buses, lines, load_meas, pv_meas, val, cal = data
+    except Exception:
         sys.exit(1)
         
-    # Check topology
-    adj = {b: [] for b in buses['bus_id']}
-    for _, row in lines.iterrows():
-        adj[row['from_bus']].append(row['to_bus'])
-        adj[row['to_bus']].append(row['from_bus'])
-        
-    visited = set()
-    q = ['substation']
-    if 'substation' not in adj:
-        sys.exit(1)
-    visited.add('substation')
-    parent = {'substation': None}
+    validate_network(buses, lines)
+    load_clean, pv_clean = clean_data(load_meas, pv_meas, protocol)
     
-    while q:
-        curr = q.pop(0)
-        for nxt in adj[curr]:
-            if nxt != parent[curr]:
-                if nxt in visited:
-                    sys.exit(1) # Cycle
-                visited.add(nxt)
-                parent[nxt] = curr
-                q.append(nxt)
-                
-    if len(visited) != len(buses):
-        sys.exit(1) # Disconnected
-        
-    bus_to_idx = {b: i for i, b in enumerate(buses['bus_id'])}
-    line_to_idx = {l: i for i, l in enumerate(lines['line_id'])}
-    idx_to_bus = buses['bus_id'].values
-    idx_to_line = lines['line_id'].values
-    n_buses = len(buses)
-    n_lines = len(lines)
+    # Save cleaned load
+    load_clean.to_csv(os.path.join(args.output_dir, 'cleaned_load.csv'), index=False)
     
-    branches = [None] * n_lines
-    for i, row in lines.iterrows():
-        frm = row['from_bus']
-        to = row['to_bus']
-        if parent[frm] == to:
-            frm, to = to, frm
-        branches[i] = (bus_to_idx[frm], bus_to_idx[to])
-        
-    # 3. Data Cleaning
-    loads = loads.sort_values(['bus_id', 'time_index']).copy()
-    loads['p_kw'] = loads.groupby('bus_id')['p_kw'].transform(lambda x: x.interpolate(method='linear', limit=protocol['cleaning']['interpolate_limit_steps'], limit_area='inside'))
-    loads['q_kvar'] = loads.groupby('bus_id')['q_kvar'].transform(lambda x: x.interpolate(method='linear', limit=protocol['cleaning']['interpolate_limit_steps'], limit_area='inside'))
-    loads['p_kw'] = loads['p_kw'].clip(lower=0)
+    # Prepare network arrays
+    substation = buses.loc[buses['bus_type'] == 'slack', 'bus_id'].iloc[0]
+    bus_ids = [substation] + list(buses[buses['bus_id'] != substation]['bus_id'].sort_values())
+    bus2idx = {b: i for i, b in enumerate(bus_ids)}
     
-    pvs = pvs.sort_values(['bus_id', 'time_index']).copy()
-    pvs['p_kw_available'] = pvs.groupby('bus_id')['p_kw_available'].transform(lambda x: x.interpolate(method='linear', limit=protocol['cleaning']['interpolate_limit_steps'], limit_area='inside'))
-    pvs['p_kw_available'] = pvs['p_kw_available'].fillna(0)
+    N = len(bus_ids)
+    parents = np.zeros(N, dtype=int)
+    Z_line = np.zeros(N, dtype=complex)
+    ampacity = np.zeros(N, dtype=float)
+    line_ids = [None] * N
+    children = {i: [] for i in range(N)}
     
-    if not np.isfinite(loads['p_kw']).all() or not np.isfinite(loads['q_kvar']).all() or not np.isfinite(pvs['p_kw_available']).all():
-        sys.exit(1)
-        
-    loads = loads.sort_values(['time_index', 'bus_id'])
-    loads = loads[['time_index', 'bus_id', 'p_kw', 'q_kvar', 'quality_flag']]
-    loads.to_csv(os.path.join(out_dir, 'cleaned_load.csv'), index=False)
-    
-    # Matrices
     base_mva = protocol['base_mva']
-    v_base_kv = 12.47
-    z_base = (v_base_kv ** 2) / base_mva
-    i_base = (base_mva * 1000) / (math.sqrt(3) * v_base_kv)
+    Z_base = 12.47**2 / base_mva
+    I_base = (base_mva * 1000) / (np.sqrt(3) * 12.47)
     
-    z_line = np.zeros(n_lines, dtype=complex)
-    ampacity = np.zeros(n_lines, dtype=float)
-    for i, row in lines.iterrows():
-        z_line[i] = (row['r_ohm_per_km'] + 1j * row['x_ohm_per_km']) * row['length_km'] / z_base
-        ampacity[i] = row['ampacity_a']
+    for _, row in lines.iterrows():
+        fb, tb = bus2idx[row['from_bus']], bus2idx[row['to_bus']]
+        parents[tb] = fb
+        children[fb].append(tb)
+        Z_line[tb] = (row['r_ohm_per_km'] * row['length_km'] + 1j * row['x_ohm_per_km'] * row['length_km']) / Z_base
+        ampacity[tb] = row['ampacity_a']
+        line_ids[tb] = row['line_id']
         
-    children = [[] for _ in range(n_buses)]
-    branch_indices = [[] for _ in range(n_buses)]
-    parent_branch = [-1] * n_buses
-    
-    for b_idx in range(n_lines):
-        frm, to = branches[b_idx]
-        children[frm].append(to)
-        branch_indices[frm].append(b_idx)
-        parent_branch[to] = b_idx
-        
-    topo_order = []
-    q = [bus_to_idx['substation']]
-    while q:
-        curr = q.pop(0)
-        topo_order.append(curr)
-        for child in children[curr]:
-            q.append(child)
+    order = [0]
+    queue = [0]
+    while queue:
+        curr = queue.pop(0)
+        for c in children[curr]:
+            order.append(c)
+            queue.append(c)
             
-    reverse_topo = topo_order[::-1]
+    time_indices = sorted(load_clean['time_index'].unique())
+    T = len(time_indices)
+    time2idx = {t: i for i, t in enumerate(time_indices)}
     
-    def run_power_flow(S_pu, v_slack, tol, max_iter):
-        V = np.full(n_buses, v_slack, dtype=complex)
-        I_branch = np.zeros(n_lines, dtype=complex)
-        for _ in range(max_iter):
-            V_old = V.copy()
-            I_inj = np.conj(S_pu / V)
-            I_inj[bus_to_idx['substation']] = 0
-            
-            for b in reverse_topo:
-                if b == bus_to_idx['substation']:
-                    continue
-                b_idx = parent_branch[b]
-                I_branch[b_idx] = I_inj[b]
-                for c_b_idx in branch_indices[b]:
-                    I_branch[b_idx] += I_branch[c_b_idx]
-                    
-            for b in topo_order:
-                if b == bus_to_idx['substation']:
-                    continue
-                b_idx = parent_branch[b]
-                frm, to = branches[b_idx]
-                V[to] = V[frm] - I_branch[b_idx] * z_line[b_idx]
-                
-            if np.max(np.abs(np.abs(V) - np.abs(V_old))) < tol:
-                break
-        return V, I_branch
-
-    time_indices = sorted(loads['time_index'].unique())
-    n_times = len(time_indices)
+    P_load = np.zeros((N, T))
+    Q_load = np.zeros((N, T))
+    P_pv_avail = np.zeros((N, T))
     
-    load_p = np.zeros((n_times, n_buses))
-    load_q = np.zeros((n_times, n_buses))
-    pv_p = np.zeros((n_times, n_buses))
-    
-    time_to_idx = {t: i for i, t in enumerate(time_indices)}
-    for _, row in loads.iterrows():
-        load_p[time_to_idx[row['time_index']], bus_to_idx[row['bus_id']]] = row['p_kw']
-        load_q[time_to_idx[row['time_index']], bus_to_idx[row['bus_id']]] = row['q_kvar']
+    for _, row in load_clean.iterrows():
+        b, t = bus2idx[row['bus_id']], time2idx[row['time_index']]
+        P_load[b, t] = row['p_kw']
+        Q_load[b, t] = row['q_kvar']
         
-    for _, row in pvs.iterrows():
-        pv_p[time_to_idx[row['time_index']], bus_to_idx[row['bus_id']]] = row['p_kw_available']
+    for _, row in pv_clean.iterrows():
+        b, t = bus2idx[row['bus_id']], time2idx[row['time_index']]
+        P_pv_avail[b, t] = row['p_kw_available']
         
-    def evaluate_scenario(scale, load_mult, pv_mult, v_slack, amp_mult):
-        P_net = load_p * load_mult - pv_p * pv_mult * scale
-        Q_net = load_q * load_mult
-        S_base_kva = base_mva * 1000
-        S_pu_all = (P_net + 1j * Q_net) / S_base_kva
-        
-        V_mag = np.zeros((n_times, n_buses))
-        loading = np.zeros((n_times, n_lines))
-        
-        tol = protocol['power_flow_tolerance']
-        max_iter = protocol['power_flow_max_iterations']
-        
-        for t in range(n_times):
-            V, I_b = run_power_flow(S_pu_all[t], v_slack, tol, max_iter)
-            V_mag[t] = np.abs(V)
-            loading[t] = np.abs(I_b) * i_base / (ampacity * amp_mult)
-            
-        return V_mag, loading
-
-    nominal_slack = protocol['slack_voltage_pu']
+    max_iter = protocol['power_flow_max_iterations']
+    tol = protocol['power_flow_tolerance']
     v_min = protocol['voltage_min_pu']
     v_max = protocol['voltage_max_pu']
-    therm_lim = protocol['thermal_limit_fraction']
+    th_limit = protocol['thermal_limit_fraction']
     
-    hosting_summary = []
-    voltage_profile = []
+    # helper for one run
+    def evaluate_scenario(scale, l_mult=1.0, pv_mult=1.0, v_delta=0.0, a_mult=1.0):
+        P_net = P_load * l_mult - P_pv_avail * scale * pv_mult
+        Q_net = Q_load * l_mult
+        Net_S = (P_net + 1j * Q_net) / (base_mva * 1000)
+        slack_V = protocol['slack_voltage_pu'] + v_delta
+        
+        V, I_br = solve_pf(Net_S, Z_line, parents, children, order, slack_V, max_iter, tol)
+        
+        V_mag = np.abs(V)
+        # line loading fraction
+        # I_br is per unit. actual current = abs(I_br) * I_base
+        # loading = actual_current / (ampacity * a_mult)
+        load_frac = np.zeros((N, T))
+        for b in range(1, N):
+            load_frac[b] = np.abs(I_br[b]) * I_base / (ampacity[b] * a_mult)
+            
+        return V_mag, load_frac
+
+    print("Setup done. Ready to solve.")
+
+    hc_results = []
+    voltage_profiles = []
     
-    candidate_scales = protocol['candidate_pv_scales']
-    nominal_V = {}
+    candidates = protocol['candidate_pv_scales']
+    candidates.sort() # ensure sorted
     
-    non_slack_mask = np.ones(n_buses, dtype=bool)
-    non_slack_mask[bus_to_idx['substation']] = False
-    
-    for scale in candidate_scales:
-        V_mag, loading = evaluate_scenario(scale, 1.0, 1.0, nominal_slack, 1.0)
-        nominal_V[scale] = V_mag
+    for scale in candidates:
+        V_mag, load_frac = evaluate_scenario(scale)
         
-        v_viol = np.sum((V_mag[:, non_slack_mask] < v_min) | (V_mag[:, non_slack_mask] > v_max))
-        t_viol = np.sum(loading > therm_lim)
-        max_v = np.max(V_mag)
-        min_v = np.min(V_mag)
-        max_load = np.max(loading)
+        # save voltage profile for non-slack buses
+        for b in range(1, N):
+            for t in range(T):
+                voltage_profiles.append({
+                    'time_index': time_indices[t],
+                    'pv_scale': scale,
+                    'bus_id': bus_ids[b],
+                    'voltage_pu': V_mag[b, t]
+                })
+                
+        # metrics
+        V_mag_non_slack = V_mag[1:]
+        load_frac_non_slack = load_frac[1:]
         
-        max_v_bus_idx = np.unravel_index(np.argmax(V_mag), V_mag.shape)[1]
-        crit_bus = idx_to_bus[max_v_bus_idx]
-        max_l_idx = np.unravel_index(np.argmax(loading), loading.shape)[1]
-        crit_line = idx_to_line[max_l_idx]
+        max_v = np.max(V_mag_non_slack)
+        min_v = np.min(V_mag_non_slack)
+        max_lf = np.max(load_frac_non_slack)
         
-        feasible = (v_viol == 0) and (t_viol == 0)
+        v_viol_count = np.sum((V_mag_non_slack < v_min) | (V_mag_non_slack > v_max))
+        t_viol_count = np.sum(load_frac_non_slack > th_limit)
         
-        hosting_summary.append({
+        # critical bus/line
+        crit_b_idx = np.unravel_index(np.argmax(V_mag_non_slack), V_mag_non_slack.shape)[0] + 1
+        crit_l_idx = np.unravel_index(np.argmax(load_frac_non_slack), load_frac_non_slack.shape)[0] + 1
+        
+        feasible = bool(v_viol_count == 0 and t_viol_count == 0)
+        
+        hc_results.append({
             'pv_scale': scale,
             'max_voltage_pu': max_v,
             'min_voltage_pu': min_v,
-            'max_line_loading_fraction': max_load,
-            'voltage_violation_count': int(v_viol),
-            'thermal_violation_count': int(t_viol),
-            'critical_bus_id': crit_bus,
-            'critical_line_id': crit_line,
-            'feasible': 'true' if feasible else 'false'
+            'max_line_loading_fraction': max_lf,
+            'voltage_violation_count': int(v_viol_count),
+            'thermal_violation_count': int(t_viol_count),
+            'critical_bus_id': bus_ids[crit_b_idx],
+            'critical_line_id': line_ids[crit_l_idx],
+            'feasible': feasible
         })
-        
-        for t in range(n_times):
-            for b in range(n_buses):
-                if not non_slack_mask[b]: continue
-                voltage_profile.append({
-                    'time_index': time_indices[t],
-                    'pv_scale': scale,
-                    'bus_id': idx_to_bus[b],
-                    'voltage_pu': V_mag[t, b]
-                })
 
-    stress_summary = []
-    scenarios = protocol.get('stress_scenarios', [])
-    stress_feasibility = {scale: True for scale in candidate_scales}
-    scale_scenario_feasible = {scale: {} for scale in candidate_scales}
+    hc_df = pd.DataFrame(hc_results)
+    hc_df['feasible'] = hc_df['feasible'].astype(str).str.lower()
+    hc_df.to_csv(os.path.join(args.output_dir, 'hosting_summary.csv'), index=False)
+    
+    vp_df = pd.DataFrame(voltage_profiles)
+    vp_df.sort_values(['time_index', 'pv_scale', 'bus_id']).to_csv(os.path.join(args.output_dir, 'voltage_profile.csv'), index=False)
+
+    print("Hosting capacity done.")
+
+    # HC selection logic
+    feasible_hc = [r for r in hc_results if r['feasible']]
+    if not feasible_hc:
+        best_cand = min(hc_results, key=lambda x: (x['voltage_violation_count'] + x['thermal_violation_count'], x['pv_scale']))
+        sel_scale = best_cand['pv_scale']
+        binding_constraint = 'infeasible_at_minimum_scale'
+    else:
+        sel_cand = max(feasible_hc, key=lambda x: x['pv_scale'])
+        sel_scale = sel_cand['pv_scale']
+        idx = [r['pv_scale'] for r in hc_results].index(sel_scale)
+        if idx == len(hc_results) - 1:
+            binding_constraint = 'none_within_grid'
+        else:
+            next_cand = hc_results[idx + 1]
+            v_fail = next_cand['voltage_violation_count'] > 0
+            t_fail = next_cand['thermal_violation_count'] > 0
+            if v_fail and t_fail: binding_constraint = 'voltage_and_thermal'
+            elif v_fail: binding_constraint = 'voltage_high'
+            elif t_fail: binding_constraint = 'thermal'
+            else: binding_constraint = 'voltage_high' # fallback
+
+    sel_crit_bus = next(r['critical_bus_id'] for r in hc_results if r['pv_scale'] == sel_scale)
+    sel_crit_line = next(r['critical_line_id'] for r in hc_results if r['pv_scale'] == sel_scale)
+
+    print("HC selection done.")
+
+    stress_results = []
+    scenarios = protocol['stress_scenarios']
+    # keep track of robustness
+    robust_feasibility = {scale: True for scale in candidates}
     
     for scen in scenarios:
         sid = scen['scenario_id']
-        lm = scen['load_multiplier']
-        pm = scen['pv_multiplier']
-        sv = nominal_slack + scen['slack_voltage_delta_pu']
-        am = scen['ampacity_multiplier']
+        l_m = scen['load_multiplier']
+        pv_m = scen['pv_multiplier']
+        v_d = scen['slack_voltage_delta_pu']
+        a_m = scen['ampacity_multiplier']
         
-        for scale in candidate_scales:
-            V_mag, loading = evaluate_scenario(scale, lm, pm, sv, am)
-            v_viol = np.sum((V_mag[:, non_slack_mask] < v_min) | (V_mag[:, non_slack_mask] > v_max))
-            t_viol = np.sum(loading > therm_lim)
-            max_v = np.max(V_mag)
-            min_v = np.min(V_mag)
-            max_load = np.max(loading)
+        for scale in candidates:
+            V_mag, load_frac = evaluate_scenario(scale, l_m, pv_m, v_d, a_m)
+            V_mag_non_slack = V_mag[1:]
+            load_frac_non_slack = load_frac[1:]
             
-            max_v_bus_idx = np.unravel_index(np.argmax(V_mag), V_mag.shape)[1]
-            crit_bus = idx_to_bus[max_v_bus_idx]
-            max_l_idx = np.unravel_index(np.argmax(loading), loading.shape)[1]
-            crit_line = idx_to_line[max_l_idx]
+            v_viol = np.sum((V_mag_non_slack < v_min) | (V_mag_non_slack > v_max))
+            t_viol = np.sum(load_frac_non_slack > th_limit)
             
-            feasible = (v_viol == 0) and (t_viol == 0)
+            crit_b = np.unravel_index(np.argmax(V_mag_non_slack), V_mag_non_slack.shape)[0] + 1
+            crit_l = np.unravel_index(np.argmax(load_frac_non_slack), load_frac_non_slack.shape)[0] + 1
+            
+            feasible = bool(v_viol == 0 and t_viol == 0)
             if not feasible:
-                stress_feasibility[scale] = False
-            scale_scenario_feasible[scale][sid] = feasible
+                robust_feasibility[scale] = False
                 
-            stress_summary.append({
+            stress_results.append({
                 'scenario_id': sid,
                 'pv_scale': scale,
-                'max_voltage_pu': max_v,
-                'min_voltage_pu': min_v,
-                'max_line_loading_fraction': max_load,
+                'max_voltage_pu': np.max(V_mag_non_slack),
+                'min_voltage_pu': np.min(V_mag_non_slack),
+                'max_line_loading_fraction': np.max(load_frac_non_slack),
                 'voltage_violation_count': int(v_viol),
                 'thermal_violation_count': int(t_viol),
-                'critical_bus_id': crit_bus,
-                'critical_line_id': crit_line,
-                'feasible': 'true' if feasible else 'false'
+                'critical_bus_id': bus_ids[crit_b],
+                'critical_line_id': line_ids[crit_l],
+                'feasible': feasible
             })
-
-    feasible_nominal = [row['pv_scale'] for row in hosting_summary if row['feasible'] == 'true']
-    if len(feasible_nominal) == 0:
-        def total_viol(row):
-            return row['voltage_violation_count'] + row['thermal_violation_count']
-        min_viol = min(total_viol(row) for row in hosting_summary)
-        best_row = next(row for row in hosting_summary if total_viol(row) == min_viol)
-        hc_scale = best_row['pv_scale']
-        binding_constraint = "infeasible_at_minimum_scale"
-    else:
-        hc_scale = max(feasible_nominal)
-        if hc_scale == max(candidate_scales):
-            binding_constraint = "none_within_grid"
-        else:
-            hc_idx = candidate_scales.index(hc_scale)
-            next_scale = candidate_scales[hc_idx + 1]
-            next_row = next(row for row in hosting_summary if row['pv_scale'] == next_scale)
-            if next_row['voltage_violation_count'] > 0 and next_row['thermal_violation_count'] == 0:
-                binding_constraint = "voltage_high"
-            elif next_row['thermal_violation_count'] > 0 and next_row['voltage_violation_count'] == 0:
-                binding_constraint = "thermal"
-            else:
-                binding_constraint = "voltage_and_thermal"
-                
-    feasible_robust = [s for s in candidate_scales if stress_feasibility[s]]
-    if len(feasible_robust) == 0:
-        robust_hc_scale = min(candidate_scales)
-    else:
-        robust_hc_scale = max(feasible_robust)
-        
-    if robust_hc_scale == max(candidate_scales):
-        binding_scenario_id = "none_within_grid"
-    else:
-        next_r_idx = candidate_scales.index(robust_hc_scale) + 1
-        if next_r_idx < len(candidate_scales):
-            next_r_scale = candidate_scales[next_r_idx]
-            failed_scenarios = []
-            for sid in sorted(scale_scenario_feasible[next_r_scale].keys()):
-                if not scale_scenario_feasible[next_r_scale][sid]:
-                    failed_scenarios.append(sid)
-            if failed_scenarios:
-                binding_scenario_id = failed_scenarios[0]
-            else:
-                binding_scenario_id = "none_within_grid"
-        else:
-            binding_scenario_id = "none_within_grid"
             
-    hc_row = next(row for row in hosting_summary if row['pv_scale'] == hc_scale)
-    ans_crit_bus = hc_row['critical_bus_id']
-    ans_crit_line = hc_row['critical_line_id']
+    stress_df = pd.DataFrame(stress_results)
+    stress_df['feasible'] = stress_df['feasible'].astype(str).str.lower()
+    stress_df.sort_values(['scenario_id', 'pv_scale']).to_csv(os.path.join(args.output_dir, 'stress_summary.csv'), index=False)
 
-    V_hc = nominal_V[hc_scale]
-    V_hc_non_slack = V_hc[:, non_slack_mask]
-    t_peak_idx = np.unravel_index(np.argmax(V_hc_non_slack), V_hc_non_slack.shape)[0]
-    
-    sens_delta = protocol.get('sensitivity_delta_kw', 0.001)
-    S_base_kva = base_mva * 1000
-    S_pu_base = ( (load_p[t_peak_idx] - pv_p[t_peak_idx] * hc_scale) + 1j * load_q[t_peak_idx] ) / S_base_kva
-    
-    sens_summary = []
-    tol = protocol['power_flow_tolerance']
-    max_iter = protocol['power_flow_max_iterations']
-    
-    max_sens = -1
-    max_sens_bus = ""
-    
-    for b in range(n_buses):
-        if not non_slack_mask[b]: continue
+    robust_feasible_scales = [s for s in candidates if robust_feasibility[s]]
+    if not robust_feasible_scales:
+        robust_scale = min(candidates)
+    else:
+        robust_scale = max(robust_feasible_scales)
         
-        S_pu_up = S_pu_base.copy()
-        S_pu_up[b] = S_pu_up[b] - (sens_delta / S_base_kva)
-        V_up, _ = run_power_flow(S_pu_up, nominal_slack, tol, max_iter)
+    binding_scen = 'none_within_grid'
+    idx = candidates.index(robust_scale)
+    if idx < len(candidates) - 1:
+        next_s = candidates[idx + 1]
+        # find the first scenario (ordered lexicographically) that makes next_s infeasible
+        failing_scens = [r['scenario_id'] for r in stress_results if r['pv_scale'] == next_s and not r['feasible']]
+        if failing_scens:
+            failing_scens.sort()
+            binding_scen = failing_scens[0]
+
+    # Sensitivity
+    # At the hosting-capacity scale's peak-voltage time step
+    # find peak time step at sel_scale (nominal)
+    V_mag_sel, _ = evaluate_scenario(sel_scale)
+    # peak-voltage time step across all non-slack buses
+    V_mag_sel_non_slack = V_mag_sel[1:]
+    peak_t_idx = np.unravel_index(np.argmax(V_mag_sel_non_slack), V_mag_sel_non_slack.shape)[1]
+    
+    delta_kw = protocol.get('sensitivity_delta_kw', 0.001)
+    delta_pu = delta_kw / (base_mva * 1000)
+    
+    sens_results = []
+    
+    # base condition for peak_t_idx
+    slack_V = protocol['slack_voltage_pu']
+    P_base = P_load[:, peak_t_idx] - P_pv_avail[:, peak_t_idx] * sel_scale
+    Q_base = Q_load[:, peak_t_idx]
+    Net_S_base = (P_base + 1j * Q_base) / (base_mva * 1000)
+    
+    # we need to perturb net real power injection. 
+    # injection = -load. So +delta_kw injection means -delta_kw load.
+    
+    for b in range(1, N):
+        # +delta
+        Net_S_plus = Net_S_base.copy()
+        Net_S_plus[b] -= delta_pu # net S load decreases
+        V_plus, _ = solve_pf(Net_S_plus[:, None], Z_line, parents, children, order, slack_V, max_iter, tol)
         
-        S_pu_dn = S_pu_base.copy()
-        S_pu_dn[b] = S_pu_dn[b] + (sens_delta / S_base_kva)
-        V_dn, _ = run_power_flow(S_pu_dn, nominal_slack, tol, max_iter)
+        # -delta
+        Net_S_minus = Net_S_base.copy()
+        Net_S_minus[b] += delta_pu
+        V_minus, _ = solve_pf(Net_S_minus[:, None], Z_line, parents, children, order, slack_V, max_iter, tol)
         
-        dv = np.abs(V_up[b]) - np.abs(V_dn[b])
-        sens = dv / (2 * sens_delta)
-        
-        sens_summary.append({
-            'bus_id': idx_to_bus[b],
-            'dv_dp_pu_per_kw': sens
+        dv_dp = (np.abs(V_plus[b, 0]) - np.abs(V_minus[b, 0])) / (2 * delta_kw)
+        sens_results.append({
+            'bus_id': bus_ids[b],
+            'dv_dp_pu_per_kw': dv_dp
         })
-        if abs(sens) > max_sens:
-            max_sens = abs(sens)
-            max_sens_bus = idx_to_bus[b]
+        
+    sens_df = pd.DataFrame(sens_results).sort_values('bus_id')
+    sens_df.to_csv(os.path.join(args.output_dir, 'sensitivity.csv'), index=False)
+    
+    max_sens_bus = sens_df.loc[sens_df['dv_dp_pu_per_kw'].abs().idxmax(), 'bus_id']
 
+    # Validation & Calibration
     val_scale = protocol['validation_pv_scale']
-    V_val = nominal_V[val_scale]
+    V_mag_val, _ = evaluate_scenario(val_scale)
     
-    meter_cal_dict = {}
-    for _, row in meter_cal.iterrows():
-        meter_cal_dict[row['bus_id']] = (row['voltage_gain'], row['voltage_offset_pu'])
-        
-    val_calib_rows = []
-    val_res_rows = []
+    # meter calibration
+    cal_dict = cal.set_index('bus_id').to_dict('index')
     
-    buses_val = val_volts['bus_id'].unique()
-    rmse_sum = 0
-    rmse_count = 0
+    val_res = []
     
-    for b_id in buses_val:
-        gain, offset = meter_cal_dict[b_id]
-        mask = val_volts['bus_id'] == b_id
-        meter_data = val_volts[mask]
-        raw_mean = meter_data['voltage_pu'].mean()
+    # validation groups for calibration summary
+    val_groups = {b: [] for b in cal_dict.keys()}
+    
+    for _, row in val.iterrows():
+        b = row['bus_id']
+        t_idx = time2idx[row['time_index']]
+        raw_v = row['voltage_pu']
         
-        corrected_mean = ((meter_data['voltage_pu'] - offset) / gain).mean()
-        mean_corr = corrected_mean - raw_mean
+        c_info = cal_dict[b]
+        corr_v = (raw_v - c_info['voltage_offset_pu']) / c_info['voltage_gain']
         
-        val_calib_rows.append({
-            'bus_id': b_id,
-            'voltage_gain': gain,
-            'voltage_offset_pu': offset,
-            'raw_mean_voltage_pu': raw_mean,
-            'corrected_mean_voltage_pu': corrected_mean,
-            'mean_correction_pu': mean_corr
+        b_idx = bus2idx[b]
+        mod_v = V_mag_val[b_idx, t_idx]
+        resid = mod_v - corr_v
+        
+        val_res.append({
+            'time_index': row['time_index'],
+            'bus_id': b,
+            'raw_measured_voltage_pu': raw_v,
+            'corrected_measured_voltage_pu': corr_v,
+            'modeled_voltage_pu': mod_v,
+            'residual_pu': resid
+        })
+        val_groups[b].append((raw_v, corr_v))
+        
+    val_res_df = pd.DataFrame(val_res).sort_values(['time_index', 'bus_id'])
+    val_res_df.to_csv(os.path.join(args.output_dir, 'validation_residuals.csv'), index=False)
+    
+    rmse = np.sqrt(np.mean(val_res_df['residual_pu']**2))
+    
+    cal_res = []
+    for b in sorted(cal_dict.keys()):
+        raw_vs, corr_vs = zip(*val_groups[b])
+        m_raw = np.mean(raw_vs)
+        m_corr = np.mean(corr_vs)
+        cal_res.append({
+            'bus_id': b,
+            'voltage_gain': cal_dict[b]['voltage_gain'],
+            'voltage_offset_pu': cal_dict[b]['voltage_offset_pu'],
+            'raw_mean_voltage_pu': m_raw,
+            'corrected_mean_voltage_pu': m_corr,
+            'mean_correction_pu': m_corr - m_raw
         })
         
-        for _, row in meter_data.iterrows():
-            t_idx = time_to_idx[row['time_index']]
-            raw = row['voltage_pu']
-            corr = (raw - offset) / gain
-            modeled = np.abs(V_val[t_idx, bus_to_idx[b_id]])
-            res = modeled - corr
-            
-            rmse_sum += res**2
-            rmse_count += 1
-            
-            val_res_rows.append({
-                'time_index': row['time_index'],
-                'bus_id': b_id,
-                'raw_measured_voltage_pu': raw,
-                'corrected_measured_voltage_pu': corr,
-                'modeled_voltage_pu': modeled,
-                'residual_pu': res
-            })
-            
-    val_rmse = math.sqrt(rmse_sum / rmse_count) if rmse_count > 0 else 0.0
-
-    df_hs = pd.DataFrame(hosting_summary)
-    df_hs.sort_values('pv_scale').to_csv(os.path.join(out_dir, 'hosting_summary.csv'), index=False)
+    cal_res_df = pd.DataFrame(cal_res)
+    cal_res_df.to_csv(os.path.join(args.output_dir, 'validation_calibration.csv'), index=False)
     
-    df_ss = pd.DataFrame(stress_summary)
-    df_ss.sort_values(['scenario_id', 'pv_scale']).to_csv(os.path.join(out_dir, 'stress_summary.csv'), index=False)
-    
-    df_vp = pd.DataFrame(voltage_profile)
-    df_vp.sort_values(['time_index', 'pv_scale', 'bus_id']).to_csv(os.path.join(out_dir, 'voltage_profile.csv'), index=False)
-    
-    df_vc = pd.DataFrame(val_calib_rows)
-    df_vc.sort_values('bus_id').to_csv(os.path.join(out_dir, 'validation_calibration.csv'), index=False)
-    
-    df_vr = pd.DataFrame(val_res_rows)
-    df_vr.sort_values(['time_index', 'bus_id']).to_csv(os.path.join(out_dir, 'validation_residuals.csv'), index=False)
-    
-    df_sens = pd.DataFrame(sens_summary)
-    df_sens.sort_values('bus_id').to_csv(os.path.join(out_dir, 'sensitivity.csv'), index=False)
-    
-    ans = {
-        "hosting_capacity_scale": float(hc_scale),
-        "robust_hosting_capacity_scale": float(robust_hc_scale),
+    answer = {
+        "hosting_capacity_scale": float(sel_scale),
+        "robust_hosting_capacity_scale": float(robust_scale),
         "binding_constraint": binding_constraint,
-        "binding_scenario_id": binding_scenario_id,
-        "critical_bus_id": ans_crit_bus,
-        "critical_line_id": ans_crit_line,
-        "validation_rmse_pu": val_rmse,
+        "binding_scenario_id": binding_scen,
+        "critical_bus_id": sel_crit_bus,
+        "critical_line_id": sel_crit_line,
+        "validation_rmse_pu": float(rmse),
         "max_sensitivity_bus_id": max_sens_bus
     }
-    with open(os.path.join(out_dir, 'answer.json'), 'w') as f:
-        json.dump(ans, f, indent=2)
+    
+    with open(os.path.join(args.output_dir, 'answer.json'), 'w') as f:
+        json.dump(answer, f, indent=2)
 
-    report = """# PV Hosting Capacity Engineering Report
-
-## Data Cleaning
-Loads were interpolated up to 2 steps and negative values were clipped to zero. PV measurements were similarly interpolated and unresolved edges were filled with zero.
-
-## Power-flow Method
-A Backward-Forward Sweep (BFS) algorithm was used, modeling a balanced, single-phase equivalent of the 12.47 kV network. Tolerance was set to {tol}, with max {max_iter} iterations.
-
-## Nominal Hosting Decision
-The selected nominal hosting capacity scale is {hc_scale}. The binding constraint for the next larger scale was found to be `{bc}`.
-This implies that further expansion requires {mitigation}.
-
-## Robust Stress-Scenario Decision
-Under stress scenarios, the robust hosting capacity scale is {rhc}. The limiting scenario (if any) was `{bs}`.
-
-## Model Validation
-Validation voltages were corrected using calibration parameters. The root mean square error (RMSE) against modeled voltages at PV scale {vscale} is {rmse:.5f} pu.
-
-## Voltage Profile Evidence
-The `voltage_profile.csv` output provides complete evidence by recording bus-level voltages across time and scales, confirming compliance with the `{vmin}` to `{vmax}` pu bounds.
-""".format(
-        tol=protocol['power_flow_tolerance'],
-        max_iter=protocol['power_flow_max_iterations'],
-        hc_scale=hc_scale,
-        bc=binding_constraint,
-        mitigation="voltage-rise mitigation" if binding_constraint == "voltage_high" else ("thermal-capacity upgrade" if binding_constraint == "thermal" else "upgrades"),
-        rhc=robust_hc_scale,
-        bs=binding_scenario_id,
-        vscale=protocol['validation_pv_scale'],
-        rmse=val_rmse,
-        vmin=protocol['voltage_min_pu'],
-        vmax=protocol['voltage_max_pu']
-    )
-    with open(os.path.join(out_dir, 'report.md'), 'w') as f:
-        f.write(report)
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

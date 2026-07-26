@@ -1,7 +1,7 @@
 Tip: There are many benchmarks available in Harbor's registry.
 Run `harbor datasets list` to see all available datasets.
 
-Building Docker image harbor-prebuilt:harbor-docker-egress-control-sidecar--b1e6760734a9e6f6 from /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar using /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar/Dockerfile at 2026-07-26 20:45:28.041611+00:00
+Building Docker image harbor-prebuilt:harbor-docker-egress-control-sidecar--b1e6760734a9e6f6 from /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar using /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar/Dockerfile at 2026-07-26 21:12:03.177868+00:00
 Skipping image OS validation for hb__6a1d4ff69e9c8b2096a704182bf5e94e: docker inspect returned 1
 Running command: apt-get update && apt-get install -y curl
 Command outputs captured
@@ -128,7 +128,7 @@ Write exactly these artifacts under `/home/agent/results/`:
   - `critical_line_id`: string line ID with highest loading at selected scale.
   - `validation_rmse_pu`: numeric RMSE in per unit.
   - `max_sensitivity_bus_id`: string bus ID with largest absolute sensitivity.
-- `report.md`: engineering report explaining data cleaning, power-flow method, nominal hosting decision (including the planning implication of the binding constraint — e.g., voltage-rise mitigation for `voltage_high`, thermal-capacity upgrade for `thermal`), robust stress-scenario decision, calibration-aware validation result, how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence, and limitations.
+- `report.md`: engineering report explaining data cleaning; the power-flow method; how radial branch impedance and electrical distance affect downstream voltage deviations; line loading relative to ampacity and the overheating/protection significance of exceeding the thermal limit; why time-varying load and PV require screening every analyzed time step; the nominal hosting decision and planning implication of its binding constraint; why the critical bus and critical line are the voltage and thermal planning-focus locations; the robust stress-scenario decision; the calibration-aware validation result as post-decision screening evidence rather than certification of an interconnection limit; how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence; and limitations.
 
 ## Sorting and formatting
 
@@ -143,23 +143,23 @@ Running command: rm -rf /tmp/gemini-secrets ~/.gemini/oauth_creds.json
 Command outputs captured
 Collecting main service artifacts
 The verifier.env contains an API key (often the case for LLM-based verifiers). You will incur costs associated with the API calls.
-  1/1 Mean: 0.430 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 0:10:01 0:00:00
+  1/1 Mean: 0.963 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 0:11:16 0:00:00
 adhoc • gemini-cli • gemini-3.1-pro-preview
 ┏━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━┓
 ┃ Trials ┃ Exceptions ┃  Mean ┃
 ┡━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━┩
-│      1 │          0 │ 0.430 │
+│      1 │          0 │ 0.963 │
 └────────┴────────────┴───────┘
 
 ┏━━━━━━━━┳━━━━━━━┓
 ┃ Reward ┃ Count ┃
 ┡━━━━━━━━╇━━━━━━━┩
-│ 0.4296 │     1 │
+│ 0.9625 │     1 │
 └────────┴───────┘
 
 Job Info
-Total runtime: 10m 1s
-Results written to jobs/2026-07-26__20-45-27/result.json
+Total runtime: 11m 16s
+Results written to jobs/2026-07-26__21-12-02/result.json
 Inspect results by running `harbor view jobs`
-Share results by running `harbor upload jobs/2026-07-26__20-45-27`
+Share results by running `harbor upload jobs/2026-07-26__21-12-02`
 
