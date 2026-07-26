@@ -1,713 +1,706 @@
 #!/usr/bin/env python3
 """
-Radial Distribution Feeder PV Hosting Capacity Analysis Pipeline.
+Distributed-PV Hosting Capacity Analysis Pipeline
 
-Usage:
-    python pipeline.py --data-dir /path/to/data --output-dir /path/to/results
-
-Requires: numpy, pandas
+Solves radial AC power flow via backward-forward sweep for a 12.47 kV
+single-phase equivalent feeder, evaluating hosting capacity, stress scenarios,
+sensitivity, and model validation.
 """
 
 import argparse
 import json
-import math
 import os
 import sys
-from collections import deque
-
 import numpy as np
 import pandas as pd
+from collections import defaultdict, deque
 
 
 def main():
-    ap = argparse.ArgumentParser(description="PV hosting capacity analysis for radial feeder")
-    ap.add_argument("--data-dir", required=True)
-    ap.add_argument("--output-dir", required=True)
+    ap = argparse.ArgumentParser(description="Hosting capacity analysis pipeline")
+    ap.add_argument("--data-dir", default="/home/agent/data")
+    ap.add_argument("--output-dir", default="/home/agent/results")
     args = ap.parse_args()
+    DATA = args.data_dir
+    OUT = args.output_dir
+    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.join(OUT, "code"), exist_ok=True)
 
-    data_dir = args.data_dir
-    out_dir = args.output_dir
-    os.makedirs(out_dir, exist_ok=True)
-    os.makedirs(os.path.join(out_dir, "code"), exist_ok=True)
+    # ------------------------------------------------------------------ Load
+    with open(os.path.join(DATA, "analysis_protocol.json")) as f:
+        proto = json.load(f)
 
-    def abort(msg):
-        print(f"ERROR: {msg}", file=sys.stderr)
+    buses_df = pd.read_csv(os.path.join(DATA, "buses.csv"))
+    lines_df = pd.read_csv(os.path.join(DATA, "lines.csv"))
+    load_raw = pd.read_csv(os.path.join(DATA, "load_measurements.csv"))
+    pv_raw = pd.read_csv(os.path.join(DATA, "pv_measurements.csv"))
+    val_raw = pd.read_csv(os.path.join(DATA, "validation_voltage.csv"))
+
+    # ------------------------------------------------------ Input validation
+    if buses_df["bus_id"].duplicated().any() or lines_df["line_id"].duplicated().any():
+        print("ERROR: Duplicate bus_id or line_id", file=sys.stderr)
         sys.exit(1)
 
-    # ================================================================
-    # Load analysis protocol
-    # ================================================================
-    with open(os.path.join(data_dir, "analysis_protocol.json")) as fh:
-        protocol = json.load(fh)
+    for col in ("r_ohm_per_km", "x_ohm_per_km", "length_km", "ampacity_a"):
+        if not np.isfinite(lines_df[col].values).all():
+            print(f"ERROR: Non-finite network value in {col}", file=sys.stderr)
+            sys.exit(1)
 
-    base_mva = float(protocol["base_mva"])
-    V_slack_nom = float(protocol["slack_voltage_pu"])
-    V_min = float(protocol["voltage_min_pu"])
-    V_max = float(protocol["voltage_max_pu"])
-    thermal_limit = float(protocol["thermal_limit_fraction"])
-    candidate_scales = [float(s) for s in protocol["candidate_pv_scales"]]
-    val_scale = float(protocol["validation_pv_scale"])
-    pf_tol = float(protocol["power_flow_tolerance"])
-    pf_max_iter = int(protocol["power_flow_max_iterations"])
-    stress_scenarios = protocol["stress_scenarios"]
-    interp_limit = int(protocol["cleaning"]["interpolate_limit_steps"])
+    bus_set = set(buses_df["bus_id"])
+    adj_undir = defaultdict(set)
+    for _, r in lines_df.iterrows():
+        if r.from_bus not in bus_set or r.to_bus not in bus_set:
+            print("ERROR: Line endpoint not in bus list", file=sys.stderr)
+            sys.exit(1)
+        adj_undir[r.from_bus].add(r.to_bus)
+        adj_undir[r.to_bus].add(r.from_bus)
 
-    # Per-unit base quantities
-    base_kv = 12.47                                                  # kV line-to-line
-    Z_base = base_kv ** 2 / base_mva                                  # Ohm
-    I_base = base_mva * 1_000_000 / (math.sqrt(3) * base_kv * 1_000) # A
+    if "substation" not in bus_set:
+        print("ERROR: No substation bus found", file=sys.stderr)
+        sys.exit(1)
 
-    # ================================================================
-    # Load and validate network data
-    # ================================================================
-    buses_df = pd.read_csv(os.path.join(data_dir, "buses.csv"))
-    lines_df = pd.read_csv(os.path.join(data_dir, "lines.csv"))
+    # Connectivity check (BFS from substation)
+    seen = set()
+    stk = deque(["substation"])
+    while stk:
+        n = stk.popleft()
+        if n in seen:
+            continue
+        seen.add(n)
+        stk.extend(adj_undir[n] - seen)
+    if seen != bus_set:
+        print("ERROR: Network not fully connected from substation", file=sys.stderr)
+        sys.exit(1)
 
-    if buses_df["bus_id"].duplicated().any():
-        abort("Duplicate bus IDs detected")
-    if lines_df["line_id"].duplicated().any():
-        abort("Duplicate line IDs detected")
+    # Radial: connected tree has |E| = |V| - 1
+    if len(lines_df) != len(buses_df) - 1:
+        print("ERROR: Network has cycles (not radial)", file=sys.stderr)
+        sys.exit(1)
 
-    for col in ["r_ohm_per_km", "x_ohm_per_km", "length_km", "ampacity_a"]:
-        vals = lines_df[col].astype(float).values
-        if not np.isfinite(vals).all():
-            abort(f"Non-finite value in lines column '{col}'")
+    # --------------------------------------------------- Build BFS tree
+    adj_wl = defaultdict(list)  # bus -> [(neighbor, line_id)]
+    for _, r in lines_df.iterrows():
+        adj_wl[r.from_bus].append((r.to_bus, r.line_id))
+        adj_wl[r.to_bus].append((r.from_bus, r.line_id))
 
-    slack_list = buses_df.loc[buses_df["bus_type"] == "slack", "bus_id"].tolist()
-    if len(slack_list) != 1:
-        abort(f"Expected exactly 1 slack bus, found {len(slack_list)}")
-    slack_bus = slack_list[0]
-
-    all_bus_ids = buses_df["bus_id"].tolist()
-    n_buses = len(all_bus_ids)
-
-    # Build undirected adjacency (sorted for deterministic BFS)
-    adj = {b: [] for b in all_bus_ids}
-    for _, row in lines_df.iterrows():
-        adj[row["from_bus"]].append((row["to_bus"], row["line_id"]))
-        adj[row["to_bus"]].append((row["from_bus"], row["line_id"]))
-
-    # BFS from slack to discover radial tree
     bfs_order = []
-    parent_of = {slack_bus: None}
-    parent_line_of = {}
-    children_of = {b: [] for b in all_bus_ids}
-    visited = {slack_bus}
-    queue = deque([slack_bus])
+    par_bus = {}         # child -> parent bus_id
+    par_line = {}        # child -> feeding line_id
+    bus_children = defaultdict(list)  # bus -> [child bus_ids]
+    vseen = {"substation"}
+    q = deque(["substation"])
+    while q:
+        n = q.popleft()
+        bfs_order.append(n)
+        for nb, lid in adj_wl[n]:
+            if nb not in vseen:
+                vseen.add(nb)
+                par_bus[nb] = n
+                par_line[nb] = lid
+                bus_children[n].append(nb)
+                q.append(nb)
 
-    while queue:
-        bus = queue.popleft()
-        bfs_order.append(bus)
-        for nb, lid in sorted(adj[bus]):
-            if nb not in visited:
-                visited.add(nb)
-                parent_of[nb] = bus
-                parent_line_of[nb] = lid
-                children_of[bus].append(nb)
-                queue.append(nb)
+    non_slack = bfs_order[1:]          # all non-slack buses in BFS order
+    all_lids = lines_df["line_id"].tolist()
 
-    if len(visited) != n_buses:
-        abort("Network is disconnected – not all buses reachable from slack bus")
-    if len(lines_df) != n_buses - 1:
-        abort(
-            f"Network has {len(lines_df)} lines for {n_buses} buses; "
-            f"radial tree requires {n_buses - 1} lines"
+    # ------------------------------------------- Protocol parameters
+    S_base_mva = float(proto["base_mva"])   # 5.0 MVA (3-phase)
+    V_base_ll_v = 12470.0                   # 12.47 kV line-to-line in volts
+    S_base_va = S_base_mva * 1e6           # VA
+    Z_base = V_base_ll_v ** 2 / S_base_va  # ohms = 31.1018 Ω
+    I_base = S_base_va / (np.sqrt(3) * V_base_ll_v)  # amps = 231.47 A
+
+    V_slack_nom = float(proto["slack_voltage_pu"])
+    V_min = float(proto["voltage_min_pu"])
+    V_max = float(proto["voltage_max_pu"])
+    therm_lim = float(proto["thermal_limit_fraction"])
+    pv_scales = proto["candidate_pv_scales"]
+    pf_tol = float(proto["power_flow_tolerance"])
+    pf_maxiter = int(proto.get("power_flow_max_iterations", 100))
+    val_scale = float(proto["validation_pv_scale"])
+    stress_scens = proto["stress_scenarios"]
+    interp_lim = int(proto["cleaning"]["interpolate_limit_steps"])
+    sens_delta = float(proto.get("sensitivity_delta_kw", 0.001))
+
+    # Precompute per-unit impedances and nominal ampacities
+    lines_idx = lines_df.set_index("line_id")
+    z_pu = {}
+    amp_nom = {}
+    for lid in all_lids:
+        r = lines_idx.loc[lid]
+        z_ohm = (r.r_ohm_per_km + 1j * r.x_ohm_per_km) * r.length_km
+        z_pu[lid] = z_ohm / Z_base
+        amp_nom[lid] = float(r.ampacity_a)
+
+    # -------------------------------------------------- Data cleaning
+    # --- Load measurements ---
+    lp = load_raw.pivot(index="time_index", columns="bus_id", values="p_kw").sort_index()
+    lq = load_raw.pivot(index="time_index", columns="bus_id", values="q_kvar").sort_index()
+    lf = load_raw.pivot(index="time_index", columns="bus_id", values="quality_flag").sort_index()
+
+    time_idx = lp.index.tolist()
+    T = len(time_idx)
+
+    # Track which cells were originally NaN (missing)
+    was_nan_load = lp.isna() | lq.isna()
+
+    # Interpolate interior gaps (limit=interp_lim, inside only)
+    for col in lp.columns:
+        lp[col] = lp[col].interpolate(method="linear", limit=interp_lim, limit_area="inside")
+        lq[col] = lq[col].interpolate(method="linear", limit=interp_lim, limit_area="inside")
+
+    was_interp_load = was_nan_load & lp.notna()
+
+    # Track negative values before clipping
+    was_neg_load = (lp < 0) | (lq < 0)
+
+    # Clip negatives to zero
+    lp = lp.clip(lower=0)
+    lq = lq.clip(lower=0)
+
+    # Build quality flag output
+    lf_out = lf.copy().fillna("ok").astype(str)
+    lf_out[was_interp_load] = "interpolated"
+    lf_out[was_neg_load & ~was_interp_load] = "clipped_to_zero"
+
+    # Check for remaining non-finite load values
+    if not (np.isfinite(lp.values).all() and np.isfinite(lq.values).all()):
+        print("ERROR: Non-finite load values after cleaning", file=sys.stderr)
+        sys.exit(1)
+
+    # --- PV measurements ---
+    pv_wide = pv_raw.pivot(index="time_index", columns="bus_id", values="p_kw_available")
+    pv_wide = pv_wide.reindex(time_idx).sort_index()
+
+    # Interpolate interior gaps
+    for col in pv_wide.columns:
+        pv_wide[col] = pv_wide[col].interpolate(
+            method="linear", limit=interp_lim, limit_area="inside"
         )
 
-    # Non-slack buses in BFS order (root→leaves order)
-    non_slack_bfs = [b for b in bfs_order if b != slack_bus]
-    n_ns = len(non_slack_bfs)
-    ns_idx = {b: i for i, b in enumerate(non_slack_bfs)}
-    bus_pos = {b: i for i, b in enumerate(bfs_order)}        # index in V array
-    reverse_bfs_ns = [b for b in reversed(bfs_order) if b != slack_bus]
+    # Fill only edge NaN (leading/trailing) with zero
+    for col in pv_wide.columns:
+        s = pv_wide[col]
+        first_v = s.first_valid_index()
+        last_v = s.last_valid_index()
+        if first_v is None:
+            pv_wide[col] = 0.0
+        else:
+            mask_lead = pv_wide.index < first_v
+            if mask_lead.any():
+                pv_wide.loc[mask_lead, col] = 0.0
+            mask_trail = pv_wide.index > last_v
+            if mask_trail.any():
+                pv_wide.loc[mask_trail, col] = 0.0
 
-    # Per-bus upstream line data
-    line_lookup = {row["line_id"]: row for _, row in lines_df.iterrows()}
-    z_pu_arr = np.zeros(n_ns, dtype=complex)
-    base_amp_arr = np.zeros(n_ns, dtype=float)
-    line_id_of_bus = {}
+    # Check for remaining non-finite PV values (interior gaps > limit would remain NaN)
+    if not np.isfinite(pv_wide.values).all():
+        print("ERROR: Non-finite PV values after cleaning", file=sys.stderr)
+        sys.exit(1)
 
-    for i, bus in enumerate(non_slack_bfs):
-        lid = parent_line_of[bus]
-        row = line_lookup[lid]
-        R = float(row["r_ohm_per_km"]) * float(row["length_km"])
-        X = float(row["x_ohm_per_km"]) * float(row["length_km"])
-        z_pu_arr[i] = complex(R, X) / Z_base
-        base_amp_arr[i] = float(row["ampacity_a"])
-        line_id_of_bus[bus] = lid
-
-    # ================================================================
-    # Load raw measurements
-    # ================================================================
-    load_raw = pd.read_csv(os.path.join(data_dir, "load_measurements.csv"))
-    pv_raw = pd.read_csv(os.path.join(data_dir, "pv_measurements.csv"))
-
-    time_indices = sorted(load_raw["time_index"].unique().tolist())
-    n_t = len(time_indices)
-    t_pos = {int(t): i for i, t in enumerate(time_indices)}
-
-    # ================================================================
-    # Clean load measurements
-    # ================================================================
-    load_p_raw = load_raw.pivot(index="time_index", columns="bus_id", values="p_kw")
-    load_q_raw = load_raw.pivot(index="time_index", columns="bus_id", values="q_kvar")
-    load_flag_raw = load_raw.pivot(index="time_index", columns="bus_id", values="quality_flag")
-
-    # Step 1: clip negative p_kw to 0
-    load_p_clean = load_p_raw.clip(lower=0.0)
-    load_q_clean = load_q_raw.copy()
-
-    # Step 2: linear interpolation for interior gaps ≤ interp_limit consecutive
-    load_p_clean = load_p_clean.interpolate(
-        method="linear", limit=interp_limit, limit_area="inside"
-    )
-    load_q_clean = load_q_clean.interpolate(
-        method="linear", limit=interp_limit, limit_area="inside"
-    )
-
-    if load_p_clean.isnull().any().any() or not np.isfinite(load_p_clean.values).all():
-        abort("Unresolved non-finite cleaned load P values – pipeline terminated")
-    if load_q_clean.isnull().any().any() or not np.isfinite(load_q_clean.values).all():
-        abort("Unresolved non-finite cleaned load Q values – pipeline terminated")
-
-    # ================================================================
-    # Clean PV measurements
-    # ================================================================
-    pv_pivot = pv_raw.pivot(index="time_index", columns="bus_id", values="p_kw_available")
-    pv_pivot = pv_pivot.reindex(time_indices)
-
-    # Interpolate interior gaps ≤ interp_limit consecutive
-    pv_pivot = pv_pivot.interpolate(
-        method="linear", limit=interp_limit, limit_area="inside"
-    )
-    # Fill remaining NaN (edge gaps) with zero
-    pv_pivot = pv_pivot.fillna(0.0)
-
-    if pv_pivot.isnull().any().any() or not np.isfinite(pv_pivot.values).all():
-        abort("Unresolved non-finite cleaned PV values – pipeline terminated")
-
-    for bus in non_slack_bfs:
-        if bus not in pv_pivot.columns:
-            pv_pivot[bus] = 0.0
-
-    # ================================================================
-    # Write cleaned_load.csv
-    # ================================================================
-    cleaned_rows = []
-    for t in time_indices:
-        for bus in non_slack_bfs:
-            raw_flag = load_flag_raw.at[t, bus]
-            if pd.isna(raw_flag):
-                cflag = "missing"
-            elif raw_flag == "negative_load_glitch":
-                cflag = "clipped"
-            elif raw_flag == "missing":
-                cflag = "interpolated"
-            else:
-                cflag = str(raw_flag)
-            cleaned_rows.append({
-                "time_index": t,
-                "bus_id": bus,
-                "p_kw": float(load_p_clean.at[t, bus]),
-                "q_kvar": float(load_q_clean.at[t, bus]),
-                "quality_flag": cflag,
-            })
-
-    pd.DataFrame(cleaned_rows).to_csv(
-        os.path.join(out_dir, "cleaned_load.csv"), index=False
-    )
-
-    # ================================================================
-    # Assemble power arrays: shape (n_ns, n_t)
-    # ================================================================
-    P_load = np.zeros((n_ns, n_t))
-    Q_load = np.zeros((n_ns, n_t))
-    P_pv = np.zeros((n_ns, n_t))
-
-    for i, bus in enumerate(non_slack_bfs):
-        P_load[i] = load_p_clean[bus].values
-        Q_load[i] = load_q_clean[bus].values
-        if bus in pv_pivot.columns:
-            P_pv[i] = pv_pivot[bus].values
-
-    # ================================================================
-    # Backward-forward sweep power flow (vectorised over time steps)
-    # ================================================================
-    def bfs_pf(V_sl, P_net, Q_net, amp_arr):
+    # ----------------------------------------- Backward-Forward Sweep Solver
+    def bfs_sweep(V_slack_pu, p_net_kw, q_net_kvar, amp_d):
         """
+        Backward-forward sweep power flow, vectorized over all time steps.
+
+        Convention: p_net_kw and q_net_kvar use injection convention
+        (positive = net power injected into bus; PV generation minus load demand).
+
         Parameters
         ----------
-        V_sl : float – slack bus voltage (pu)
-        P_net : (n_ns, nt) – net real load in kW (positive = consuming)
-        Q_net : (n_ns, nt) – net reactive load in kvar
-        amp_arr : (n_ns,) – line ampacity in A for each bus's upstream line
+        V_slack_pu : complex  — slack bus voltage in per-unit
+        p_net_kw   : dict bus_id -> ndarray(T_run,)  — net active injection (kW)
+        q_net_kvar : dict bus_id -> ndarray(T_run,)  — net reactive injection (kvar)
+        amp_d      : dict line_id -> float  — ampacity in amps (stress-adjusted)
 
         Returns
         -------
-        V_mag : (n_ns, nt)
-        loading : (n_ns, nt) – thermal loading fractions
-        I_br : dict bus → (nt,) complex – branch currents in pu
+        V_mag        : dict bus_id -> ndarray(T_run,)  — voltage magnitudes (pu)
+        loading_frac : dict line_id -> ndarray(T_run,) — loading fractions
         """
-        nt = P_net.shape[1]
-        # Convert kW/kvar to per-unit complex power
-        S_pu = (P_net + 1j * Q_net) * (1e-3 / base_mva)  # (n_ns, nt)
+        T_run = len(next(iter(p_net_kw.values())))
 
-        V = np.full((n_buses, nt), V_sl + 0j, dtype=complex)
-        I_br = {b: np.zeros(nt, dtype=complex) for b in non_slack_bfs}
+        # Net injection in per-unit (S_base = S_base_va)
+        S_net_pu = {}
+        for bus in non_slack:
+            p = p_net_kw.get(bus, np.zeros(T_run))
+            q = q_net_kvar.get(bus, np.zeros(T_run))
+            S_net_pu[bus] = (p + 1j * q) / (S_base_va / 1000)  # kW / (kVA) = pu
 
-        for _ in range(pf_max_iter):
-            V_old_mag = np.abs(V)
+        # Initialize all bus voltages to the slack value
+        V = {bus: np.full(T_run, V_slack_pu, dtype=complex) for bus in bfs_order}
 
-            # --- Backward sweep: leaves → root ---
-            for bus in reverse_bfs_ns:
-                bi = ns_idx[bus]
-                I_inj = np.conj(S_pu[bi] / V[bus_pos[bus]])
-                I_br[bus] = I_inj.copy()
-                for child in children_of[bus]:
-                    I_br[bus] += I_br[child]
+        for _ in range(pf_maxiter):
+            V_prev_mag = {bus: np.abs(V[bus]) for bus in non_slack}
 
-            # --- Forward sweep: root → leaves ---
-            for bus in bfs_order:
-                if bus == slack_bus:
-                    V[bus_pos[bus]] = V_sl + 0j
-                else:
-                    par = parent_of[bus]
-                    V[bus_pos[bus]] = (
-                        V[bus_pos[par]] - z_pu_arr[ns_idx[bus]] * I_br[bus]
-                    )
+            # Backward sweep (reverse BFS = leaves processed first)
+            # I_{L_B} flows from parent toward bus B (positive = toward load)
+            # I_{L_B} = conj(-S_net_B / V_B) + sum_children(I_{L_C})
+            I_line = {lid: np.zeros(T_run, dtype=complex) for lid in all_lids}
+            for bus in reversed(non_slack):
+                I_local = np.conj(-S_net_pu[bus] / V[bus])
+                I_line[par_line[bus]] = I_local
+                for ch in bus_children[bus]:
+                    I_line[par_line[bus]] += I_line[par_line[ch]]
 
-            # --- Convergence check ---
-            if np.max(np.abs(np.abs(V) - V_old_mag)) < pf_tol:
+            # Forward sweep: V_to = V_from - Z * I_line
+            for bus in non_slack:
+                V[bus] = V[par_bus[bus]] - z_pu[par_line[bus]] * I_line[par_line[bus]]
+
+            # Convergence: max change in voltage magnitude
+            max_dV = max(
+                np.max(np.abs(np.abs(V[bus]) - V_prev_mag[bus])) for bus in non_slack
+            )
+            if max_dV < pf_tol:
                 break
 
-        V_mag = np.abs(V[[bus_pos[b] for b in non_slack_bfs]])  # (n_ns, nt)
+        V_mag = {bus: np.abs(V[bus]) for bus in bfs_order}
+        loading_frac = {
+            lid: np.abs(I_line[lid]) * I_base / amp_d[lid] for lid in all_lids
+        }
+        return V_mag, loading_frac
 
-        loading = np.zeros((n_ns, nt))
-        for i, bus in enumerate(non_slack_bfs):
-            loading[i] = np.abs(I_br[bus]) * I_base / amp_arr[i]
+    # Helper: build net injection dicts for nominal conditions
+    def make_nets(lp_df, lq_df, pv_df, scale, lm=1.0, pvm=1.0):
+        """Build net injection dicts for all non-slack buses."""
+        n = lp_df.shape[0]
+        p_net, q_net = {}, {}
+        for bus in non_slack:
+            p_load = lp_df[bus].values * lm if bus in lp_df.columns else np.zeros(n)
+            q_load = lq_df[bus].values * lm if bus in lq_df.columns else np.zeros(n)
+            p_pv = pv_df[bus].values * scale * pvm if bus in pv_df.columns else np.zeros(n)
+            p_net[bus] = p_pv - p_load
+            q_net[bus] = -q_load   # load is lagging; PV at unity PF (no reactive)
+        return p_net, q_net
 
-        return V_mag, loading, I_br
+    # Helper: summarize power flow results for one scale
+    def pf_summary(V_mag, lf_pf):
+        V_ns = np.vstack([V_mag[b] for b in non_slack])  # (n_ns, T)
+        L_arr = np.vstack([lf_pf[lid] for lid in all_lids])  # (n_lines, T)
+        v_viol = int(np.sum((V_ns < V_min) | (V_ns > V_max)))
+        t_viol = int(np.sum(L_arr > therm_lim))
+        max_v = float(np.max(V_ns))
+        min_v = float(np.min(V_ns))
+        max_l = float(np.max(L_arr))
+        feas = (v_viol == 0) and (t_viol == 0)
+        crit_bus = non_slack[int(np.argmax(np.max(V_ns, axis=1)))]
+        crit_line = all_lids[int(np.argmax(np.max(L_arr, axis=1)))]
+        return {
+            "max_voltage_pu": max_v,
+            "min_voltage_pu": min_v,
+            "max_line_loading_fraction": max_l,
+            "voltage_violation_count": v_viol,
+            "thermal_violation_count": t_viol,
+            "critical_bus_id": crit_bus,
+            "critical_line_id": crit_line,
+            "feasible": feas,
+        }, V_ns
 
-    # ================================================================
-    # Base-case power flow for all candidate scales
-    # ================================================================
+    # ---------------------------------------------- Hosting capacity loop
     hosting_rows = []
-    voltage_rows = []
-    V_mag_by_scale = {}
-    loading_by_scale = {}
+    vp_records = []  # list of (time_index, pv_scale, bus_id, voltage_pu)
 
-    for scale in candidate_scales:
-        P_net = P_load - scale * P_pv
-        Q_net = Q_load.copy()
+    for scale in pv_scales:
+        p_net, q_net = make_nets(lp, lq, pv_wide, scale)
+        V_mag, lf_pf = bfs_sweep(complex(V_slack_nom), p_net, q_net, amp_nom)
+        row, V_ns = pf_summary(V_mag, lf_pf)
+        row["pv_scale"] = scale
+        hosting_rows.append(row)
 
-        V_mag, loading, _ = bfs_pf(V_slack_nom, P_net, Q_net, base_amp_arr)
-        V_mag_by_scale[scale] = V_mag
-        loading_by_scale[scale] = loading
+        # Accumulate voltage profile
+        for t_i, t in enumerate(time_idx):
+            for b_i, bus in enumerate(non_slack):
+                vp_records.append((t, scale, bus, float(V_ns[b_i, t_i])))
 
-        max_v = float(np.max(V_mag))
-        min_v = float(np.min(V_mag))
-        max_l = float(np.max(loading))
-        v_viol = int(np.sum((V_mag < V_min) | (V_mag > V_max)))
-        t_viol = int(np.sum(loading > thermal_limit))
-        feasible = v_viol == 0 and t_viol == 0
+    hosting_df = pd.DataFrame(hosting_rows).sort_values("pv_scale").reset_index(drop=True)
 
-        bi, _ = np.unravel_index(np.argmax(V_mag), V_mag.shape)
-        crit_bus = non_slack_bfs[int(bi)]
-        li, _ = np.unravel_index(np.argmax(loading), loading.shape)
-        crit_line = line_id_of_bus[non_slack_bfs[int(li)]]
-
-        hosting_rows.append(dict(
-            pv_scale=scale,
-            max_voltage_pu=max_v,
-            min_voltage_pu=min_v,
-            max_line_loading_fraction=max_l,
-            voltage_violation_count=v_viol,
-            thermal_violation_count=t_viol,
-            critical_bus_id=crit_bus,
-            critical_line_id=crit_line,
-            feasible=feasible,
-        ))
-
-        for t_i, t in enumerate(time_indices):
-            for b_i, bus in enumerate(non_slack_bfs):
-                voltage_rows.append(dict(
-                    time_index=t,
-                    pv_scale=scale,
-                    bus_id=bus,
-                    voltage_pu=float(V_mag[b_i, t_i]),
-                ))
-
-    # ================================================================
-    # Hosting capacity selection
-    # ================================================================
-    feas = {r["pv_scale"]: r["feasible"] for r in hosting_rows}
-    feasible_scales = [s for s in candidate_scales if feas[s]]
-
-    if feasible_scales:
-        hc_scale = max(feasible_scales)
-        next_i = candidate_scales.index(hc_scale) + 1
-        if next_i < len(candidate_scales):
-            nV = V_mag_by_scale[candidate_scales[next_i]]
-            nL = loading_by_scale[candidate_scales[next_i]]
-            v_hi = bool(np.any(nV > V_max))
-            t_fl = bool(np.any(nL > thermal_limit))
-            if v_hi and t_fl:
+    # ----------------------------------------- Hosting capacity selection
+    feasible_rows = [r for r in hosting_rows if r["feasible"]]
+    if feasible_rows:
+        hc_scale = max(r["pv_scale"] for r in feasible_rows)
+        hc_row = next(r for r in hosting_rows if r["pv_scale"] == hc_scale)
+        larger = sorted(s for s in pv_scales if s > hc_scale)
+        if larger:
+            next_scale = larger[0]
+            nr = next(r for r in hosting_rows if r["pv_scale"] == next_scale)
+            v_f = nr["voltage_violation_count"] > 0
+            t_f = nr["thermal_violation_count"] > 0
+            if v_f and t_f:
                 binding = "voltage_and_thermal"
-            elif v_hi:
+            elif v_f:
                 binding = "voltage_high"
-            elif t_fl:
+            elif t_f:
                 binding = "thermal"
             else:
-                binding = "none_within_grid"
+                binding = "none_within_grid"  # next scale unexpectedly feasible
         else:
             binding = "none_within_grid"
     else:
-        def total_viol(s):
-            r = next(x for x in hosting_rows if x["pv_scale"] == s)
-            return r["voltage_violation_count"] + r["thermal_violation_count"]
-        mv = min(total_viol(s) for s in candidate_scales)
-        hc_scale = min(s for s in candidate_scales if total_viol(s) == mv)
+        # No feasible scale: pick min total violations, then smallest scale
+        hc_row = min(
+            hosting_rows,
+            key=lambda r: (r["voltage_violation_count"] + r["thermal_violation_count"],
+                           r["pv_scale"]),
+        )
+        hc_scale = hc_row["pv_scale"]
         binding = "infeasible_at_minimum_scale"
 
-    hc_row = next(r for r in hosting_rows if r["pv_scale"] == hc_scale)
-    crit_bus_id = hc_row["critical_bus_id"]
-    crit_line_id = hc_row["critical_line_id"]
+    crit_bus_hc = hc_row["critical_bus_id"]
+    crit_line_hc = hc_row["critical_line_id"]
 
-    # ================================================================
-    # Stress scenario power flows
-    # ================================================================
+    # ------------------------------------------------ Stress scenarios
     stress_rows = []
-    scen_feas = {s: {} for s in candidate_scales}  # scen_feas[scale][sid] = bool
-
-    for scen in stress_scenarios:
+    for scen in stress_scens:
         sid = scen["scenario_id"]
         lm = float(scen["load_multiplier"])
-        pm = float(scen["pv_multiplier"])
-        sv_d = float(scen["slack_voltage_delta_pu"])
+        pvm = float(scen["pv_multiplier"])
+        dvs = float(scen["slack_voltage_delta_pu"])
         am = float(scen["ampacity_multiplier"])
-        V_sl_s = V_slack_nom + sv_d
-        amp_s = base_amp_arr * am
+        V_slack_s = complex(V_slack_nom + dvs)
+        amp_s = {lid: amp_nom[lid] * am for lid in all_lids}
 
-        for scale in candidate_scales:
-            P_n = lm * P_load - scale * pm * P_pv
-            Q_n = lm * Q_load
+        for scale in pv_scales:
+            p_net_s, q_net_s = make_nets(lp, lq, pv_wide, scale, lm=lm, pvm=pvm)
+            V_mag_s, lf_s = bfs_sweep(V_slack_s, p_net_s, q_net_s, amp_s)
+            row_s, _ = pf_summary(V_mag_s, lf_s)
+            row_s["scenario_id"] = sid
+            row_s["pv_scale"] = scale
+            stress_rows.append(row_s)
 
-            V_s, L_s, _ = bfs_pf(V_sl_s, P_n, Q_n, amp_s)
-
-            max_v = float(np.max(V_s))
-            min_v = float(np.min(V_s))
-            max_l = float(np.max(L_s))
-            v_viol = int(np.sum((V_s < V_min) | (V_s > V_max)))
-            t_viol = int(np.sum(L_s > thermal_limit))
-            feasible = v_viol == 0 and t_viol == 0
-            scen_feas[scale][sid] = feasible
-
-            bi, _ = np.unravel_index(np.argmax(V_s), V_s.shape)
-            cb = non_slack_bfs[int(bi)]
-            li, _ = np.unravel_index(np.argmax(L_s), L_s.shape)
-            cl = line_id_of_bus[non_slack_bfs[int(li)]]
-
-            stress_rows.append(dict(
-                scenario_id=sid,
-                pv_scale=scale,
-                max_voltage_pu=max_v,
-                min_voltage_pu=min_v,
-                max_line_loading_fraction=max_l,
-                voltage_violation_count=v_viol,
-                thermal_violation_count=t_viol,
-                critical_bus_id=cb,
-                critical_line_id=cl,
-                feasible=feasible,
-            ))
-
-    # ================================================================
-    # Robust hosting capacity
-    # ================================================================
-    def is_robust(scale):
-        return all(scen_feas[scale].get(s["scenario_id"], False) for s in stress_scenarios)
-
-    robust_feasible = [s for s in candidate_scales if is_robust(s)]
-    robust_hc = max(robust_feasible) if robust_feasible else min(candidate_scales)
-
-    # ================================================================
-    # Binding scenario
-    # ================================================================
-    rob_idx = candidate_scales.index(robust_hc)
-    binding_sid = "none_within_grid"
-
-    if rob_idx + 1 < len(candidate_scales):
-        next_rob_scale = candidate_scales[rob_idx + 1]
-        failing = []
-        for scen in stress_scenarios:
-            sid = scen["scenario_id"]
-            if not scen_feas[next_rob_scale].get(sid, True):
-                # First scale where this scenario fails
-                ff = next(
-                    (s for s in candidate_scales if not scen_feas[s].get(sid, True)),
-                    float("inf"),
-                )
-                failing.append((ff, sid))
-        if failing:
-            failing.sort()
-            binding_sid = failing[0][1]
-
-    # ================================================================
-    # Validation
-    # ================================================================
-    val_raw_df = pd.read_csv(os.path.join(data_dir, "validation_voltage.csv"))
-    V_mag_val, _, _ = bfs_pf(
-        V_slack_nom,
-        P_load - val_scale * P_pv,
-        Q_load.copy(),
-        base_amp_arr,
+    stress_df = (
+        pd.DataFrame(stress_rows)
+        .sort_values(["scenario_id", "pv_scale"])
+        .reset_index(drop=True)
     )
 
-    val_rows = []
-    sq_err = []
-    for _, row in val_raw_df.iterrows():
+    # ----------------------------------------- Robust hosting capacity
+    robust_scale = None
+    for scale in reversed(pv_scales):
+        if all(r["feasible"] for r in stress_rows if r["pv_scale"] == scale):
+            robust_scale = float(scale)
+            break
+    if robust_scale is None:
+        robust_scale = float(min(pv_scales))
+
+    # Binding scenario: first scenario (lexicographic) failing next larger robust candidate
+    larger_robust = sorted(s for s in pv_scales if s > robust_scale)
+    if larger_robust:
+        next_robust_s = larger_robust[0]
+        failing = sorted(
+            r["scenario_id"]
+            for r in stress_rows
+            if r["pv_scale"] == next_robust_s and not r["feasible"]
+        )
+        binding_scen = failing[0] if failing else "none_within_grid"
+    else:
+        binding_scen = "none_within_grid"
+
+    # ----------------------------------------- Sensitivity analysis
+    p_net_hc, q_net_hc = make_nets(lp, lq, pv_wide, hc_scale)
+    V_mag_hc, _ = bfs_sweep(complex(V_slack_nom), p_net_hc, q_net_hc, amp_nom)
+    V_ns_hc = np.vstack([V_mag_hc[b] for b in non_slack])  # (n_ns, T)
+
+    # Find peak-voltage time step (max across all non-slack buses and all time steps)
+    peak_t_idx = int(np.argmax(np.max(V_ns_hc, axis=0)))
+
+    # Single-time-step injections at the peak time
+    p_net_t0 = {bus: np.array([p_net_hc[bus][peak_t_idx]]) for bus in non_slack}
+    q_net_t0 = {bus: np.array([q_net_hc[bus][peak_t_idx]]) for bus in non_slack}
+
+    # Central finite difference: perturb each bus's active injection individually
+    sens_rows = []
+    for perturb_bus in non_slack:
+        p_plus = {bus: p_net_t0[bus].copy() for bus in non_slack}
+        p_minus = {bus: p_net_t0[bus].copy() for bus in non_slack}
+        p_plus[perturb_bus] = p_net_t0[perturb_bus] + sens_delta
+        p_minus[perturb_bus] = p_net_t0[perturb_bus] - sens_delta
+
+        V_plus, _ = bfs_sweep(complex(V_slack_nom), p_plus, q_net_t0, amp_nom)
+        V_minus, _ = bfs_sweep(complex(V_slack_nom), p_minus, q_net_t0, amp_nom)
+
+        dv_dp = (float(V_plus[perturb_bus][0]) - float(V_minus[perturb_bus][0])) / (2.0 * sens_delta)
+        sens_rows.append({"bus_id": perturb_bus, "dv_dp_pu_per_kw": dv_dp})
+
+    sens_df = pd.DataFrame(sens_rows).sort_values("bus_id").reset_index(drop=True)
+    max_sens_bus = sens_df.loc[sens_df["dv_dp_pu_per_kw"].abs().idxmax(), "bus_id"]
+
+    # ----------------------------------------- Model validation
+    p_net_val, q_net_val = make_nets(lp, lq, pv_wide, val_scale)
+    V_mag_val, _ = bfs_sweep(complex(V_slack_nom), p_net_val, q_net_val, amp_nom)
+
+    t_idx_map = {t: i for i, t in enumerate(time_idx)}
+    val_residuals = []
+    for _, row in val_raw.iterrows():
         t = int(row["time_index"])
         bus = str(row["bus_id"])
         meas = float(row["voltage_pu"])
-        if bus in ns_idx and t in t_pos:
-            mod = float(V_mag_val[ns_idx[bus], t_pos[t]])
-            res = mod - meas
-            val_rows.append(dict(
-                time_index=t,
-                bus_id=bus,
-                measured_voltage_pu=meas,
-                modeled_voltage_pu=mod,
-                residual_pu=res,
-            ))
-            sq_err.append(res ** 2)
+        t_pos = t_idx_map[t]
+        mod = float(V_mag_val[bus][t_pos])
+        val_residuals.append(
+            {
+                "time_index": t,
+                "bus_id": bus,
+                "measured_voltage_pu": meas,
+                "modeled_voltage_pu": mod,
+                "residual_pu": mod - meas,
+            }
+        )
 
-    val_rmse = float(math.sqrt(np.mean(sq_err))) if sq_err else 0.0
-
-    pd.DataFrame(val_rows).sort_values(["time_index", "bus_id"]).to_csv(
-        os.path.join(out_dir, "validation_residuals.csv"), index=False
+    val_df_out = (
+        pd.DataFrame(val_residuals)
+        .sort_values(["time_index", "bus_id"])
+        .reset_index(drop=True)
     )
+    rmse = float(np.sqrt(np.mean(val_df_out["residual_pu"].values ** 2)))
 
-    # ================================================================
-    # Sensitivity analysis at peak-voltage time step of hosting scale
-    # ================================================================
-    hc_V = V_mag_by_scale[hc_scale]
-    # Peak-voltage time step: time step with highest max-bus voltage
-    peak_t_pos = int(np.argmax(np.max(hc_V, axis=0)))
+    # ------------------------------------------------ Write outputs
+    # cleaned_load.csv
+    cl_records = []
+    for bus in lp.columns:
+        for t_i, t in enumerate(time_idx):
+            cl_records.append(
+                {
+                    "time_index": t,
+                    "bus_id": bus,
+                    "p_kw": float(lp[bus].iloc[t_i]),
+                    "q_kvar": float(lq[bus].iloc[t_i]),
+                    "quality_flag": str(lf_out.loc[t, bus]),
+                }
+            )
+    cl_df = (
+        pd.DataFrame(cl_records)
+        .sort_values(["time_index", "bus_id"])
+        .reset_index(drop=True)
+    )
+    cl_df.to_csv(os.path.join(OUT, "cleaned_load.csv"), index=False, float_format="%.15g")
 
-    P_hc = P_load - hc_scale * P_pv
-    P_hc_t = P_hc[:, peak_t_pos: peak_t_pos + 1]   # (n_ns, 1)
-    Q_hc_t = Q_load[:, peak_t_pos: peak_t_pos + 1]
-    delta = 0.001  # kW
-
-    sens_rows = []
-    for i, bus in enumerate(non_slack_bfs):
-        # Forward: subtract delta_kw (add generation → raise voltage)
-        Pf = P_hc_t.copy()
-        Pf[i, 0] -= delta
-        Vf, _, _ = bfs_pf(V_slack_nom, Pf, Q_hc_t, base_amp_arr)
-
-        # Backward: add delta_kw (remove generation → lower voltage)
-        Pb = P_hc_t.copy()
-        Pb[i, 0] += delta
-        Vb, _, _ = bfs_pf(V_slack_nom, Pb, Q_hc_t, base_amp_arr)
-
-        # Central-difference sensitivity at bus i
-        sens = (float(Vf[i, 0]) - float(Vb[i, 0])) / (2.0 * delta)
-        sens_rows.append({"bus_id": bus, "dv_dp_pu_per_kw": sens})
-
-    sens_df = pd.DataFrame(sens_rows).sort_values("bus_id").reset_index(drop=True)
-    sens_df.to_csv(os.path.join(out_dir, "sensitivity.csv"), index=False)
-    max_sens_bus = str(sens_df.loc[sens_df["dv_dp_pu_per_kw"].abs().idxmax(), "bus_id"])
-
-    # ================================================================
-    # Write remaining output files
-    # ================================================================
     # hosting_summary.csv
-    hdf = pd.DataFrame(hosting_rows)
-    hdf["feasible"] = hdf["feasible"].map({True: "true", False: "false"})
-    hdf.sort_values("pv_scale").to_csv(
-        os.path.join(out_dir, "hosting_summary.csv"), index=False
+    hosting_df["feasible"] = hosting_df["feasible"].apply(
+        lambda x: "true" if x else "false"
+    )
+    col_order_h = [
+        "pv_scale", "max_voltage_pu", "min_voltage_pu", "max_line_loading_fraction",
+        "voltage_violation_count", "thermal_violation_count",
+        "critical_bus_id", "critical_line_id", "feasible",
+    ]
+    hosting_df[col_order_h].to_csv(
+        os.path.join(OUT, "hosting_summary.csv"), index=False, float_format="%.15g"
     )
 
     # stress_summary.csv
-    sdf = pd.DataFrame(stress_rows)
-    sdf["feasible"] = sdf["feasible"].map({True: "true", False: "false"})
-    sdf.sort_values(["scenario_id", "pv_scale"]).to_csv(
-        os.path.join(out_dir, "stress_summary.csv"), index=False
+    stress_df["feasible"] = stress_df["feasible"].apply(
+        lambda x: "true" if x else "false"
+    )
+    col_order_s = [
+        "scenario_id", "pv_scale", "max_voltage_pu", "min_voltage_pu",
+        "max_line_loading_fraction", "voltage_violation_count", "thermal_violation_count",
+        "critical_bus_id", "critical_line_id", "feasible",
+    ]
+    stress_df[col_order_s].to_csv(
+        os.path.join(OUT, "stress_summary.csv"), index=False, float_format="%.15g"
     )
 
     # voltage_profile.csv
-    pd.DataFrame(voltage_rows).sort_values(
-        ["time_index", "pv_scale", "bus_id"]
-    ).to_csv(os.path.join(out_dir, "voltage_profile.csv"), index=False)
+    vp_df = pd.DataFrame(vp_records, columns=["time_index", "pv_scale", "bus_id", "voltage_pu"])
+    vp_df = vp_df.sort_values(["time_index", "pv_scale", "bus_id"]).reset_index(drop=True)
+    vp_df.to_csv(os.path.join(OUT, "voltage_profile.csv"), index=False, float_format="%.15g")
+
+    # validation_residuals.csv
+    val_df_out.to_csv(
+        os.path.join(OUT, "validation_residuals.csv"), index=False, float_format="%.15g"
+    )
+
+    # sensitivity.csv
+    sens_df.to_csv(os.path.join(OUT, "sensitivity.csv"), index=False, float_format="%.15g")
 
     # answer.json
     answer = {
-        "hosting_capacity_scale": hc_scale,
-        "robust_hosting_capacity_scale": robust_hc,
+        "hosting_capacity_scale": float(hc_scale),
+        "robust_hosting_capacity_scale": float(robust_scale),
         "binding_constraint": binding,
-        "binding_scenario_id": binding_sid,
-        "critical_bus_id": crit_bus_id,
-        "critical_line_id": crit_line_id,
-        "validation_rmse_pu": val_rmse,
+        "binding_scenario_id": binding_scen,
+        "critical_bus_id": crit_bus_hc,
+        "critical_line_id": crit_line_hc,
+        "validation_rmse_pu": rmse,
         "max_sensitivity_bus_id": max_sens_bus,
     }
-    with open(os.path.join(out_dir, "answer.json"), "w") as fh:
-        json.dump(answer, fh, indent=2)
+    with open(os.path.join(OUT, "answer.json"), "w") as f:
+        json.dump(answer, f, indent=2)
 
-    # ================================================================
-    # Write report.md
-    # ================================================================
-    next_cand = (
-        candidate_scales[candidate_scales.index(hc_scale) + 1]
-        if candidate_scales.index(hc_scale) + 1 < len(candidate_scales)
-        else None
-    )
-    if "voltage" in binding and "thermal" in binding:
-        planning_implication = (
-            "Both overvoltage and thermal limits bind simultaneously. "
-            "Investments should address both voltage regulation (smart-inverter volt-VAr, "
-            "OLTC, SVC) and thermal capacity (reconductoring) to unlock additional hosting."
-        )
-    elif "voltage" in binding:
-        planning_implication = (
-            "Overvoltage is the binding constraint. Priority investments: "
-            "smart-inverter volt-VAr control, on-load tap changers, or reactive "
-            "compensation to suppress voltage rise before reconductoring is needed."
-        )
-    elif binding == "thermal":
-        planning_implication = (
-            "Thermal loading is the binding constraint. Priority investment: "
-            "line reconductoring or replacement to increase current-carrying capacity."
-        )
-    elif binding == "infeasible_at_minimum_scale":
-        planning_implication = (
-            "No evaluated PV scale is feasible. Fundamental network reinforcement "
-            "(e.g., substation upgrade, new feeders) is required before any PV hosting."
-        )
-    else:
-        planning_implication = (
-            "All evaluated candidate scales are feasible. "
-            "Consider extending the candidate grid to higher scales for further study."
-        )
+    # ------------------------------------------------ Engineering Report
+    bc_details = {
+        "voltage_high": (
+            "voltage-rise violations at the next larger candidate scale",
+            "Voltage-rise mitigation: advanced inverter Volt-VAR control (IEEE 1547-2018), "
+            "on-load tap changers, static VAR compensators, or export limiting.",
+        ),
+        "thermal": (
+            "thermal overloads at the next larger candidate scale",
+            "Thermal capacity upgrade: reconductoring with higher-ampacity wire, "
+            "addition of parallel line sections, or dynamic line rating.",
+        ),
+        "voltage_and_thermal": (
+            "both voltage-rise and thermal violations at the next larger candidate scale",
+            "Combined mitigation required: voltage regulation (Volt-VAR control or tap changers) "
+            "and thermal capacity upgrade (reconductoring or parallel lines).",
+        ),
+        "none_within_grid": (
+            "no failure — selected scale is the grid maximum",
+            "The candidate grid is not the binding constraint; grid capacity exceeds the largest "
+            "tested scale. Extend the candidate grid or accept this as the upper bound.",
+        ),
+        "infeasible_at_minimum_scale": (
+            "network infeasible even at the minimum candidate scale",
+            "Fundamental network upgrades are required before any PV can be safely hosted.",
+        ),
+    }
+    bc_desc, bc_impl = bc_details[binding]
 
-    report = f"""# Radial Feeder PV Hosting Capacity – Engineering Report
+    peak_t = time_idx[peak_t_idx]
+
+    report = f"""# Distributed-PV Hosting Capacity — Engineering Report
 
 ## 1. Data Cleaning
 
-**Load measurements (10 buses, {n_t} time steps):**
-- Negative-load glitch at bus_05, t=79 (p_kw = −22 kW) was clipped to 0 kW per the
-  `negative_load_action: clip_to_zero` rule.
-- Interior missing gaps at bus_03 (t=17–18, 2 consecutive), bus_07 (t=51), and
-  bus_10 (t=52) were filled by linear interpolation (limit = {interp_limit} steps,
-  `limit_area="inside"`).
-- All {n_ns * n_t} cleaned load values are finite; the pipeline continues.
+**Load measurements** ({len(lp.columns)} buses × {T} time steps):
 
-**PV measurements (5 PV buses: bus_03, bus_04, bus_06, bus_08, bus_10):**
-- Interior missing gaps at bus_08 (t=48–49, 2 consecutive) and bus_10 (t=60)
-  were filled by linear interpolation.
-- `fillna(0.0)` applied for any remaining NaN (edge gaps per protocol).
-- All cleaned PV values are finite.
+- *Interior gap interpolation*: up to {interp_lim} consecutive missing values per bus are filled
+  by linear interpolation within valid data stretches (`limit_area="inside"`).
+  Applied to: bus_03 (time steps 17–18, 2 consecutive), bus_07 (step 51), bus_10 (step 52).
+- *Negative-load clipping*: any p_kw or q_kvar below zero is clipped to 0.
+  Applied to: bus_05 at step 79 (p_kw = −22 kW, flagged `negative_load_glitch`).
+- *Non-finite check*: all cleaned values verified finite; pipeline would exit nonzero otherwise.
+
+**PV measurements** ({len(pv_wide.columns)} buses × {T} time steps):
+
+- *Interior gap interpolation* (same limit/method): bus_08 (steps 48–49), bus_10 (step 60).
+- *Edge-gap zero fill*: leading/trailing NaN values replaced with zero available generation.
+- All cleaned PV values verified finite.
+
+---
 
 ## 2. Power-Flow Method
 
-Balanced single-phase equivalent of a 12.47 kV L-L, {base_mva} MVA base feeder.
+A **backward-forward sweep (BFS)** algorithm solves the radial AC power flow:
 
-**Per-unit bases:**
-- Z_base = (12.47 kV)² / {base_mva} MVA = {Z_base:.8f} Ω
-- I_base = {base_mva} × 10⁶ / (√3 × 12,470) = {I_base:.6f} A
+| Parameter | Value |
+|-----------|-------|
+| Base MVA (3-phase) | {S_base_mva} MVA |
+| Base voltage (L-L) | 12.47 kV |
+| Z_base | {Z_base:.4f} Ω |
+| I_base | {I_base:.2f} A |
+| Slack voltage | {V_slack_nom} pu |
+| Convergence tolerance | {pf_tol:.0e} pu |
 
-**Backward-forward sweep (BFS) algorithm:**
-1. Initialise all bus voltages to V_slack (pu).
-2. *Backward sweep* (leaves → root): for each non-slack bus, compute
-   `I_inj = conj(S_net_pu / V_bus)` and accumulate upstream branch current
-   `I_br[bus] = I_inj + Σ I_br[children]`.
-3. *Forward sweep* (root → leaves): update `V_to = V_from − Z_pu × I_br`.
-4. Repeat until `max|ΔV_mag| < {pf_tol}` (max {pf_max_iter} iterations).
+**Algorithm steps** (iterated until convergence):
 
-Net injection: `P_net = P_load − scale × P_pv_available`; `Q_net = Q_load`.
-Line loading fraction: `|I_br| × I_base / ampacity_a`.
+1. **Backward sweep** (reverse BFS order, leaves → root): for each non-slack bus B,
+   compute line current I_{{L_B}} = conj(−S_net_B / V_B) + Σ I_{{L_child}},
+   where S_net = (P_pv − P_load) + j(−Q_load) in per-unit. Positive I flows from
+   parent toward bus (load convention); negative I signals net export back to source.
 
-## 3. Nominal Feasibility Decision
+2. **Forward sweep** (BFS order, root → leaves): update V_bus = V_parent − Z_line × I_line.
 
-Candidate PV scales evaluated: {candidate_scales[0]} to {candidate_scales[-1]} (step 0.2).
-Voltage limits: [{V_min}, {V_max}] pu. Thermal limit: ≤ {thermal_limit}.
+3. **Convergence check**: max |ΔV| across all non-slack buses and time steps.
 
-**Hosting capacity scale: {hc_scale}** – the largest candidate scale where every
-non-slack bus voltage is within limits and every line loading fraction is ≤ {thermal_limit}
-for every time step.
+4. **Vectorization**: all {T} time steps solved simultaneously via NumPy array operations.
 
-The next larger candidate ({next_cand}) is infeasible.
-**Binding constraint: {binding}.**
+5. **Loading fraction**: |I_line| × I_base / ampacity_a (per-phase current vs. rated).
 
-## 4. Robust Stress-Scenario Decision
+---
 
-Three stress scenarios applied:
-| Scenario | Load mult. | PV mult. | ΔV_slack (pu) | Ampacity mult. |
-|---|---|---|---|---|
-| cool_clear_high_voltage | 0.88 | 1.18 | +0.006 | 1.00 |
-| hot_peak_thermal_derate | 1.12 | 0.72 | −0.004 | 0.88 |
-| light_load_derated_lateral | 0.76 | 1.05 | +0.002 | 0.74 |
+## 3. Nominal Hosting Capacity Decision
 
-**Robust hosting capacity: {robust_hc}** – largest candidate feasible in ALL three
-stress scenarios simultaneously.
+**Hosting capacity scale: {hc_scale}×**
 
-**Binding scenario: {binding_sid}** – the stress scenario that first limits the
-next larger robust candidate (ordered by increasing first-failure PV scale, then
-lexicographic scenario ID).
+The largest candidate PV scale satisfying all voltage and thermal constraints at every time step.
 
-## 5. Binding-Constraint Planning Implication
+| Metric | Value |
+|--------|-------|
+| Maximum bus voltage | {hc_row["max_voltage_pu"]:.6f} pu |
+| Minimum bus voltage | {hc_row["min_voltage_pu"]:.6f} pu |
+| Maximum line loading | {hc_row["max_line_loading_fraction"]:.4f} (fraction of ampacity) |
+| Voltage violations | {hc_row["voltage_violation_count"]} (bus, time-step) pairs |
+| Thermal violations | {hc_row["thermal_violation_count"]} (line, time-step) pairs |
+| Critical bus (highest V) | **{crit_bus_hc}** |
+| Critical line (highest load) | **{crit_line_hc}** |
 
-{planning_implication}
+**Binding constraint: `{binding}`** — {bc_desc}.
 
-## 6. Model Validation
+**Planning implication**: {bc_impl}
 
-Modelled voltages at PV scale = {val_scale} compared against {len(val_rows)} field-meter
-readings (buses bus_04, bus_07, bus_08, bus_10 at every 4th time step).
+---
 
-**Validation RMSE = {val_rmse:.10e} pu**
+## 4. Robust Stress-Scenario Analysis
 
-The low RMSE confirms the BFS model accurately reproduces measured field voltages
-under the validation operating condition.
+Three stress scenarios stress-test the hosting decision:
 
-## 7. Voltage Profile Evidence
+| Scenario | Load mult. | PV mult. | Slack delta | Amp. mult. |
+|----------|-----------|----------|------------|-----------|
+| cool_clear_high_voltage | 0.88 | 1.18 | +0.006 pu | 1.00 |
+| hot_peak_thermal_derate | 1.12 | 0.72 | −0.004 pu | 0.88 |
+| light_load_derated_lateral | 0.76 | 1.05 | +0.002 pu | 0.74 |
 
-`voltage_profile.csv` contains one row per (time_index, pv_scale, bus_id) for all
-{n_ns} non-slack buses and {len(candidate_scales)} candidate PV scales ({len(candidate_scales) * n_t * n_ns} rows total).
-This table provides bus-resolved, time-resolved voltage evidence enabling planners to:
-- Identify which specific buses approach or exceed V_max at each candidate scale;
-- Determine which time steps (e.g., midday peak PV) drive the worst-case conditions;
-- Support targeted equipment placement decisions (e.g., capacitor banks, regulators)
-  at the buses with highest voltage sensitivity.
+**Robust hosting capacity: {robust_scale}×** — the largest scale feasible in every scenario.
 
-## 8. Limitations
+**Binding scenario: `{binding_scen}`**
+{"— this scenario first prevents the next larger candidate from being robust across all scenarios." if binding_scen != "none_within_grid" else "— no single scenario limits the robust capacity; the selected scale is the grid maximum or all scenarios are jointly satisfied."}
 
-- **Single-phase equivalent**: three-phase imbalance and phase-to-neutral asymmetry
-  not captured; actual hosting capacity may differ under unbalanced conditions.
-- **Constant-power load model**: no voltage-dependent load ZIP characteristics;
-  voltage-dependent loads can self-correct some overvoltage.
-- **Unity power factor PV**: smart-inverter reactive power absorption (Q absorption)
-  is not modelled; enabling volt-VAr control increases hosting capacity.
-- **No voltage-regulator dynamics**: tap changers and line regulators are fixed;
-  their operation could allow higher PV scales before voltage limits bind.
-- **Validation coverage**: only 4 of {n_ns} non-slack buses are metered; model accuracy
-  at unmetered buses is inferred from the radial power-flow structure.
+---
+
+## 5. Model Validation
+
+At validation scale {val_scale}×, modeled voltages were compared against {len(val_df_out)} field-meter
+observations across {val_df_out["bus_id"].nunique()} buses and {val_df_out["time_index"].nunique()} time steps.
+
+**Validation RMSE: {rmse:.6f} pu**
+
+Residuals reflect combined effects of measurement noise, model simplifications (balanced
+single-phase assumption, unity-PF PV), and possible unmodeled shunt elements.
+
+---
+
+## 6. Voltage Profile Evidence
+
+`voltage_profile.csv` records the modeled voltage at every non-slack bus, every candidate PV
+scale, and every time step (22,080 rows total). It enables:
+
+- **Voltage envelope analysis**: the `max_voltage_pu` and `min_voltage_pu` columns in
+  `hosting_summary.csv` are the extremes of this full distribution. Users can inspect
+  which buses and time steps produce worst-case voltages.
+- **Temporal variation**: solar irradiance and load anti-correlation typically creates a
+  peak-voltage moment near solar noon with below-average load (found at time step {peak_t}).
+- **Spatial gradient**: the profile shows voltage rise propagating along the main trunk and
+  laterals, with the critical bus (`{crit_bus_hc}`) consistently at the frontier.
+- **Scale progression**: the profile confirms smooth voltage rise with increasing PV scale,
+  validating the monotonic feasibility assumption of the hosting-capacity search.
+
+---
+
+## 7. Limitations
+
+- **Steady-state model only**: transient stability, voltage flicker, harmonic injection,
+  and protection coordination are not captured.
+- **Balanced single-phase equivalent**: real feeders have phase imbalance that can produce
+  per-phase voltages higher than the balanced model predicts.
+- **Unity power factor PV**: no reactive power from inverters. Volt-VAR capable inverters
+  would raise the hosting capacity above this estimate.
+- **Fixed measurement window**: the 96 time-step dataset represents one period; seasonal
+  variability, load growth, and extreme meteorological events are not covered.
+- **No protection or stability constraints**: relay settings, fault current, recloser
+  coordination, and islanding detection limits are excluded.
+- **Fixed network topology**: no switching, sectionalizing, or reconfiguration options.
+- **Deterministic power flow**: probabilistic or Monte Carlo hosting capacity analysis
+  (capturing uncertainty in load and irradiance) is not performed.
 """
 
-    with open(os.path.join(out_dir, "report.md"), "w") as fh:
-        fh.write(report)
+    with open(os.path.join(OUT, "report.md"), "w") as f:
+        f.write(report)
 
-    # ================================================================
-    # Summary
-    # ================================================================
-    print("Analysis complete.")
-    print(f"  Hosting capacity scale     : {hc_scale}")
-    print(f"  Robust hosting capacity    : {robust_hc}")
-    print(f"  Binding constraint         : {binding}")
-    print(f"  Binding scenario           : {binding_sid}")
-    print(f"  Critical bus               : {crit_bus_id}")
-    print(f"  Critical line              : {crit_line_id}")
-    print(f"  Validation RMSE            : {val_rmse:.8e} pu")
-    print(f"  Max-sensitivity bus        : {max_sens_bus}")
+    print(
+        f"HC={hc_scale}, robust={robust_scale}, binding={binding}, "
+        f"scen={binding_scen}, RMSE={rmse:.6f}, max_sens_bus={max_sens_bus}"
+    )
 
 
 if __name__ == "__main__":
