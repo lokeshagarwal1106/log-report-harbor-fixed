@@ -1,0 +1,132 @@
+{
+  "rubrics": [
+    {
+      "id": 1,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Frames the result as an electrical feeder hosting-capacity decision.",
+      "description": "The report must state that the conclusion selects distributed-PV hosting capacity for the mounted radial distribution feeder using voltage and thermal feasibility evidence, not a generic time-series summary.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 2,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Explains why feeder location matters for voltage-rise hosting limits.",
+      "description": "The report must explain that radial topology and branch impedance cause voltage drops and rises to depend on electrical distance from the substation, so that downstream buses experience larger voltage deviations under distributed generation injection.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 3,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Explains the operational significance of the thermal loading fraction.",
+      "description": "The report must explain that line loading fraction compares branch-current magnitude against ampacity, and that exceeding the thermal limit indicates a risk of conductor overheating or protection tripping that constrains hosting capacity.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 4,
+      "category": "Scientific Correctness",
+      "weight": 5,
+      "criterion": "Explains the planning significance of the discrete candidate-grid boundary.",
+      "description": "The report must explain that the selected hosting capacity is the largest candidate PV scale at which every time step satisfies voltage and thermal limits, and must describe what condition (voltage, thermal, or both) causes the next larger candidate to fail.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 5,
+      "category": "Execution & Validation",
+      "weight": 4,
+      "criterion": "Interprets validation residuals as screening evidence without overclaiming certification.",
+      "description": "The report must explain that the validation comparison between modeled and measured voltages is evidence about screening-model agreement, not a calibrated certification threshold or certified interconnection limit.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 6,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Explains why the critical bus is the voltage-stress planning focus.",
+      "description": "The report must explain that the identified critical bus experiences the highest modeled voltage at the selected hosting scale, making it the priority location for voltage-rise mitigation review.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 7,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Explains why the critical line is the thermal planning focus.",
+      "description": "The report must explain that the identified critical line carries the highest loading fraction at the selected hosting scale, making it the priority location for thermal-capacity review.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 8,
+      "category": "Scientific Correctness",
+      "weight": 4,
+      "criterion": "Explains why temporal coverage matters for feasibility screening.",
+      "description": "The report must explain that feasibility is assessed across every analyzed time step rather than a single snapshot, because load and generation patterns vary over time and a single peak may not capture the worst-case voltage or thermal condition.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 9,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Explains how the data-cleaning procedure feeds into power-flow analysis.",
+      "description": "The report must describe the overall cleaning-to-analysis chain: that raw measurements were cleaned before power-flow evaluation and that the cleaned values are the basis for all candidate-scale hosting calculations.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 10,
+      "category": "Completeness",
+      "weight": 3,
+      "criterion": "Explains how voltage-profile evidence supports voltage feasibility.",
+      "description": "The report must explain that voltage_profile.csv contains modeled bus-level evidence used to assess the voltage side of candidate feasibility.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 11,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Connects the binding condition to the relevant planning mitigation category.",
+      "description": "The report must map the binding condition to a bounded planning interpretation: voltage_high requires voltage-rise mitigation or voltage-control review; thermal requires conductor or thermal-capacity upgrade review; voltage_and_thermal requires both; none_within_grid means no binding limit was identified within the tested candidate grid; infeasible_at_minimum_scale means no tested candidate is feasible and baseline conditions require review.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 12,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "Limits the conclusion to the balanced radial single-phase equivalent model.",
+      "description": "The report must state that the conclusion is limited by the supplied radial, balanced, single-phase equivalent representation and does not establish unmodeled phase-imbalance or protection behavior.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 13,
+      "category": "Communication",
+      "weight": 3,
+      "criterion": "Explains the robust stress-scenario hosting decision.",
+      "description": "The report must connect robust_hosting_capacity_scale to feasibility across every protocol stress scenario and identify the stress scenario that first limits the next larger robust candidate.",
+      "grader_inputs": ["report.md", "answer.json", "stress_summary.csv"]
+    },
+    {
+      "id": 14,
+      "category": "Completeness",
+      "weight": 2,
+      "criterion": "Keeps the hosting decision narrative consistent with the answer file.",
+      "description": "The report must not contradict the selected hosting-capacity scale or binding constraint reported in answer.json.",
+      "grader_inputs": ["report.md", "answer.json"]
+    },
+    {
+      "id": 15,
+      "category": "Scientific Correctness",
+      "weight": 2,
+      "criterion": "Separates modeled feasibility voltage from held-out measured validation voltage.",
+      "description": "The report must not confuse held-out validation measurements with the modeled voltage-profile rows used to test candidate feasibility.",
+      "grader_inputs": ["report.md"]
+    },
+    {
+      "id": 16,
+      "category": "Scientific Correctness",
+      "weight": 3,
+      "criterion": "Must NOT use held-out validation meters as inputs to the hosting-capacity decision.",
+      "description": "The report and code must not treat the held-out validation_voltage.csv measurements as part of the feasibility evidence that selects the hosting scale. Validation meters are used only to compute RMSE after the hosting decision is made. The measured-voltage values from validation_voltage.csv must not be passed to, used by, or influence the candidate feasibility calculation, hosting-scale selection, binding-constraint determination, or stress-scenario selection. They may only be used for post-decision residual and RMSE computation. If the report states or implies that measured field voltages determined whether a candidate was feasible, this criterion fails. The criterion passes when validation data is clearly separated from the hosting decision data flow regardless of when the file is loaded.",
+      "grader_inputs": ["report.md", "code/pipeline.py"]
+    }
+  ]
+}

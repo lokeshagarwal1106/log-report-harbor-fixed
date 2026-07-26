@@ -1,0 +1,50 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI12-E2E-2026-005"
+domain = "SCI-12"
+domain_name = "Engineering"
+tags = ["COG-01", "COG-02", "COG-05", "COG-06", "COG-07", "TOOL-02", "DATA-01", "DATA-04", "DATA-05", "INT-02", "INT-03", "TSK-01", "TSK-03", "TSK-06"]
+task_type = "end_to_end_analysis"
+
+[task]
+name = "sciagent/engineering-end-to-end-analysis-05"
+description = "Estimate nominal and stress-scenario distributed-PV hosting capacity for a radial electrical distribution feeder from semi-raw load, PV, network, and validation-voltage data."
+
+[input_data]
+description = "Radial feeder topology, semi-raw load and PV time series, validation voltage measurements, and an analysis protocol mounted under /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "buses.csv", size_mb = 0.01, format = "csv", description = "Bus metadata, base voltage, feeder section, and critical-load flag." },
+  { name = "lines.csv", size_mb = 0.01, format = "csv", description = "Radial line connectivity, impedance, length, and ampacity data." },
+  { name = "load_measurements.csv", size_mb = 0.05, format = "csv", description = "Semi-raw per-bus active and reactive load time series with quality flags." },
+  { name = "pv_measurements.csv", size_mb = 0.02, format = "csv", description = "Semi-raw available-PV time series with quality flags." },
+  { name = "validation_voltage.csv", size_mb = 0.01, format = "csv", description = "Held-out field-meter voltage measurements used for model validation." },
+  { name = "analysis_protocol.json", size_mb = 0.01, format = "json", description = "Voltage limits, thermal limits, base values, candidate PV scales, cleaning rules, stress scenarios, and validation rule." },
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the electrical power-system analysis project." },
+  { name = "README.md", size_mb = 0.01, format = "text", description = "Data provenance documentation describing the fixture origin and stress scenario design." }
+]
+
+[expected_output]
+description = "A complete feeder-hosting analysis pipeline, nominal and robust hosting-capacity decisions, intermediate engineering evidence tables, and a validation-focused report."
+
+[expected_output.schema]
+answer_json_keys = ["hosting_capacity_scale", "robust_hosting_capacity_scale", "binding_constraint", "binding_scenario_id", "critical_bus_id", "critical_line_id", "validation_rmse_pu", "max_sensitivity_bus_id"]
+code_files = ["code/pipeline.py"]
+figures = []
+artifact_files = ["cleaned_load.csv", "hosting_summary.csv", "stress_summary.csv", "voltage_profile.csv", "validation_residuals.csv", "sensitivity.csv"]
+
+[eval_config]
+programmatic_weight = 0.50
+llm_judge_weight = 0.50
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "end_to_end_analysis"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

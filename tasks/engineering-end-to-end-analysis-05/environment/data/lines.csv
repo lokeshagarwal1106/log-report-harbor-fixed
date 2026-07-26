@@ -1,0 +1,11 @@
+line_id,from_bus,to_bus,r_ohm_per_km,x_ohm_per_km,length_km,ampacity_a
+line_01,substation,bus_01,0.231,0.387,1.1,305
+line_02,bus_01,bus_02,0.286,0.401,0.95,242
+line_03,bus_01,bus_03,0.514,0.472,1.45,168
+line_04,bus_03,bus_04,0.619,0.501,1.25,134
+line_05,bus_02,bus_05,0.397,0.438,1.75,156
+line_06,bus_02,bus_06,0.312,0.421,1.3,196
+line_07,bus_06,bus_07,0.455,0.461,1.05,145
+line_08,bus_07,bus_08,0.642,0.526,1.6,112
+line_09,bus_05,bus_09,0.533,0.487,1.35,126
+line_10,bus_09,bus_10,0.702,0.548,1.55,104

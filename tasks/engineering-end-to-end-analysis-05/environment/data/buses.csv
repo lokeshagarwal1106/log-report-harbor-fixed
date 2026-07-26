@@ -1,0 +1,12 @@
+bus_id,bus_type,base_kv_ll,section,critical_load
+substation,slack,12.47,source,false
+bus_01,load,12.47,trunk,true
+bus_02,load,12.47,trunk,true
+bus_03,load,12.47,lateral_a,false
+bus_04,load,12.47,lateral_a,true
+bus_05,load,12.47,lateral_b,true
+bus_06,load,12.47,lateral_c,false
+bus_07,load,12.47,lateral_c,true
+bus_08,load,12.47,lateral_c,true
+bus_09,load,12.47,lateral_b,false
+bus_10,load,12.47,lateral_b,true

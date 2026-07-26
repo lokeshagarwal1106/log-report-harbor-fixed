@@ -1,0 +1,66 @@
+{
+  "base_mva": 5.0,
+  "slack_voltage_pu": 1.025,
+  "voltage_min_pu": 0.95,
+  "voltage_max_pu": 1.05,
+  "thermal_limit_fraction": 1.0,
+  "candidate_pv_scales": [
+    0.6,
+    0.8,
+    1.0,
+    1.2,
+    1.4,
+    1.6,
+    1.8,
+    2.0,
+    2.2,
+    2.4,
+    2.6,
+    2.8,
+    3.0,
+    3.2,
+    3.4,
+    3.6,
+    3.8,
+    4.0,
+    4.2,
+    4.4,
+    4.6,
+    4.8,
+    5.0
+  ],
+  "validation_pv_scale": 1.0,
+  "power_flow_tolerance": 1e-10,
+  "power_flow_max_iterations": 100,
+  "stress_scenarios": [
+    {
+      "scenario_id": "cool_clear_high_voltage",
+      "load_multiplier": 0.88,
+      "pv_multiplier": 1.18,
+      "slack_voltage_delta_pu": 0.006,
+      "ampacity_multiplier": 1.0
+    },
+    {
+      "scenario_id": "hot_peak_thermal_derate",
+      "load_multiplier": 1.12,
+      "pv_multiplier": 0.72,
+      "slack_voltage_delta_pu": -0.004,
+      "ampacity_multiplier": 0.88
+    },
+    {
+      "scenario_id": "light_load_derated_lateral",
+      "load_multiplier": 0.76,
+      "pv_multiplier": 1.05,
+      "slack_voltage_delta_pu": 0.002,
+      "ampacity_multiplier": 0.74
+    }
+  ],
+  "cleaning": {
+    "interpolate_limit_steps": 2,
+    "negative_load_action": "clip_to_zero",
+    "missing_pv_action": "interpolate_then_zero_edges"
+  },
+  "selection_rule": "choose the largest candidate PV scale satisfying voltage and thermal limits at every valid timestamp; ties use the smaller scale index",
+  "validation_rule": "compute RMSE between modeled and measured voltage_pu rows in validation_voltage.csv at validation_pv_scale after cleaning loads and PV",
+  "stress_rule": "for each stress_scenario, multiply load p_kw and q_kvar by load_multiplier, multiply available PV by pv_multiplier, add slack_voltage_delta_pu to slack_voltage_pu, multiply every line ampacity by ampacity_multiplier for loading fractions, then find robust hosting capacity as the largest candidate feasible in every stress scenario"
+}

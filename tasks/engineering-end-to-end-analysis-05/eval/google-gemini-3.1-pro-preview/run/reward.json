@@ -1,0 +1,133 @@
+{
+  "final_reward": 0.4708,
+  "setup_errors": [],
+  "components": {
+    "programmatic": {
+      "weight": 0.5,
+      "score": 0.7692
+    },
+    "llm_judge": {
+      "weight": 0.5,
+      "score": 0.1724
+    }
+  },
+  "programmatic_details": {
+    "awarded_weight": 80.0,
+    "checks": {
+      "ampacity_mutated_rerun": false,
+      "answer": true,
+      "canonical_rerun": true,
+      "cleaning_evidence": true,
+      "hosting_summary": true,
+      "invalid_input_validation": false,
+      "load_mutated_rerun": false,
+      "pv_mutated_rerun": true,
+      "sensitivity_matrix": true,
+      "stress_summary": true,
+      "stricter_voltage_protocol": true,
+      "validation_residuals": true,
+      "voltage_profile": true
+    },
+    "score": 0.7692,
+    "total_weight": 104.0
+  },
+  "llm_judge_details": {
+    "artifact_preflight": {
+      "failures": [],
+      "passed": true
+    },
+    "max_score": 58.0,
+    "mode": "anthropic_per_criterion",
+    "rubric_items": 16,
+    "score": 0.1724,
+    "score_fraction": 0.1724,
+    "scores": {
+      "1": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "10": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 3.0
+      },
+      "11": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 3.0
+      },
+      "12": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 3.0
+      },
+      "13": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 3.0
+      },
+      "14": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 2.0
+      },
+      "15": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 2.0
+      },
+      "16": {
+        "pass": true,
+        "verdict": "PASS",
+        "weight": 3.0
+      },
+      "2": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "3": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "4": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 5.0
+      },
+      "5": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "6": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "7": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "8": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 4.0
+      },
+      "9": {
+        "pass": false,
+        "verdict": "FAIL",
+        "weight": 3.0
+      }
+    },
+    "stop_reason": "end_turn",
+    "total_score": 10.0,
+    "verdicts_returned": 16,
+    "warnings": [
+      "voltage_profile.csv: truncated at 285333 chars (721309 total)"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "task": "engineering-end-to-end-analysis-05",
+  "model": "claude-sonnet-4-6",
+  "agent": "claude-code",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-26T09:58:13Z",
+  "exit_code": 0,
+  "final_reward": 0.7662,
+  "task_fingerprint": "fd2510c24b25eb2ada72ddd31e58e066e122d4757439e9778e12d0a69bab1544",
+  "found": {
+    "reward_details": "2026-07-26__09-35-32/eval_baseline_stage_20NIl9__p49Jyp6/verifier/reward_details.json",
+    "reward_txt": "2026-07-26__09-35-32/eval_baseline_stage_20NIl9__p49Jyp6/verifier/reward.txt",
+    "trajectory": "2026-07-26__09-35-32/eval_baseline_stage_20NIl9__p49Jyp6/agent/trajectory.json",
+    "agent_log": "2026-07-26__09-35-32/eval_baseline_stage_20NIl9__p49Jyp6/agent/claude-code.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_engineering-end-to-end-analysis-05__claude-sonnet-4-6.log",
+    "results_src": "2026-07-26__09-35-32/eval_baseline_stage_20NIl9__p49Jyp6/artifacts/home/agent/results"
+  }
+}

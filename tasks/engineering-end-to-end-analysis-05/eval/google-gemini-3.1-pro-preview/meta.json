@@ -1,0 +1,18 @@
+{
+  "task": "engineering-end-to-end-analysis-05",
+  "model": "google/gemini-3.1-pro-preview",
+  "agent": "gemini-cli",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-26T09:42:34Z",
+  "exit_code": 0,
+  "final_reward": 0.4708,
+  "task_fingerprint": "fd2510c24b25eb2ada72ddd31e58e066e122d4757439e9778e12d0a69bab1544",
+  "found": {
+    "reward_details": "2026-07-26__09-35-22/eval_baseline_stage_PHUyBA__pAk9VuU/verifier/reward_details.json",
+    "reward_txt": "2026-07-26__09-35-22/eval_baseline_stage_PHUyBA__pAk9VuU/verifier/reward.txt",
+    "trajectory": "2026-07-26__09-35-22/eval_baseline_stage_PHUyBA__pAk9VuU/agent/trajectory.json",
+    "agent_log": "2026-07-26__09-35-22/eval_baseline_stage_PHUyBA__pAk9VuU/agent/gemini-cli.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_engineering-end-to-end-analysis-05__google-gemini-3.1-pro-preview.log",
+    "results_src": "2026-07-26__09-35-22/eval_baseline_stage_PHUyBA__pAk9VuU/artifacts/home/agent/results"
+  }
+}

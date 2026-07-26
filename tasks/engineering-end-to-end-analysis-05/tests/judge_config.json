@@ -1,0 +1,56 @@
+{
+  "task_context": "You are an expert evaluator of electrical engineering end-to-end feeder analysis. You are grading an AI agent that had to estimate distributed-PV hosting capacity from semi-raw radial feeder data, validate the model, and justify the engineering conclusion.",
+  "text_deliverables": [
+    {
+      "label": "report",
+      "tag": "agent_report",
+      "path": "report.md"
+    },
+    {
+      "label": "code",
+      "tag": "agent_code",
+      "code_dir": "code",
+      "required_files": ["pipeline.py"],
+      "max_files": 6,
+      "note": "Verify implementation criteria against the code and artifacts, not only the report."
+    },
+    {
+      "label": "answer.json",
+      "tag": "agent_answer",
+      "path": "answer.json",
+      "note": "Exact numeric correctness is owned by check_programmatic.py; judge only interpretation and consistency."
+    },
+    {
+      "label": "cleaned load evidence",
+      "tag": "cleaned_load",
+      "path": "cleaned_load.csv"
+    },
+    {
+      "label": "hosting summary evidence",
+      "tag": "hosting_summary",
+      "path": "hosting_summary.csv"
+    },
+    {
+      "label": "stress summary evidence",
+      "tag": "stress_summary",
+      "path": "stress_summary.csv"
+    },
+    {
+      "label": "voltage profile evidence",
+      "tag": "voltage_profile",
+      "path": "voltage_profile.csv"
+    },
+    {
+      "label": "validation residual evidence",
+      "tag": "validation_residuals",
+      "path": "validation_residuals.csv"
+    },
+    {
+      "label": "sensitivity evidence",
+      "tag": "sensitivity",
+      "path": "sensitivity.csv"
+    }
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}
