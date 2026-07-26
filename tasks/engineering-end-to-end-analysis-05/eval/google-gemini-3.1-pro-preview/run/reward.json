@@ -1,10 +1,10 @@
 {
-  "final_reward": 0.681,
+  "final_reward": 0.4296,
   "setup_errors": [],
   "components": {
     "programmatic": {
       "weight": 0.5,
-      "score": 1.0
+      "score": 0.4971
     },
     "llm_judge": {
       "weight": 0.5,
@@ -12,31 +12,33 @@
     }
   },
   "programmatic_details": {
-    "awarded_weight": 200.0,
+    "awarded_weight": 85.0,
     "checks": {
-      "ampacity_mutated_rerun": true,
+      "ampacity_mutated_rerun": false,
       "answer": true,
-      "base_mva_mutated_rerun": true,
-      "canonical_rerun": true,
+      "base_mva_mutated_rerun": false,
+      "calibration_mutated_rerun": true,
+      "canonical_rerun": false,
       "cleaning_evidence": true,
-      "combined_mutation_rerun": true,
-      "hosting_summary": true,
-      "impedance_mutated_rerun": true,
-      "invalid_input_validation": true,
-      "load_mutated_rerun": true,
-      "pv_mutated_rerun": true,
-      "scale_grid_mutated_rerun": true,
+      "combined_mutation_rerun": false,
+      "hosting_summary": false,
+      "impedance_mutated_rerun": false,
+      "invalid_input_validation": false,
+      "load_mutated_rerun": false,
+      "pv_mutated_rerun": false,
+      "scale_grid_mutated_rerun": false,
       "sensitivity_matrix": true,
-      "slack_voltage_mutated_rerun": true,
-      "stress_scenario_mutated_rerun": true,
-      "stress_summary": true,
-      "stricter_voltage_protocol": true,
-      "topology_mutated_rerun": true,
+      "slack_voltage_mutated_rerun": false,
+      "stress_scenario_mutated_rerun": false,
+      "stress_summary": false,
+      "stricter_voltage_protocol": false,
+      "topology_mutated_rerun": false,
+      "validation_calibration": true,
       "validation_residuals": true,
       "voltage_profile": true
     },
-    "score": 1.0,
-    "total_weight": 200.0
+    "score": 0.4971,
+    "total_weight": 171.0
   },
   "llm_judge_details": {
     "artifact_preflight": {
@@ -65,13 +67,13 @@
         "weight": 3.0
       },
       "12": {
-        "pass": true,
-        "verdict": "PASS",
+        "pass": false,
+        "verdict": "FAIL",
         "weight": 3.0
       },
       "13": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       },
       "14": {
@@ -134,7 +136,7 @@
     "total_score": 21.0,
     "verdicts_returned": 16,
     "warnings": [
-      "voltage_profile.csv: truncated at 285333 chars (721309 total)"
+      "voltage_profile.csv: truncated at 256800 chars (721021 total)"
     ]
   }
 }
