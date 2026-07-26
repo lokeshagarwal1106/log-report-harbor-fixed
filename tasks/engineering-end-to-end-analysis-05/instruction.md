@@ -53,7 +53,7 @@ At the hosting-capacity scale's peak-voltage time step (the time step producing 
 
 ### 6. Model validation
 
-Compare modeled voltages at the protocol `validation_pv_scale` against the held-out `validation_voltage.csv` measurements. Compute `residual_pu = modeled_voltage_pu - measured_voltage_pu` for each validation row. Report RMSE over all validation rows.
+Correct each held-out `validation_voltage.csv` measurement with the matching row in `meter_calibration.csv` as `corrected_voltage_pu = (voltage_pu - voltage_offset_pu) / voltage_gain`. Compare modeled voltages at the protocol `validation_pv_scale` against these corrected measurements. Compute `residual_pu = modeled_voltage_pu - corrected_voltage_pu` for each validation row and report RMSE over all validation rows. Calibration is part of post-decision validation only; neither raw nor corrected validation voltages may influence candidate feasibility or hosting selection.
 
 ### 7. Input validation
 
@@ -72,7 +72,8 @@ Write exactly these artifacts under `/home/agent/results/`:
 - `hosting_summary.csv`: columns `pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. Exactly one row for every candidate PV scale in the protocol grid.
 - `stress_summary.csv`: columns `scenario_id,pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. One row for every combination of protocol stress scenario and candidate PV scale.
 - `voltage_profile.csv`: columns `time_index,pv_scale,bus_id,voltage_pu`. One row for every candidate PV scale, every time step, and every non-slack bus.
-- `validation_residuals.csv`: columns `time_index,bus_id,measured_voltage_pu,modeled_voltage_pu,residual_pu`. One row for every held-out validation measurement row.
+- `validation_calibration.csv`: columns `bus_id,voltage_gain,voltage_offset_pu,raw_mean_voltage_pu,corrected_mean_voltage_pu,mean_correction_pu`. Exactly one row for every validation meter.
+- `validation_residuals.csv`: columns `time_index,bus_id,raw_measured_voltage_pu,corrected_measured_voltage_pu,modeled_voltage_pu,residual_pu`. One row for every held-out validation measurement row.
 - `sensitivity.csv`: columns `bus_id,dv_dp_pu_per_kw`. Exactly one row for every non-slack bus (exclude substation), sorted by `bus_id`.
 - `answer.json`: strict JSON object containing exactly these eight keys and no others:
   - `hosting_capacity_scale`: numeric selected PV scale.
@@ -83,10 +84,10 @@ Write exactly these artifacts under `/home/agent/results/`:
   - `critical_line_id`: string line ID with highest loading at selected scale.
   - `validation_rmse_pu`: numeric RMSE in per unit.
   - `max_sensitivity_bus_id`: string bus ID with largest absolute sensitivity.
-- `report.md`: engineering report explaining data cleaning, power-flow method, nominal hosting decision (including the planning implication of the binding constraint — e.g., voltage-rise mitigation for `voltage_high`, thermal-capacity upgrade for `thermal`), robust stress-scenario decision, validation result, how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence, and limitations.
+- `report.md`: engineering report explaining data cleaning, power-flow method, nominal hosting decision (including the planning implication of the binding constraint — e.g., voltage-rise mitigation for `voltage_high`, thermal-capacity upgrade for `thermal`), robust stress-scenario decision, calibration-aware validation result, how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence, and limitations.
 
 ## Sorting and formatting
 
-Sort `hosting_summary.csv` by increasing `pv_scale`. Sort `stress_summary.csv` by `scenario_id` then `pv_scale`. Sort `voltage_profile.csv` by `time_index`, `pv_scale`, `bus_id`. Sort `validation_residuals.csv` by `time_index`, `bus_id`. Sort `sensitivity.csv` by `bus_id`. Use lowercase `true`/`false` in feasible columns. Retain at least twelve significant digits. Programmatic evaluation compares categorical fields with exact string matching, scales with protocol-candidate matching, and numeric tables at `rtol=5e-8`, `atol=5e-10`.
+Sort `hosting_summary.csv` by increasing `pv_scale`. Sort `stress_summary.csv` by `scenario_id` then `pv_scale`. Sort `validation_calibration.csv` by `bus_id`. Sort `voltage_profile.csv` by `time_index`, `pv_scale`, `bus_id`. Sort `validation_residuals.csv` by `time_index`, `bus_id`. Sort `sensitivity.csv` by `bus_id`. Use lowercase `true`/`false` in feasible columns. Retain at least twelve significant digits. Programmatic evaluation compares categorical fields with exact string matching, scales with protocol-candidate matching, and numeric tables at `rtol=5e-8`, `atol=5e-10`.
 
 The workflow must complete on one CPU with 2 GB RAM in 180 seconds.

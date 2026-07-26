@@ -21,15 +21,15 @@ The task asks the agent to estimate distributed-PV hosting capacity for a radial
 4. Run radial complex power flow over every time step and candidate PV scale.
 5. Summarize voltage and thermal constraints for each candidate scale.
 6. Select the largest feasible PV scale and identify the first binding condition at the next failing candidate.
-7. Validate the model with held-out voltage-meter rows and compute voltage RMSE.
+7. Apply the supplied gain/offset calibration to each held-out meter, preserve raw and corrected evidence, and compute voltage RMSE without feeding validation data back into hosting selection.
 
 ## Validation plan
 
-Validation is load-bearing because it can change confidence in the hosting-capacity conclusion. The held-out field-meter rows are not used to select the PV scale; they test whether the cleaned feeder model produces voltage levels close enough to support the screening result.
+Validation is load-bearing because it can change confidence in the hosting-capacity conclusion. Meter-specific gain and offset values create a second transformation that must be applied before residual analysis. The raw readings, calibration parameters, and corrected readings are auditable, while all validation data remain isolated from PV-scale selection.
 
 ## Golden result
 
-The reference solution selects PV scale 3.2. The first larger candidate fails by high voltage. The selected scale's critical voltage bus is bus_08 and its maximum-loading line is line_01. The validation RMSE is approximately 0.009380204 per unit.
+The reference solution selects PV scale 3.2. The first larger candidate fails by high voltage. The selected scale's critical voltage bus is bus_08 and its maximum-loading line is line_01. The calibration-corrected validation RMSE is approximately 0.009760304 per unit.
 
 ## Data Provenance
 
@@ -42,7 +42,7 @@ This synthetic test fixture was constructed for the SCI-12 Engineering end-to-en
 - **Network topology:** A manually designed radial feeder with trunk, lateral_a, lateral_b, and lateral_c sections. Line impedances and lengths were chosen to produce meaningful voltage drops (1-5%) and thermal loading (60-90% at base case).
 - **Load measurements:** Synthetic time-series load profiles generated with realistic daily patterns, injected quality-flag markers, and controlled missing-data gaps (1-2 step interior gaps for interpolation testing, negative glitches for clipping testing).
 - **PV measurements:** Synthetic available-generation profiles with bell-curve daily shape, controlled missing values at series edges (for zero-fill testing) and short interior gaps.
-- **Validation voltage:** Held-out field-meter readings computed from the reference solver at validation_pv_scale=1.0, with added measurement noise (~1% standard deviation) to test RMSE reporting.
+- **Validation voltage and calibration:** Held-out field-meter readings were computed from the reference solver at validation_pv_scale=1.0 with added measurement noise (~1% standard deviation). Small deterministic gain and offset terms were assigned per meter so the validation stage must distinguish raw readings from calibration-corrected measurements.
 
 ### Stress scenario design
 

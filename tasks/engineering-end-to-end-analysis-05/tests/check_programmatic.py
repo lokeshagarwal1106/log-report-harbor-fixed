@@ -20,6 +20,8 @@ WEIGHTS = {
     "cleaning_evidence": 2.0,
     "voltage_profile": 2.0,
     "validation_residuals": 2.0,
+    "validation_calibration": 4.0,
+    "calibration_mutated_rerun": 8.0,
     "sensitivity_matrix": 8.0,
     "canonical_rerun": 14.0,
     "stricter_voltage_protocol": 14.0,
@@ -68,9 +70,10 @@ SUMMARY_COLUMNS = [
 ]
 
 PROFILE_COLUMNS = ["time_index", "pv_scale", "bus_id", "voltage_pu"]
-RESIDUAL_COLUMNS = ["time_index", "bus_id", "measured_voltage_pu", "modeled_voltage_pu", "residual_pu"]
+RESIDUAL_COLUMNS = ["time_index", "bus_id", "raw_measured_voltage_pu", "corrected_measured_voltage_pu", "modeled_voltage_pu", "residual_pu"]
 CLEANED_COLUMNS = ["time_index", "bus_id", "p_kw", "q_kvar", "quality_flag"]
 SENSITIVITY_COLUMNS = ["bus_id", "dv_dp_pu_per_kw"]
+CALIBRATION_COLUMNS = ["bus_id", "voltage_gain", "voltage_offset_pu", "raw_mean_voltage_pu", "corrected_mean_voltage_pu", "mean_correction_pu"]
 STRESS_COLUMNS = [
     "scenario_id",
     "pv_scale",
@@ -189,8 +192,9 @@ def load_inputs(data_dir):
     loads = pd.read_csv(data_dir / "load_measurements.csv")
     pv = pd.read_csv(data_dir / "pv_measurements.csv")
     validation = pd.read_csv(data_dir / "validation_voltage.csv")
+    calibration = pd.read_csv(data_dir / "meter_calibration.csv")
     protocol = read_reference_json(data_dir / "analysis_protocol.json")
-    return buses, lines, loads, pv, validation, protocol
+    return buses, lines, loads, pv, validation, calibration, protocol
 
 
 def clean_timeseries(loads, pv, protocol=None):
@@ -330,7 +334,7 @@ def binding_from_first_bad(summary_rows, selected):
 
 
 def reference_outputs(data_dir):
-    buses, lines, loads_raw, pv_raw, validation, protocol = load_inputs(data_dir)
+    buses, lines, loads_raw, pv_raw, validation, calibration, protocol = load_inputs(data_dir)
     loads, pv = clean_timeseries(loads_raw, pv_raw, protocol)
     summary_rows, profile_rows = summarize_case(buses, lines, loads, pv, protocol)
     feasible_rows = [row for row in summary_rows if row["feasible"] == "true"]
@@ -369,21 +373,45 @@ def reference_outputs(data_dir):
     binding_scenario_id = min(next_stress, key=lambda row: (row["pv_scale"], row["scenario_id"]))["scenario_id"] if next_stress else "none_within_grid"
     validation_scale = float(protocol["validation_pv_scale"])
     validation_net = build_net_power(loads, pv, validation_scale)
+    calibration_by_bus = {row["bus_id"]: row for row in calibration.to_dict(orient="records")}
+    validation_voltages = {
+        time_index: solve_power_flow(lines, by_bus, protocol)[0]
+        for time_index, by_bus in validation_net.items()
+    }
     residual_rows = []
     for row in validation.to_dict(orient="records"):
         time_index = int(row["time_index"])
         bus_id = row["bus_id"]
-        voltages, _ = solve_power_flow(lines, validation_net[time_index], protocol)
-        modeled = float(voltages[bus_id])
-        measured = float(row["voltage_pu"])
+        modeled = float(validation_voltages[time_index][bus_id])
+        raw_measured = float(row["voltage_pu"])
+        gain = float(calibration_by_bus[bus_id]["voltage_gain"])
+        offset = float(calibration_by_bus[bus_id]["voltage_offset_pu"])
+        measured = (raw_measured - offset) / gain
         residual_rows.append({
             "time_index": time_index,
             "bus_id": bus_id,
-            "measured_voltage_pu": measured,
+            "raw_measured_voltage_pu": raw_measured,
+            "corrected_measured_voltage_pu": measured,
             "modeled_voltage_pu": modeled,
             "residual_pu": modeled - measured,
         })
     rmse = math.sqrt(sum(row["residual_pu"] ** 2 for row in residual_rows) / len(residual_rows))
+    calibration_rows = []
+    for bus_id, group in validation.groupby("bus_id", sort=True):
+        cal = calibration_by_bus[bus_id]
+        gain = float(cal["voltage_gain"])
+        offset = float(cal["voltage_offset_pu"])
+        raw_values = pd.to_numeric(group["voltage_pu"])
+        raw_mean = float(raw_values.mean())
+        corrected_mean = float(((raw_values - offset) / gain).mean())
+        calibration_rows.append({
+            "bus_id": bus_id,
+            "voltage_gain": gain,
+            "voltage_offset_pu": offset,
+            "raw_mean_voltage_pu": raw_mean,
+            "corrected_mean_voltage_pu": corrected_mean,
+            "mean_correction_pu": corrected_mean - raw_mean,
+        })
     # Sensitivity analysis: compute dV/dP at hosting scale for peak-voltage time step
     hosting_scale = float(selected["pv_scale"])
     hosting_net = build_net_power(loads, pv, hosting_scale)
@@ -430,8 +458,9 @@ def reference_outputs(data_dir):
     summary_rows = sorted(summary_rows, key=lambda row: float(row["pv_scale"]))
     stress_rows = sorted(stress_rows, key=lambda row: (row["scenario_id"], float(row["pv_scale"])))
     profile_rows = sorted(profile_rows, key=lambda row: (int(row["time_index"]), float(row["pv_scale"]), row["bus_id"]))
+    calibration_rows = sorted(calibration_rows, key=lambda row: row["bus_id"])
     residual_rows = sorted(residual_rows, key=lambda row: (int(row["time_index"]), row["bus_id"]))
-    return answer, cleaned_rows, summary_rows, stress_rows, profile_rows, residual_rows, sensitivity_rows
+    return answer, cleaned_rows, summary_rows, stress_rows, profile_rows, calibration_rows, residual_rows, sensitivity_rows
 
 
 def compare_answer(root, expected):
@@ -548,6 +577,25 @@ def canonical_rerun_ok(root, data_dir, expected):
         return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
 
 
+def core_mutation_outputs_ok(out, expected):
+    """Mutation reruns own feeder calculations, not independent validation or sensitivity products."""
+    checks = all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=False)
+    answer = load_json(out / "answer.json")
+    expected_answer = expected[0]
+    core_answer_ok = (
+        isinstance(answer, dict)
+        and set(answer) == ANSWER_KEYS
+        and answer["binding_constraint"] == expected_answer["binding_constraint"]
+        and answer["binding_scenario_id"] == expected_answer["binding_scenario_id"]
+        and answer["critical_bus_id"] == expected_answer["critical_bus_id"]
+        and answer["critical_line_id"] == expected_answer["critical_line_id"]
+        and close(answer["hosting_capacity_scale"], expected_answer["hosting_capacity_scale"], rtol=SCALE_KEY_TOL, atol=SCALE_KEY_TOL)
+        and close(answer["robust_hosting_capacity_scale"], expected_answer["robust_hosting_capacity_scale"], rtol=SCALE_KEY_TOL, atol=SCALE_KEY_TOL)
+    )
+    owned = {"hosting_summary", "stress_summary", "cleaning_evidence", "voltage_profile"}
+    return core_answer_ok and all(checks[name] for name in owned)
+
+
 def stricter_voltage_ok(root, data_dir):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -562,7 +610,7 @@ def stricter_voltage_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def load_mutated_rerun_ok(root, data_dir):
@@ -581,7 +629,7 @@ def load_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def ampacity_mutated_rerun_ok(root, data_dir):
@@ -599,7 +647,7 @@ def ampacity_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def pv_mutated_rerun_ok(root, data_dir):
@@ -617,7 +665,26 @@ def pv_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
+
+
+def calibration_mutated_rerun_ok(root, data_dir):
+    """Mutate meter transfer functions and verify post-decision validation recomputes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        mutated = tmp / "data"
+        shutil.copytree(data_dir, mutated)
+        calibration = pd.read_csv(mutated / "meter_calibration.csv")
+        calibration["voltage_gain"] = calibration["voltage_gain"] * 1.004
+        calibration["voltage_offset_pu"] = calibration["voltage_offset_pu"] - 0.0006
+        calibration.to_csv(mutated / "meter_calibration.csv", index=False)
+        out = tmp / "out"
+        out.mkdir()
+        if not run_pipeline(root, mutated, out):
+            return False
+        expected = reference_outputs(mutated)
+        checks = all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=False)
+        return checks["answer"] and checks["validation_calibration"] and checks["validation_residuals"]
 
 
 INTERPRETED_OUTPUTS = [
@@ -625,6 +692,7 @@ INTERPRETED_OUTPUTS = [
     "hosting_summary.csv",
     "stress_summary.csv",
     "voltage_profile.csv",
+    "validation_calibration.csv",
     "validation_residuals.csv",
     "cleaned_load.csv",
     "sensitivity.csv",
@@ -648,7 +716,7 @@ def slack_voltage_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def topology_mutated_rerun_ok(root, data_dir):
@@ -676,12 +744,15 @@ def topology_mutated_rerun_ok(root, data_dir):
         val = pd.read_csv(mutated / "validation_voltage.csv")
         val = val[val["bus_id"] != "bus_10"]
         val.to_csv(mutated / "validation_voltage.csv", index=False)
+        calibration = pd.read_csv(mutated / "meter_calibration.csv")
+        calibration = calibration[calibration["bus_id"] != "bus_10"]
+        calibration.to_csv(mutated / "meter_calibration.csv", index=False)
         out = tmp / "out"
         out.mkdir()
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def stress_scenario_mutated_rerun_ok(root, data_dir):
@@ -706,7 +777,7 @@ def stress_scenario_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def base_mva_mutated_rerun_ok(root, data_dir):
@@ -725,7 +796,7 @@ def base_mva_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def combined_mutation_rerun_ok(root, data_dir):
@@ -751,7 +822,7 @@ def combined_mutation_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def scale_grid_mutated_rerun_ok(root, data_dir):
@@ -770,7 +841,7 @@ def scale_grid_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def impedance_mutated_rerun_ok(root, data_dir):
@@ -788,7 +859,7 @@ def impedance_mutated_rerun_ok(root, data_dir):
         if not run_pipeline(root, mutated, out):
             return False
         expected = reference_outputs(mutated)
-        return all(all_checks_for_output(out, expected, include_reruns=False, include_sensitivity=True).values())
+        return core_mutation_outputs_ok(out, expected)
 
 
 def pipeline_fails(root, data_dir):
@@ -901,7 +972,7 @@ def invalid_input_validation_ok(root, data_dir):
 
 
 def all_checks_for_output(root, expected, include_reruns=True, include_sensitivity=True, data_dir=None):
-    expected_answer, cleaned_rows, summary_rows, stress_rows, profile_rows, residual_rows, sensitivity_rows = expected
+    expected_answer, cleaned_rows, summary_rows, stress_rows, profile_rows, calibration_rows, residual_rows, sensitivity_rows = expected
     checks = {
         "answer": compare_answer(root, expected_answer),
         "hosting_summary": compare_table(
@@ -948,7 +1019,15 @@ def all_checks_for_output(root, expected, include_reruns=True, include_sensitivi
             RESIDUAL_COLUMNS,
             residual_rows,
             [("time_index", "int"), ("bus_id", "text")],
-            ["measured_voltage_pu", "modeled_voltage_pu", "residual_pu"],
+            ["raw_measured_voltage_pu", "corrected_measured_voltage_pu", "modeled_voltage_pu", "residual_pu"],
+        ),
+        "validation_calibration": compare_table(
+            root,
+            "validation_calibration.csv",
+            CALIBRATION_COLUMNS,
+            calibration_rows,
+            [("bus_id", "text")],
+            ["voltage_gain", "voltage_offset_pu", "raw_mean_voltage_pu", "corrected_mean_voltage_pu", "mean_correction_pu"],
         ),
     }
     if include_sensitivity:
@@ -966,6 +1045,7 @@ def all_checks_for_output(root, expected, include_reruns=True, include_sensitivi
         checks["load_mutated_rerun"] = load_mutated_rerun_ok(root, data_dir)
         checks["ampacity_mutated_rerun"] = ampacity_mutated_rerun_ok(root, data_dir)
         checks["pv_mutated_rerun"] = pv_mutated_rerun_ok(root, data_dir)
+        checks["calibration_mutated_rerun"] = calibration_mutated_rerun_ok(root, data_dir)
         checks["slack_voltage_mutated_rerun"] = slack_voltage_mutated_rerun_ok(root, data_dir)
         checks["topology_mutated_rerun"] = topology_mutated_rerun_ok(root, data_dir)
         checks["stress_scenario_mutated_rerun"] = stress_scenario_mutated_rerun_ok(root, data_dir)

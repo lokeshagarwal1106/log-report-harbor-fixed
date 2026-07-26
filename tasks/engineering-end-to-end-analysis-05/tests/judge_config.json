@@ -41,6 +41,11 @@
       "path": "voltage_profile.csv"
     },
     {
+      "label": "validation calibration evidence",
+      "tag": "validation_calibration",
+      "path": "validation_calibration.csv"
+    },
+    {
       "label": "validation residual evidence",
       "tag": "validation_residuals",
       "path": "validation_residuals.csv"

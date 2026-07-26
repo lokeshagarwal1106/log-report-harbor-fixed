@@ -6,5 +6,5 @@
   "hosting_capacity_scale": 3.2,
   "max_sensitivity_bus_id": "bus_10",
   "robust_hosting_capacity_scale": 2.2,
-  "validation_rmse_pu": 0.009380204
+  "validation_rmse_pu": 0.0097603039
 }

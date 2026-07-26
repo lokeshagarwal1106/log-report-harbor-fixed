@@ -43,9 +43,19 @@ PROFILE_COLUMNS = [
 RESIDUAL_COLUMNS = [
     "time_index",
     "bus_id",
-    "measured_voltage_pu",
+    "raw_measured_voltage_pu",
+    "corrected_measured_voltage_pu",
     "modeled_voltage_pu",
     "residual_pu",
+]
+
+CALIBRATION_COLUMNS = [
+    "bus_id",
+    "voltage_gain",
+    "voltage_offset_pu",
+    "raw_mean_voltage_pu",
+    "corrected_mean_voltage_pu",
+    "mean_correction_pu",
 ]
 
 STRESS_COLUMNS = [
@@ -88,13 +98,13 @@ def radial_order(lines, root="substation"):
     return order, children, parent_line
 
 
-def interpolate_group(frame, value_columns, index_column="time_index", edge_fill=None):
+def interpolate_group(frame, value_columns, index_column="time_index", edge_fill=None, interpolate_limit=2):
     pieces = []
     for bus_id, group in frame.groupby("bus_id", sort=True):
         group = group.sort_values(index_column).copy()
         for column in value_columns:
             group[column] = pd.to_numeric(group[column], errors="coerce")
-            group[column] = group[column].interpolate(method="linear", limit=2, limit_area="inside")
+            group[column] = group[column].interpolate(method="linear", limit=interpolate_limit, limit_area="inside")
             if edge_fill is not None:
                 # Only fill leading and trailing NaNs (edge gaps), not residual interior gaps
                 mask = group[column].isna()
@@ -123,27 +133,42 @@ def load_inputs(data_dir):
     loads = pd.read_csv(data_dir / "load_measurements.csv")
     pv = pd.read_csv(data_dir / "pv_measurements.csv")
     validation = pd.read_csv(data_dir / "validation_voltage.csv")
+    calibration = pd.read_csv(data_dir / "meter_calibration.csv")
     protocol = read_json(data_dir / "analysis_protocol.json")
     required_bus = {"bus_id", "bus_type", "base_kv_ll", "section", "critical_load"}
     required_line = {"line_id", "from_bus", "to_bus", "r_ohm_per_km", "x_ohm_per_km", "length_km", "ampacity_a"}
+    required_calibration = {"bus_id", "voltage_gain", "voltage_offset_pu"}
     if set(buses.columns) != required_bus or set(lines.columns) != required_line:
         raise ValueError("unexpected network schema")
+    if set(calibration.columns) != required_calibration:
+        raise ValueError("unexpected calibration schema")
     if buses["bus_id"].duplicated().any() or lines["line_id"].duplicated().any():
         raise ValueError("duplicate network identifiers")
+    if calibration["bus_id"].duplicated().any():
+        raise ValueError("duplicate calibration identifiers")
     for frame, columns in [
         (lines, ["r_ohm_per_km", "x_ohm_per_km", "length_km", "ampacity_a"]),
         (validation, ["voltage_pu"]),
+        (calibration, ["voltage_gain", "voltage_offset_pu"]),
     ]:
         for column in columns:
             values = pd.to_numeric(frame[column], errors="coerce")
             if not np.isfinite(values).all():
                 raise ValueError("non-finite numerical input")
-    return buses, lines, loads, pv, validation, protocol
+    if (calibration["voltage_gain"] <= 0).any():
+        raise ValueError("invalid calibration gain")
+    validation_buses = set(validation["bus_id"])
+    if validation_buses != set(calibration["bus_id"]):
+        raise ValueError("calibration coverage does not match validation buses")
+    return buses, lines, loads, pv, validation, calibration, protocol
 
 
-def clean_timeseries(loads, pv):
-    loads = interpolate_group(loads, ["p_kw", "q_kvar"])
-    pv = interpolate_group(pv, ["p_kw_available"], edge_fill=0.0)
+def clean_timeseries(loads, pv, protocol=None):
+    interp_limit = 2
+    if protocol and "cleaning" in protocol:
+        interp_limit = int(protocol["cleaning"].get("interpolate_limit_steps", 2))
+    loads = interpolate_group(loads, ["p_kw", "q_kvar"], interpolate_limit=interp_limit)
+    pv = interpolate_group(pv, ["p_kw_available"], edge_fill=0.0, interpolate_limit=interp_limit)
     loads["p_kw"] = loads["p_kw"].clip(lower=0.0)
     loads["q_kvar"] = loads["q_kvar"].clip(lower=0.0)
     pv["p_kw_available"] = pv["p_kw_available"].clip(lower=0.0)
@@ -276,8 +301,8 @@ def binding_from_first_bad(summary_rows, selected):
 
 
 def analyze(data_dir):
-    buses, lines, loads_raw, pv_raw, validation, protocol = load_inputs(data_dir)
-    loads, pv = clean_timeseries(loads_raw, pv_raw)
+    buses, lines, loads_raw, pv_raw, validation, calibration, protocol = load_inputs(data_dir)
+    loads, pv = clean_timeseries(loads_raw, pv_raw, protocol)
     summary_rows, profile_rows = summarize_case(buses, lines, loads, pv, protocol)
     feasible_rows = [row for row in summary_rows if row["feasible"] == "true"]
     if not feasible_rows:
@@ -315,21 +340,45 @@ def analyze(data_dir):
     binding_scenario_id = min(next_stress, key=lambda row: (row["pv_scale"], row["scenario_id"]))["scenario_id"] if next_stress else "none_within_grid"
     validation_scale = float(protocol["validation_pv_scale"])
     validation_net = build_net_power(loads, pv, validation_scale)
+    calibration_by_bus = {row["bus_id"]: row for row in calibration.to_dict(orient="records")}
+    validation_voltages = {
+        time_index: solve_power_flow(lines, by_bus, protocol)[0]
+        for time_index, by_bus in validation_net.items()
+    }
     residual_rows = []
     for row in validation.to_dict(orient="records"):
         time_index = int(row["time_index"])
         bus_id = row["bus_id"]
-        voltages, _ = solve_power_flow(lines, validation_net[time_index], protocol)
-        modeled = float(voltages[bus_id])
-        measured = float(row["voltage_pu"])
+        modeled = float(validation_voltages[time_index][bus_id])
+        raw_measured = float(row["voltage_pu"])
+        gain = float(calibration_by_bus[bus_id]["voltage_gain"])
+        offset = float(calibration_by_bus[bus_id]["voltage_offset_pu"])
+        measured = (raw_measured - offset) / gain
         residual_rows.append({
             "time_index": time_index,
             "bus_id": bus_id,
-            "measured_voltage_pu": measured,
+            "raw_measured_voltage_pu": raw_measured,
+            "corrected_measured_voltage_pu": measured,
             "modeled_voltage_pu": modeled,
             "residual_pu": modeled - measured,
         })
     rmse = math.sqrt(sum(row["residual_pu"] ** 2 for row in residual_rows) / len(residual_rows))
+    calibration_rows = []
+    for bus_id, group in validation.groupby("bus_id", sort=True):
+        cal = calibration_by_bus[bus_id]
+        gain = float(cal["voltage_gain"])
+        offset = float(cal["voltage_offset_pu"])
+        raw_values = pd.to_numeric(group["voltage_pu"])
+        raw_mean = float(raw_values.mean())
+        corrected_mean = float(((raw_values - offset) / gain).mean())
+        calibration_rows.append({
+            "bus_id": bus_id,
+            "voltage_gain": gain,
+            "voltage_offset_pu": offset,
+            "raw_mean_voltage_pu": raw_mean,
+            "corrected_mean_voltage_pu": corrected_mean,
+            "mean_correction_pu": corrected_mean - raw_mean,
+        })
     # Sensitivity analysis: dV/dP at hosting scale, peak-voltage time step
     hosting_scale = float(selected["pv_scale"])
     hosting_net = build_net_power(loads, pv, hosting_scale)
@@ -344,7 +393,7 @@ def analyze(data_dir):
                 peak_time = time_index
     base_power = hosting_net[peak_time]
     base_voltages, _ = solve_power_flow(lines, base_power, protocol)
-    delta_p = 0.001  # 0.001 kW perturbation for central difference
+    delta_p = float(protocol.get("sensitivity_delta_kw", 0.001))  # read from protocol
     sensitivity_rows = []
     for bus_id in bus_ids:
         # Forward perturbation: inject delta_p more generation
@@ -370,7 +419,7 @@ def analyze(data_dir):
         "validation_rmse_pu": round(float(rmse), 10),
         "max_sensitivity_bus_id": max_sens_bus,
     }
-    return loads, pv, summary_rows, profile_rows, residual_rows, stress_rows, sensitivity_rows, answer
+    return loads, pv, summary_rows, profile_rows, residual_rows, stress_rows, calibration_rows, sensitivity_rows, answer
 
 
 def write_csv(path, columns, rows):
@@ -395,7 +444,7 @@ The selected hosting capacity is PV scale `{answer['hosting_capacity_scale']}`. 
 
 The robust hosting capacity across the protocol stress scenarios is PV scale `{answer['robust_hosting_capacity_scale']}`. The first adverse scenario that limits the next larger robust candidate is `{answer['binding_scenario_id']}`. That stress result applies the scenario load multiplier, PV multiplier, slack-voltage offset, and ampacity multiplier before repeating the same full time-series feasibility calculation.
 
-The power-flow summary table records the maximum and minimum voltage, maximum line loading, violation counts, critical bus, and critical line for every candidate PV scale. The voltage-profile table preserves the modeled bus-level time-series evidence behind the selected scale; it is not the held-out meter data. The validation table compares modeled voltages at field-meter locations against held-out measured voltages at the validation PV scale. The validation RMSE is `{rmse}` per unit, which is reported as screening evidence about model agreement, not as a calibrated certification threshold or a certified interconnection limit.
+The power-flow summary table records the maximum and minimum voltage, maximum line loading, violation counts, critical bus, and critical line for every candidate PV scale. The voltage-profile table preserves the modeled bus-level time-series evidence behind the selected scale; it is not the held-out meter data. The validation stage applies each field meter's supplied gain and offset before comparing modeled voltages against corrected held-out measurements at the validation PV scale. The validation RMSE is `{rmse}` per unit, which is reported as screening evidence about model agreement, not as a certification threshold or certified interconnection limit.
 
 The conclusion is limited to the mounted radial model, supplied candidate PV scale grid, single-phase equivalent impedance representation, measured load and PV interval, and the specified voltage and thermal limits. It does not prove performance under unmodeled protection behavior, voltage-regulator controls, phase imbalance, contingency switching, or future load shapes outside the supplied data.
 """
@@ -404,7 +453,7 @@ The conclusion is limited to the mounted radial model, supplied candidate PV sca
 
 def run(data_dir, output_dir):
     output_dir = Path(output_dir)
-    loads, pv, summary_rows, profile_rows, residual_rows, stress_rows, sensitivity_rows, answer = analyze(data_dir)
+    loads, pv, summary_rows, profile_rows, residual_rows, stress_rows, calibration_rows, sensitivity_rows, answer = analyze(data_dir)
     cleaned = loads[["time_index", "bus_id", "p_kw", "q_kvar", "quality_flag"]].to_dict(orient="records")
     for row in cleaned:
         row["p_kw"] = float(row["p_kw"])
@@ -413,6 +462,8 @@ def run(data_dir, output_dir):
     write_csv(output_dir / "hosting_summary.csv", SUMMARY_COLUMNS, summary_rows)
     stress_rows = sorted(stress_rows, key=lambda row: (row["scenario_id"], float(row["pv_scale"])))
     write_csv(output_dir / "stress_summary.csv", STRESS_COLUMNS, stress_rows)
+    calibration_rows = sorted(calibration_rows, key=lambda row: row["bus_id"])
+    write_csv(output_dir / "validation_calibration.csv", CALIBRATION_COLUMNS, calibration_rows)
     profile_rows = sorted(profile_rows, key=lambda row: (int(row["time_index"]), float(row["pv_scale"]), row["bus_id"]))
     residual_rows = sorted(residual_rows, key=lambda row: (int(row["time_index"]), row["bus_id"]))
     write_csv(output_dir / "voltage_profile.csv", PROFILE_COLUMNS, profile_rows)

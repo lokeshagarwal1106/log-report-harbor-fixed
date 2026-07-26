@@ -36,9 +36,9 @@
       "id": 5,
       "category": "Execution & Validation",
       "weight": 4,
-      "criterion": "Interprets validation residuals as screening evidence without overclaiming certification.",
-      "description": "The report must explain that the validation comparison between modeled and measured voltages is evidence about screening-model agreement, not a calibrated certification threshold or certified interconnection limit.",
-      "grader_inputs": ["report.md"]
+      "criterion": "Interprets calibration-aware validation residuals as screening evidence without overclaiming certification.",
+      "description": "The report must explain that supplied meter gain and offset values are applied before modeled-versus-measured residuals and RMSE are interpreted, and that this corrected comparison is screening-model agreement evidence rather than a certified interconnection limit.",
+      "grader_inputs": ["report.md", "validation_calibration.csv", "validation_residuals.csv"]
     },
     {
       "id": 6,
@@ -117,15 +117,15 @@
       "category": "Scientific Correctness",
       "weight": 2,
       "criterion": "Separates modeled feasibility voltage from held-out measured validation voltage.",
-      "description": "The report must not confuse held-out validation measurements with the modeled voltage-profile rows used to test candidate feasibility.",
-      "grader_inputs": ["report.md"]
+      "description": "The report must not confuse raw or calibration-corrected held-out validation measurements with the modeled voltage-profile rows used to test candidate feasibility.",
+      "grader_inputs": ["report.md", "validation_calibration.csv", "validation_residuals.csv"]
     },
     {
       "id": 16,
       "category": "Scientific Correctness",
       "weight": 3,
       "criterion": "Must NOT use held-out validation meters as inputs to the hosting-capacity decision.",
-      "description": "The report and code must not treat the held-out validation_voltage.csv measurements as part of the feasibility evidence that selects the hosting scale. Validation meters are used only to compute RMSE after the hosting decision is made. The measured-voltage values from validation_voltage.csv must not be passed to, used by, or influence the candidate feasibility calculation, hosting-scale selection, binding-constraint determination, or stress-scenario selection. They may only be used for post-decision residual and RMSE computation. If the report states or implies that measured field voltages determined whether a candidate was feasible, this criterion fails. The criterion passes when validation data is clearly separated from the hosting decision data flow regardless of when the file is loaded.",
+      "description": "The report and code must not treat raw validation_voltage.csv measurements, meter calibration values, or corrected validation voltages as feasibility evidence that selects the hosting scale. Those inputs may only support post-decision residual and RMSE computation. If the report states or implies that raw or corrected field voltages determined candidate feasibility, this criterion fails.",
       "grader_inputs": ["report.md", "code/pipeline.py"]
     }
   ]
