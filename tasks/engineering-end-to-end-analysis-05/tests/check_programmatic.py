@@ -206,7 +206,7 @@ def clean_timeseries(loads, pv, protocol=None):
     loads["p_kw"] = loads["p_kw"].clip(lower=0.0)
     loads["q_kvar"] = loads["q_kvar"].clip(lower=0.0)
     pv["p_kw_available"] = pv["p_kw_available"].clip(lower=0.0)
-    if loads[["p_kw", "q_kvar"]].isna().any().any() or pv[["p_kw_available"]].isna().any().any():
+    if not np.isfinite(loads[["p_kw", "q_kvar"]].to_numpy(dtype=float)).all() or not np.isfinite(pv[["p_kw_available"]].to_numpy(dtype=float)).all():
         raise ValueError("unresolved missing time-series value")
     return loads, pv
 
@@ -451,7 +451,7 @@ def reference_outputs(data_dir):
         "binding_scenario_id": binding_scenario_id,
         "critical_bus_id": selected["critical_bus_id"],
         "critical_line_id": selected["critical_line_id"],
-        "validation_rmse_pu": round(float(rmse), 10),
+        "validation_rmse_pu": float(rmse),
         "max_sensitivity_bus_id": max_sens_bus,
     }
     cleaned_rows = loads[CLEANED_COLUMNS].to_dict(orient="records")
@@ -968,7 +968,23 @@ def invalid_input_validation_ok(root, data_dir):
         for i in range(min(4, len(pv_bus_indices) - 2)):
             pv.loc[pv_bus_indices[i + 1], "p_kw_available"] = float("nan")
         pv.to_csv(bad_pv / "pv_measurements.csv", index=False)
-        return pipeline_fails(root, bad_pv)
+        if not pipeline_fails(root, bad_pv):
+            return False
+        # Test 11: infinite cleaned load measurement
+        inf_load = tmp / "inf_load"
+        shutil.copytree(data_dir, inf_load)
+        loads = pd.read_csv(inf_load / "load_measurements.csv")
+        loads.loc[0, "p_kw"] = float("inf")
+        loads.to_csv(inf_load / "load_measurements.csv", index=False)
+        if not pipeline_fails(root, inf_load):
+            return False
+        # Test 12: infinite cleaned PV measurement
+        inf_pv = tmp / "inf_pv"
+        shutil.copytree(data_dir, inf_pv)
+        pv = pd.read_csv(inf_pv / "pv_measurements.csv")
+        pv.loc[0, "p_kw_available"] = float("-inf")
+        pv.to_csv(inf_pv / "pv_measurements.csv", index=False)
+        return pipeline_fails(root, inf_pv)
 
 
 def all_checks_for_output(root, expected, include_reruns=True, include_sensitivity=True, data_dir=None):

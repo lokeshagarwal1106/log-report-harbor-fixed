@@ -172,7 +172,7 @@ def clean_timeseries(loads, pv, protocol=None):
     loads["p_kw"] = loads["p_kw"].clip(lower=0.0)
     loads["q_kvar"] = loads["q_kvar"].clip(lower=0.0)
     pv["p_kw_available"] = pv["p_kw_available"].clip(lower=0.0)
-    if loads[["p_kw", "q_kvar"]].isna().any().any() or pv[["p_kw_available"]].isna().any().any():
+    if not np.isfinite(loads[["p_kw", "q_kvar"]].to_numpy(dtype=float)).all() or not np.isfinite(pv[["p_kw_available"]].to_numpy(dtype=float)).all():
         raise ValueError("unresolved missing time-series value")
     return loads, pv
 
@@ -416,7 +416,7 @@ def analyze(data_dir):
         "binding_scenario_id": binding_scenario_id,
         "critical_bus_id": selected["critical_bus_id"],
         "critical_line_id": selected["critical_line_id"],
-        "validation_rmse_pu": round(float(rmse), 10),
+        "validation_rmse_pu": float(rmse),
         "max_sensitivity_bus_id": max_sens_bus,
     }
     return loads, pv, summary_rows, profile_rows, residual_rows, stress_rows, calibration_rows, sensitivity_rows, answer
@@ -438,7 +438,7 @@ def write_report(path, answer, summary_rows, residual_rows):
     rmse = answer["validation_rmse_pu"]
     report = f"""# Electrical feeder hosting-capacity analysis
 
-This analysis estimates distributed-PV hosting capacity for a radial medium-voltage feeder using the mounted semi-raw engineering measurements. The data were cleaned before analysis: short interior load and PV gaps were interpolated by bus, unresolved PV edge gaps were set to zero available generation, negative load glitches were clipped to zero, and unresolved load gaps were rejected before power-flow interpretation. The network was then solved as a radial AC approximation using complex load flow with line impedances converted from ohms to per unit on the supplied base MVA and 12.47 kV line-to-line base. Line length scales each branch impedance, and ampacity converts branch-current magnitude into the thermal loading fraction.
+This analysis estimates distributed-PV hosting capacity for a radial medium-voltage feeder using the mounted semi-raw engineering measurements. The data were cleaned before analysis: short interior load and PV gaps were interpolated by bus, unresolved PV edge gaps were set to zero available generation, negative load glitches were clipped to zero, and unresolved load gaps were rejected before power-flow interpretation. The network was then solved as a radial AC approximation using complex load flow with line impedances converted from ohms to per unit on the supplied base MVA and 12.47 kV line-to-line base. In a radial feeder, voltage drop or rise accumulates through branch impedance with electrical distance from the substation, so downstream buses can experience larger voltage deviations under distributed generation. Line length scales each branch impedance, and ampacity converts branch-current magnitude into the thermal loading fraction; exceeding the thermal limit indicates conductor-overheating or protection-tripping risk and therefore constrains PV hosting.
 
 The selected hosting capacity is PV scale `{answer['hosting_capacity_scale']}`. At that scale the limiting monitored bus `{answer['critical_bus_id']}` is the selected-scale maximum voltage-stress location, and the limiting line `{answer['critical_line_id']}` is the selected-scale maximum loading location. The next infeasible candidate is `{first_bad['pv_scale'] if first_bad else 'none'}`, so the binding constraint is `{answer['binding_constraint']}`. Because the binding condition is high voltage, the planning implication is voltage-rise mitigation or voltage-control review before treating line ampacity as the first upgrade target. This decision is based on all candidate-scale time steps satisfying the voltage range and thermal loading limits, not on a single snapshot.
 

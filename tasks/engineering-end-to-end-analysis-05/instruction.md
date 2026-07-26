@@ -21,7 +21,7 @@ Apply the cleaning rules from `analysis_protocol.json`:
 
 ### 2. Power-flow solution
 
-Solve the radial AC power flow using a backward-forward sweep for each candidate PV scale and every time step. The substation bus is the voltage reference at the protocol `slack_voltage_pu`. Iterate the backward-forward sweep until the maximum voltage-magnitude change between iterations is within the protocol `power_flow_tolerance`. A candidate PV scale is feasible only if every modeled non-slack bus voltage is within `[voltage_min_pu, voltage_max_pu]` and every line loading fraction is at most `thermal_limit_fraction` for every time step.
+Solve the radial AC power flow using a backward-forward sweep for each candidate PV scale and every time step. Use the 12.47 kV line-to-line voltage base and treat protocol `base_mva` as a three-phase apparent-power base: `Z_base = V_LL^2 / S_3ph` and `I_base = S_3ph / (sqrt(3) * V_LL)`, with consistent SI units for the current-base calculation. The substation bus is the voltage reference at the protocol `slack_voltage_pu`. Iterate the backward-forward sweep until the maximum voltage-magnitude change between iterations is within the protocol `power_flow_tolerance`. A candidate PV scale is feasible only if every modeled non-slack bus voltage is within `[voltage_min_pu, voltage_max_pu]` and every line loading fraction is at most `thermal_limit_fraction` for every time step.
 
 ### 3. Hosting-capacity selection
 
