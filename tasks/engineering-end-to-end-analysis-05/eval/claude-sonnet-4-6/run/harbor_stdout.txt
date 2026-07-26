@@ -1,8 +1,8 @@
 Tip: There are many benchmarks available in Harbor's registry.
 Run `harbor datasets list` to see all available datasets.
 
-Building Docker image harbor-prebuilt:harbor-docker-egress-control-sidecar--b1e6760734a9e6f6 from /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar using /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar/Dockerfile at 2026-07-26 17:52:02.995033+00:00
-Skipping image OS validation for hb__fb26dd3db0fde682432ac8544694cdb3: docker inspect returned 1
+Building Docker image harbor-prebuilt:harbor-docker-egress-control-sidecar--b1e6760734a9e6f6 from /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar using /opt/hostedtoolcache/Python/3.12.13/x64/lib/python3.12/site-packages/harbor/environments/docker/harbor-docker-egress-control-sidecar/Dockerfile at 2026-07-26 21:12:09.194071+00:00
+Skipping image OS validation for hb__6a1d4ff69e9c8b2096a704182bf5e94e: docker inspect returned 1
 Running command: if command -v apk &> /dev/null; then  apk add --no-cache curl bash nodejs npm procps; elif command -v apt-get &> /dev/null; then  apt-get update && apt-get install -y curl procps; elif command -v yum &> /dev/null; then  yum install -y curl procps-ng; else  echo "Warning: No known package manager found, assuming curl is available" >&2; fi
 Command outputs captured
 Running command: set -euo pipefail; if command -v apk &> /dev/null; then  npm install -g @anthropic-ai/claude-code; else  curl -fsSL https://downloads.claude.ai/claude-code-releases/bootstrap.sh | bash -s --; fi && echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && export PATH="$HOME/.local/bin:$PATH" && claude --version
@@ -32,7 +32,7 @@ Apply the cleaning rules from `analysis_protocol.json`:
 
 ### 2. Power-flow solution
 
-Solve the radial AC power flow using a backward-forward sweep for each candidate PV scale and every time step. The substation bus is the voltage reference at the protocol `slack_voltage_pu`. Iterate the backward-forward sweep until the maximum voltage-magnitude change between iterations is within the protocol `power_flow_tolerance`. A candidate PV scale is feasible only if every modeled non-slack bus voltage is within `[voltage_min_pu, voltage_max_pu]` and every line loading fraction is at most `thermal_limit_fraction` for every time step.
+Solve the radial AC power flow using a backward-forward sweep for each candidate PV scale and every time step. Use the 12.47 kV line-to-line voltage base and treat protocol `base_mva` as a three-phase apparent-power base: `Z_base = V_LL^2 / S_3ph` and `I_base = S_3ph / (sqrt(3) * V_LL)`, with consistent SI units for the current-base calculation. The substation bus is the voltage reference at the protocol `slack_voltage_pu`. Iterate the backward-forward sweep until the maximum voltage-magnitude change between iterations is within the protocol `power_flow_tolerance`. A candidate PV scale is feasible only if every modeled non-slack bus voltage is within `[voltage_min_pu, voltage_max_pu]` and every line loading fraction is at most `thermal_limit_fraction` for every time step.
 
 ### 3. Hosting-capacity selection
 
@@ -64,7 +64,7 @@ At the hosting-capacity scale'"'"'s peak-voltage time step (the time step produc
 
 ### 6. Model validation
 
-Compare modeled voltages at the protocol `validation_pv_scale` against the held-out `validation_voltage.csv` measurements. Compute `residual_pu = modeled_voltage_pu - measured_voltage_pu` for each validation row. Report RMSE over all validation rows.
+Correct each held-out `validation_voltage.csv` measurement with the matching row in `meter_calibration.csv` as `corrected_voltage_pu = (voltage_pu - voltage_offset_pu) / voltage_gain`. Compare modeled voltages at the protocol `validation_pv_scale` against these corrected measurements. Compute `residual_pu = modeled_voltage_pu - corrected_voltage_pu` for each validation row and report RMSE over all validation rows. Calibration is part of post-decision validation only; neither raw nor corrected validation voltages may influence candidate feasibility or hosting selection.
 
 ### 7. Input validation
 
@@ -83,7 +83,8 @@ Write exactly these artifacts under `/home/agent/results/`:
 - `hosting_summary.csv`: columns `pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. Exactly one row for every candidate PV scale in the protocol grid.
 - `stress_summary.csv`: columns `scenario_id,pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. One row for every combination of protocol stress scenario and candidate PV scale.
 - `voltage_profile.csv`: columns `time_index,pv_scale,bus_id,voltage_pu`. One row for every candidate PV scale, every time step, and every non-slack bus.
-- `validation_residuals.csv`: columns `time_index,bus_id,measured_voltage_pu,modeled_voltage_pu,residual_pu`. One row for every held-out validation measurement row.
+- `validation_calibration.csv`: columns `bus_id,voltage_gain,voltage_offset_pu,raw_mean_voltage_pu,corrected_mean_voltage_pu,mean_correction_pu`. Exactly one row for every validation meter. For each meter, compute `raw_mean_voltage_pu` as the arithmetic mean of its raw validation rows, compute `corrected_mean_voltage_pu` as the arithmetic mean after applying `(voltage_pu - voltage_offset_pu) / voltage_gain` to every row, and set `mean_correction_pu = corrected_mean_voltage_pu - raw_mean_voltage_pu`.
+- `validation_residuals.csv`: columns `time_index,bus_id,raw_measured_voltage_pu,corrected_measured_voltage_pu,modeled_voltage_pu,residual_pu`. One row for every held-out validation measurement row.
 - `sensitivity.csv`: columns `bus_id,dv_dp_pu_per_kw`. Exactly one row for every non-slack bus (exclude substation), sorted by `bus_id`.
 - `answer.json`: strict JSON object containing exactly these eight keys and no others:
   - `hosting_capacity_scale`: numeric selected PV scale.
@@ -94,35 +95,35 @@ Write exactly these artifacts under `/home/agent/results/`:
   - `critical_line_id`: string line ID with highest loading at selected scale.
   - `validation_rmse_pu`: numeric RMSE in per unit.
   - `max_sensitivity_bus_id`: string bus ID with largest absolute sensitivity.
-- `report.md`: engineering report explaining data cleaning, power-flow method, nominal hosting decision (including the planning implication of the binding constraint — e.g., voltage-rise mitigation for `voltage_high`, thermal-capacity upgrade for `thermal`), robust stress-scenario decision, validation result, how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence, and limitations.
+- `report.md`: engineering report explaining data cleaning; the power-flow method; how radial branch impedance and electrical distance affect downstream voltage deviations; line loading relative to ampacity and the overheating/protection significance of exceeding the thermal limit; why time-varying load and PV require screening every analyzed time step; the nominal hosting decision and planning implication of its binding constraint; why the critical bus and critical line are the voltage and thermal planning-focus locations; the robust stress-scenario decision; the calibration-aware validation result as post-decision screening evidence rather than certification of an interconnection limit; how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence; and limitations.
 
 ## Sorting and formatting
 
-Sort `hosting_summary.csv` by increasing `pv_scale`. Sort `stress_summary.csv` by `scenario_id` then `pv_scale`. Sort `voltage_profile.csv` by `time_index`, `pv_scale`, `bus_id`. Sort `validation_residuals.csv` by `time_index`, `bus_id`. Sort `sensitivity.csv` by `bus_id`. Use lowercase `true`/`false` in feasible columns. Retain at least twelve significant digits. Programmatic evaluation compares categorical fields with exact string matching, scales with protocol-candidate matching, and numeric tables at `rtol=5e-8`, `atol=5e-10`.
+Sort `hosting_summary.csv` by increasing `pv_scale`. Sort `stress_summary.csv` by `scenario_id` then `pv_scale`. Sort `validation_calibration.csv` by `bus_id`. Sort `voltage_profile.csv` by `time_index`, `pv_scale`, `bus_id`. Sort `validation_residuals.csv` by `time_index`, `bus_id`. Sort `sensitivity.csv` by `bus_id`. Use lowercase `true`/`false` in feasible columns. Retain at least twelve significant digits. Programmatic evaluation compares categorical fields with exact string matching, scales with protocol-candidate matching, and numeric tables at `rtol=5e-8`, `atol=5e-10`.
 
 The workflow must complete on one CPU with 2 GB RAM in 180 seconds.
 ' 2>&1 </dev/null | tee /logs/agent/claude-code.txt
 Command outputs captured
-Wrote Claude Code trajectory to jobs/2026-07-26__17-52-00/eval_baseline_stage_kuUq81__ajH2iXC/agent/trajectory.json
+Wrote Claude Code trajectory to jobs/2026-07-26__21-12-08/eval_baseline_stage_SVc4aO__rwEqapV/agent/trajectory.json
 Collecting main service artifacts
 The verifier.env contains an API key (often the case for LLM-based verifiers). You will incur costs associated with the API calls.
-  1/1 Mean: 0.848 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 0:26:13 0:00:00
+  1/1 Mean: 0.963 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 0:17:34 0:00:00
 adhoc • claude-code • claude-sonnet-4-6
 ┏━━━━━━━━┳━━━━━━━━━━━━┳━━━━━━━┓
 ┃ Trials ┃ Exceptions ┃  Mean ┃
 ┡━━━━━━━━╇━━━━━━━━━━━━╇━━━━━━━┩
-│      1 │          0 │ 0.848 │
+│      1 │          0 │ 0.963 │
 └────────┴────────────┴───────┘
 
 ┏━━━━━━━━┳━━━━━━━┓
 ┃ Reward ┃ Count ┃
 ┡━━━━━━━━╇━━━━━━━┩
-│ 0.8484 │     1 │
+│ 0.9625 │     1 │
 └────────┴───────┘
 
 Job Info
-Total runtime: 26m 13s
-Results written to jobs/2026-07-26__17-52-00/result.json
+Total runtime: 17m 34s
+Results written to jobs/2026-07-26__21-12-08/result.json
 Inspect results by running `harbor view jobs`
-Share results by running `harbor upload jobs/2026-07-26__17-52-00`
+Share results by running `harbor upload jobs/2026-07-26__21-12-08`
 

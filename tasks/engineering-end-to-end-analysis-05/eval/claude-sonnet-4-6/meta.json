@@ -3,16 +3,16 @@
   "model": "claude-sonnet-4-6",
   "agent": "claude-code",
   "harbor_version": "0.18.0",
-  "timestamp_utc": "2026-07-26T18:18:16Z",
+  "timestamp_utc": "2026-07-26T21:29:44Z",
   "exit_code": 0,
-  "final_reward": 0.8484,
-  "task_fingerprint": "4d625b342e77eccb7445be4ecfe076a79a0ded3125e21632ff4cded29235a38f",
+  "final_reward": 0.9625,
+  "task_fingerprint": "b4406c50a340a678e41b39c59034cd7bed1eb04d37236b5cf7271091b0795bc6",
   "found": {
-    "reward_details": "2026-07-26__17-52-00/eval_baseline_stage_kuUq81__ajH2iXC/verifier/reward_details.json",
-    "reward_txt": "2026-07-26__17-52-00/eval_baseline_stage_kuUq81__ajH2iXC/verifier/reward.txt",
-    "trajectory": "2026-07-26__17-52-00/eval_baseline_stage_kuUq81__ajH2iXC/agent/trajectory.json",
-    "agent_log": "2026-07-26__17-52-00/eval_baseline_stage_kuUq81__ajH2iXC/agent/claude-code.txt",
+    "reward_details": "2026-07-26__21-12-08/eval_baseline_stage_SVc4aO__rwEqapV/verifier/reward_details.json",
+    "reward_txt": "2026-07-26__21-12-08/eval_baseline_stage_SVc4aO__rwEqapV/verifier/reward.txt",
+    "trajectory": "2026-07-26__21-12-08/eval_baseline_stage_SVc4aO__rwEqapV/agent/trajectory.json",
+    "agent_log": "2026-07-26__21-12-08/eval_baseline_stage_SVc4aO__rwEqapV/agent/claude-code.txt",
     "harbor_stdout": "/tmp/harbor_baseline_engineering-end-to-end-analysis-05__claude-sonnet-4-6.log",
-    "results_src": "2026-07-26__17-52-00/eval_baseline_stage_kuUq81__ajH2iXC/artifacts/home/agent/results"
+    "results_src": "2026-07-26__21-12-08/eval_baseline_stage_SVc4aO__rwEqapV/artifacts/home/agent/results"
   }
 }

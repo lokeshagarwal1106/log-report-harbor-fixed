@@ -1,22 +1,23 @@
 {
-  "final_reward": 0.8484,
+  "final_reward": 0.9625,
   "setup_errors": [],
   "components": {
     "programmatic": {
       "weight": 0.5,
-      "score": 0.99
+      "score": 0.9766
     },
     "llm_judge": {
       "weight": 0.5,
-      "score": 0.7069
+      "score": 0.9483
     }
   },
   "programmatic_details": {
-    "awarded_weight": 198.0,
+    "awarded_weight": 167.0,
     "checks": {
       "ampacity_mutated_rerun": true,
       "answer": true,
       "base_mva_mutated_rerun": true,
+      "calibration_mutated_rerun": true,
       "canonical_rerun": true,
       "cleaning_evidence": true,
       "combined_mutation_rerun": true,
@@ -32,11 +33,12 @@
       "stress_summary": true,
       "stricter_voltage_protocol": true,
       "topology_mutated_rerun": true,
+      "validation_calibration": true,
       "validation_residuals": true,
       "voltage_profile": true
     },
-    "score": 0.99,
-    "total_weight": 200.0
+    "score": 0.9766,
+    "total_weight": 171.0
   },
   "llm_judge_details": {
     "artifact_preflight": {
@@ -46,8 +48,8 @@
     "max_score": 58.0,
     "mode": "anthropic_per_criterion",
     "rubric_items": 16,
-    "score": 0.7069,
-    "score_fraction": 0.7069,
+    "score": 0.9483,
+    "score_fraction": 0.9483,
     "scores": {
       "1": {
         "pass": true,
@@ -90,13 +92,13 @@
         "weight": 3.0
       },
       "2": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "3": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "4": {
@@ -105,8 +107,8 @@
         "weight": 5.0
       },
       "5": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 4.0
       },
       "6": {
@@ -131,10 +133,10 @@
       }
     },
     "stop_reason": "end_turn",
-    "total_score": 41.0,
+    "total_score": 55.0,
     "verdicts_returned": 16,
     "warnings": [
-      "voltage_profile.csv: truncated at 285333 chars (672761 total)"
+      "voltage_profile.csv: truncated at 256800 chars (721285 total)"
     ]
   }
 }
