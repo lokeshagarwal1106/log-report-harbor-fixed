@@ -1,35 +1,42 @@
 {
-  "final_reward": 0.4708,
+  "final_reward": 0.681,
   "setup_errors": [],
   "components": {
     "programmatic": {
       "weight": 0.5,
-      "score": 0.7692
+      "score": 1.0
     },
     "llm_judge": {
       "weight": 0.5,
-      "score": 0.1724
+      "score": 0.3621
     }
   },
   "programmatic_details": {
-    "awarded_weight": 80.0,
+    "awarded_weight": 200.0,
     "checks": {
-      "ampacity_mutated_rerun": false,
+      "ampacity_mutated_rerun": true,
       "answer": true,
+      "base_mva_mutated_rerun": true,
       "canonical_rerun": true,
       "cleaning_evidence": true,
+      "combined_mutation_rerun": true,
       "hosting_summary": true,
-      "invalid_input_validation": false,
-      "load_mutated_rerun": false,
+      "impedance_mutated_rerun": true,
+      "invalid_input_validation": true,
+      "load_mutated_rerun": true,
       "pv_mutated_rerun": true,
+      "scale_grid_mutated_rerun": true,
       "sensitivity_matrix": true,
+      "slack_voltage_mutated_rerun": true,
+      "stress_scenario_mutated_rerun": true,
       "stress_summary": true,
       "stricter_voltage_protocol": true,
+      "topology_mutated_rerun": true,
       "validation_residuals": true,
       "voltage_profile": true
     },
-    "score": 0.7692,
-    "total_weight": 104.0
+    "score": 1.0,
+    "total_weight": 200.0
   },
   "llm_judge_details": {
     "artifact_preflight": {
@@ -39,12 +46,12 @@
     "max_score": 58.0,
     "mode": "anthropic_per_criterion",
     "rubric_items": 16,
-    "score": 0.1724,
-    "score_fraction": 0.1724,
+    "score": 0.3621,
+    "score_fraction": 0.3621,
     "scores": {
       "1": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 5.0
       },
       "10": {
@@ -53,13 +60,13 @@
         "weight": 3.0
       },
       "11": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       },
       "12": {
-        "pass": false,
-        "verdict": "FAIL",
+        "pass": true,
+        "verdict": "PASS",
         "weight": 3.0
       },
       "13": {
@@ -124,7 +131,7 @@
       }
     },
     "stop_reason": "end_turn",
-    "total_score": 10.0,
+    "total_score": 21.0,
     "verdicts_returned": 16,
     "warnings": [
       "voltage_profile.csv: truncated at 285333 chars (721309 total)"

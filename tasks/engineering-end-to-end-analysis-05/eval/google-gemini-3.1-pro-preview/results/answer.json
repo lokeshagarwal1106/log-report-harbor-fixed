@@ -5,6 +5,6 @@
   "binding_scenario_id": "cool_clear_high_voltage",
   "critical_bus_id": "bus_08",
   "critical_line_id": "line_01",
-  "validation_rmse_pu": 0.00938020396330529,
+  "validation_rmse_pu": 0.009380203963305286,
   "max_sensitivity_bus_id": "bus_10"
 }

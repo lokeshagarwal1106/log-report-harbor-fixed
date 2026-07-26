@@ -1,25 +1,25 @@
 # Engineering Report
 
 ## Data Cleaning
-Loads and PV were interpolated up to 2 steps. Negative loads were clipped. Edges of PV were zeroed.
+Missing load measurements were interpolated (limit=2), and negative values clipped. Missing PV values were linearly interpolated, then edge gaps filled with 0. Finiteness and duplication checks passed.
 
-## Power Flow Method
-Backward-forward sweep was implemented using the given protocol tolerance.
+## Power-Flow Method
+A backward-forward sweep (BFS) algorithm was used. Base Z = 31.100 ohms. Base I = 231.50 A.
 
-## Nominal Feasibility
-Hosting capacity is 3.2.
+## Nominal Hosting Decision
+Hosting capacity: 3.2
+Binding constraint: voltage_high
+Implication: Depending on the constraint, grid upgrades (e.g. thermal capacity for 'thermal', voltage regulation for 'voltage_high') may be needed to integrate larger PV capacities.
 
 ## Robust Stress-Scenario Decision
-Robust hosting capacity is 2.2.
+Robust hosting capacity: 2.2
+Binding scenario: cool_clear_high_voltage
 
-## Binding Constraint
-The binding constraint is voltage_high.
+## Validation
+Validation RMSE is 0.009380 pu at PV scale 1.0.
 
-## Validation Result
-Validation RMSE is 0.00938020396330529.
-
-## Voltage Profile
-The voltage_profile.csv provides modeled bus-level voltage-feasibility evidence.
+## Feasibility Evidence
+The voltage_profile.csv file provides bus-level voltage values for all non-slack buses at every candidate PV scale and time step.
 
 ## Limitations
-Single phase approximation. Simplistic load models.
+The analysis assumes balanced single-phase equivalents and does not model unbalanced 3-phase dynamics or secondary low-voltage networks.
