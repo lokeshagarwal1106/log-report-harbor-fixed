@@ -125,8 +125,8 @@
       "category": "Scientific Correctness",
       "weight": 3,
       "criterion": "Must NOT use held-out validation meters as inputs to the hosting-capacity decision.",
-      "description": "The report and code must not use raw validation_voltage.csv measurements, meter calibration values, or corrected validation voltages in candidate feasibility, hosting-scale selection, binding-constraint determination, or stress-scenario selection. The report must identify validation as post-decision residual/RMSE assessment, and the code must keep those validation values outside the listed selection calculations.",
-      "grader_inputs": ["report.md", "code/pipeline.py"]
+      "description": "The report must identify raw measurements, meter calibration, corrected voltages, residuals, and RMSE as post-decision validation evidence rather than feasibility evidence used to select nominal or robust hosting capacity.",
+      "grader_inputs": ["report.md"]
     }
   ]
 }

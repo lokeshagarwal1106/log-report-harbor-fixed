@@ -982,7 +982,7 @@ def invalid_input_validation_ok(root, data_dir):
         inf_pv = tmp / "inf_pv"
         shutil.copytree(data_dir, inf_pv)
         pv = pd.read_csv(inf_pv / "pv_measurements.csv")
-        pv.loc[0, "p_kw_available"] = float("-inf")
+        pv.loc[0, "p_kw_available"] = float("inf")
         pv.to_csv(inf_pv / "pv_measurements.csv", index=False)
         return pipeline_fails(root, inf_pv)
 
