@@ -21,8 +21,7 @@ files = [
   { name = "pv_measurements.csv", size_mb = 0.02, format = "csv", description = "Semi-raw available-PV time series with quality flags." },
   { name = "validation_voltage.csv", size_mb = 0.01, format = "csv", description = "Held-out field-meter voltage measurements used for model validation." },
   { name = "analysis_protocol.json", size_mb = 0.01, format = "json", description = "Voltage limits, thermal limits, base values, candidate PV scales, cleaning rules, stress scenarios, and validation rule." },
-  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the electrical power-system analysis project." },
-  { name = "README.md", size_mb = 0.01, format = "text", description = "Data provenance documentation describing the fixture origin and stress scenario design." }
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the electrical power-system analysis project." }
 ]
 
 [expected_output]
