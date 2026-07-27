@@ -1,5 +1,6 @@
 {
   "base_mva": 5.0,
+  "time_step_hours": 0.5,
   "slack_voltage_pu": 1.025,
   "voltage_min_pu": 0.95,
   "voltage_max_pu": 1.05,

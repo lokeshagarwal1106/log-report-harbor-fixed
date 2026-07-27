@@ -29,7 +29,7 @@ files = [
 description = "A complete feeder-hosting analysis pipeline, nominal and robust hosting-capacity decisions, intermediate engineering evidence tables, and a validation-focused report."
 
 [expected_output.schema]
-answer_json_keys = ["hosting_capacity_scale", "robust_hosting_capacity_scale", "binding_constraint", "binding_scenario_id", "critical_bus_id", "critical_line_id", "validation_rmse_pu", "max_sensitivity_bus_id"]
+answer_json_keys = ["hosting_capacity_scale", "robust_hosting_capacity_scale", "binding_constraint", "binding_scenario_id", "critical_bus_id", "critical_line_id", "validation_rmse_pu", "max_sensitivity_bus_id", "minimum_loss_scale", "reverse_power_onset_scale"]
 code_files = ["code/pipeline.py"]
 figures = []
 artifact_files = ["cleaned_load.csv", "hosting_summary.csv", "stress_summary.csv", "voltage_profile.csv", "validation_calibration.csv", "validation_residuals.csv", "sensitivity.csv"]

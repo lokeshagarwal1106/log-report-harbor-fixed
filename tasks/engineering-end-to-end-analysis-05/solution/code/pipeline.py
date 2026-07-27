@@ -19,6 +19,8 @@ ANSWER_KEYS = [
     "critical_bus_id",
     "critical_line_id",
     "validation_rmse_pu",
+    "minimum_loss_scale",
+    "reverse_power_onset_scale",
 ]
 
 SUMMARY_COLUMNS = [
@@ -26,6 +28,8 @@ SUMMARY_COLUMNS = [
     "max_voltage_pu",
     "min_voltage_pu",
     "max_line_loading_fraction",
+    "total_loss_kwh",
+    "max_reverse_power_kw",
     "voltage_violation_count",
     "thermal_violation_count",
     "critical_bus_id",
@@ -64,6 +68,8 @@ STRESS_COLUMNS = [
     "max_voltage_pu",
     "min_voltage_pu",
     "max_line_loading_fraction",
+    "total_loss_kwh",
+    "max_reverse_power_kw",
     "voltage_violation_count",
     "thermal_violation_count",
     "critical_bus_id",
@@ -204,11 +210,13 @@ def solve_power_flow(lines_df, net_power_kw, protocol, ampacity_multiplier=1.0):
     z = {}
     ampacity = {}
     line_ids = {}
+    resistance_pu = {}
     for row in lines:
         value = complex(float(row["r_ohm_per_km"]), float(row["x_ohm_per_km"])) * float(row["length_km"]) / z_base
         z[(row["from_bus"], row["to_bus"])] = value
         ampacity[(row["from_bus"], row["to_bus"])] = float(row["ampacity_a"])
         line_ids[(row["from_bus"], row["to_bus"])] = row["line_id"]
+        resistance_pu[(row["from_bus"], row["to_bus"])] = float(row["r_ohm_per_km"]) * float(row["length_km"]) / z_base
     voltages = {"substation": complex(float(protocol["slack_voltage_pu"]), 0.0)}
     for bus in order:
         voltages[bus] = complex(float(protocol["slack_voltage_pu"]), 0.0)
@@ -233,9 +241,15 @@ def solve_power_flow(lines_df, net_power_kw, protocol, ampacity_multiplier=1.0):
         if max(abs(abs(voltages[bus]) - abs(old[bus])) for bus in voltages) <= float(protocol["power_flow_tolerance"]):
             break
     line_loading = {}
+    line_loss_kw = {}
+    reverse_power_kw = {}
     for edge, current in branch_current.items():
-        line_loading[line_ids[edge]] = abs(current) * base_current / (ampacity[edge] * ampacity_multiplier)
-    return {bus: abs(value) for bus, value in voltages.items()}, line_loading
+        line_id = line_ids[edge]
+        line_loading[line_id] = abs(current) * base_current / (ampacity[edge] * ampacity_multiplier)
+        line_loss_kw[line_id] = abs(current) ** 2 * resistance_pu[edge] * base_mva * 1000.0
+        sending_power_kw = voltages[edge[0]] * np.conj(current) * base_mva * 1000.0
+        reverse_power_kw[line_id] = max(0.0, -float(sending_power_kw.real))
+    return {bus: abs(value) for bus, value in voltages.items()}, line_loading, line_loss_kw, reverse_power_kw
 
 
 def summarize_case(buses, lines, loads, pv, protocol, load_multiplier=1.0, pv_multiplier=1.0, ampacity_multiplier=1.0, capture_profile=True):
@@ -247,14 +261,18 @@ def summarize_case(buses, lines, loads, pv, protocol, load_multiplier=1.0, pv_mu
         max_v = -1.0
         min_v = 999.0
         max_loading = -1.0
+        total_loss_kwh = 0.0
+        max_reverse_power_kw = 0.0
         voltage_violations = 0
         thermal_violations = 0
         critical_bus = ""
         critical_line = ""
         for time_index, by_bus in net.items():
-            voltages, line_loading = solve_power_flow(lines, by_bus, protocol, ampacity_multiplier=ampacity_multiplier)
-            if not all(np.isfinite(value) for value in voltages.values()) or not all(np.isfinite(value) for value in line_loading.values()):
+            voltages, line_loading, line_losses, reverse_power = solve_power_flow(lines, by_bus, protocol, ampacity_multiplier=ampacity_multiplier)
+            if not all(np.isfinite(value) for value in list(voltages.values()) + list(line_loading.values()) + list(line_losses.values()) + list(reverse_power.values())):
                 raise ValueError("non-finite power-flow result")
+            total_loss_kwh += sum(line_losses.values()) * float(protocol["time_step_hours"])
+            max_reverse_power_kw = max(max_reverse_power_kw, max(reverse_power.values()))
             for bus_id in bus_ids:
                 v = float(voltages[bus_id])
                 if capture_profile:
@@ -277,6 +295,8 @@ def summarize_case(buses, lines, loads, pv, protocol, load_multiplier=1.0, pv_mu
             "max_voltage_pu": max_v,
             "min_voltage_pu": min_v,
             "max_line_loading_fraction": max_loading,
+            "total_loss_kwh": total_loss_kwh,
+            "max_reverse_power_kw": max_reverse_power_kw,
             "voltage_violation_count": voltage_violations,
             "thermal_violation_count": thermal_violations,
             "critical_bus_id": critical_bus,
@@ -386,29 +406,32 @@ def analyze(data_dir):
     peak_time = None
     peak_v = -1.0
     for time_index, by_bus in hosting_net.items():
-        voltages, _ = solve_power_flow(lines, by_bus, protocol)
+        voltages = solve_power_flow(lines, by_bus, protocol)[0]
         for bid in bus_ids:
             if float(voltages[bid]) > peak_v:
                 peak_v = float(voltages[bid])
                 peak_time = time_index
     base_power = hosting_net[peak_time]
-    base_voltages, _ = solve_power_flow(lines, base_power, protocol)
+    base_voltages = solve_power_flow(lines, base_power, protocol)[0]
     delta_p = float(protocol.get("sensitivity_delta_kw", 0.001))  # read from protocol
     sensitivity_rows = []
     for bus_id in bus_ids:
         # Forward perturbation: inject delta_p more generation
         perturbed_fwd = dict(base_power)
         perturbed_fwd[bus_id] = perturbed_fwd[bus_id] - complex(delta_p, 0.0)
-        fwd_voltages, _ = solve_power_flow(lines, perturbed_fwd, protocol)
+        fwd_voltages = solve_power_flow(lines, perturbed_fwd, protocol)[0]
         # Backward perturbation: inject delta_p less generation
         perturbed_bwd = dict(base_power)
         perturbed_bwd[bus_id] = perturbed_bwd[bus_id] + complex(delta_p, 0.0)
-        bwd_voltages, _ = solve_power_flow(lines, perturbed_bwd, protocol)
+        bwd_voltages = solve_power_flow(lines, perturbed_bwd, protocol)[0]
         # Central difference
         dv_dp = (float(fwd_voltages[bus_id]) - float(bwd_voltages[bus_id])) / (2.0 * delta_p)
         sensitivity_rows.append({"bus_id": bus_id, "dv_dp_pu_per_kw": dv_dp})
     max_sens_bus = max(sensitivity_rows, key=lambda r: abs(r["dv_dp_pu_per_kw"]))["bus_id"]
     sensitivity_rows = sorted(sensitivity_rows, key=lambda r: r["bus_id"])
+    minimum_loss_scale = min(summary_rows, key=lambda row: (row["total_loss_kwh"], row["pv_scale"]))["pv_scale"]
+    reverse_rows = [row for row in summary_rows if row["max_reverse_power_kw"] > 1e-9]
+    reverse_power_onset_scale = min(reverse_rows, key=lambda row: row["pv_scale"])["pv_scale"]
     answer = {
         "hosting_capacity_scale": round(float(selected["pv_scale"]), 10),
         "robust_hosting_capacity_scale": round(float(robust_scale), 10),
@@ -418,6 +441,8 @@ def analyze(data_dir):
         "critical_line_id": selected["critical_line_id"],
         "validation_rmse_pu": float(rmse),
         "max_sensitivity_bus_id": max_sens_bus,
+        "minimum_loss_scale": float(minimum_loss_scale),
+        "reverse_power_onset_scale": float(reverse_power_onset_scale),
     }
     return loads, pv, summary_rows, profile_rows, residual_rows, stress_rows, calibration_rows, sensitivity_rows, answer
 
@@ -441,6 +466,8 @@ def write_report(path, answer, summary_rows, residual_rows):
 This analysis estimates distributed-PV hosting capacity for a radial medium-voltage feeder using the mounted semi-raw engineering measurements. The data were cleaned before analysis: short interior load and PV gaps were interpolated by bus, unresolved PV edge gaps were set to zero available generation, negative load glitches were clipped to zero, and unresolved load gaps were rejected before power-flow interpretation. The network was then solved as a radial AC approximation using complex load flow with line impedances converted from ohms to per unit on the supplied base MVA and 12.47 kV line-to-line base. In a radial feeder, voltage drop or rise accumulates through branch impedance with electrical distance from the substation, so downstream buses can experience larger voltage deviations under distributed generation. Line length scales each branch impedance, and ampacity converts branch-current magnitude into the thermal loading fraction; exceeding the thermal limit indicates conductor-overheating or protection-tripping risk and therefore constrains PV hosting.
 
 The selected hosting capacity is PV scale `{answer['hosting_capacity_scale']}`. At that scale the limiting monitored bus `{answer['critical_bus_id']}` is the selected-scale maximum voltage-stress location, and the limiting line `{answer['critical_line_id']}` is the selected-scale maximum loading location. The next infeasible candidate is `{first_bad['pv_scale'] if first_bad else 'none'}`, so the binding constraint is `{answer['binding_constraint']}`. Because the binding condition is high voltage, the planning implication is voltage-rise mitigation or voltage-control review before treating line ampacity as the first upgrade target. This decision is based on all candidate-scale time steps satisfying the voltage range and thermal loading limits, not on a single snapshot.
+
+The nominal loss-minimizing candidate is PV scale `{answer['minimum_loss_scale']}`, which is an efficiency result rather than the voltage/thermal hosting limit. Reverse real-power flow first appears at PV scale `{answer['reverse_power_onset_scale']}`. That onset marks export toward the substation and can motivate protection-directionality, regulator-control, and operating-practice review even before a voltage or thermal feasibility limit is reached.
 
 The robust hosting capacity across the protocol stress scenarios is PV scale `{answer['robust_hosting_capacity_scale']}`. The first adverse scenario that limits the next larger robust candidate is `{answer['binding_scenario_id']}`. That stress result applies the scenario load multiplier, PV multiplier, slack-voltage offset, and ampacity multiplier before repeating the same full time-series feasibility calculation.
 

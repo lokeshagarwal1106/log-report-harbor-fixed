@@ -21,7 +21,8 @@ The task asks the agent to estimate distributed-PV hosting capacity for a radial
 4. Run radial complex power flow over every time step and candidate PV scale.
 5. Summarize voltage and thermal constraints for each candidate scale.
 6. Select the largest feasible PV scale and identify the first binding condition at the next failing candidate.
-7. Apply the supplied gain/offset calibration to each held-out meter, preserve raw and corrected evidence, and compute voltage RMSE without feeding validation data back into hosting selection.
+7. Derive resistive-loss energy and reverse-power-flow evidence from the converged complex branch currents, then identify the loss-minimizing and reverse-flow-onset candidates.
+8. Apply the supplied gain/offset calibration to each held-out meter, preserve raw and corrected evidence, and compute voltage RMSE without feeding validation data back into hosting selection.
 
 ## Validation plan
 
@@ -29,7 +30,7 @@ Validation is load-bearing because it can change confidence in the hosting-capac
 
 ## Golden result
 
-The reference solution selects PV scale 3.2. The first larger candidate fails by high voltage. The selected scale's critical voltage bus is bus_08 and its maximum-loading line is line_01. The calibration-corrected validation RMSE is approximately 0.009760304 per unit.
+The reference solution selects PV scale 3.2. The first larger candidate fails by high voltage. The selected scale's critical voltage bus is bus_08 and its maximum-loading line is line_01. The nominal loss-minimizing scale is 1.8, reverse flow first appears at scale 0.6, and the calibration-corrected validation RMSE is approximately 0.009760304 per unit.
 
 ## Data Provenance
 
@@ -56,6 +57,7 @@ The candidate PV scale grid (0.6 to 5.0 in steps of 0.2) and the stress scenario
 - Nominal hosting capacity = 3.2 (voltage-limited at 3.4)
 - Robust hosting capacity = 2.2 (limited by cool_clear_high_voltage at 2.4)
 - The sensitivity analysis at scale 3.2 produces measurable dV/dP differences across buses
+- Half-hour interval weighting produces a nontrivial loss-energy minimum at scale 1.8, distinct from the voltage/thermal hosting limit
 
 ### Ampacity retuning
 

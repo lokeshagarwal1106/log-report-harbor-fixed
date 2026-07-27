@@ -5,6 +5,8 @@
   "critical_line_id": "line_01",
   "hosting_capacity_scale": 3.2,
   "max_sensitivity_bus_id": "bus_10",
+  "minimum_loss_scale": 1.8,
+  "reverse_power_onset_scale": 0.6,
   "robust_hosting_capacity_scale": 2.2,
   "validation_rmse_pu": 0.009760303934999829
 }

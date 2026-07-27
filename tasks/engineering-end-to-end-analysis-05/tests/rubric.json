@@ -76,9 +76,9 @@
       "id": 10,
       "category": "Completeness",
       "weight": 3,
-      "criterion": "Explains how voltage-profile evidence supports voltage feasibility.",
-      "description": "The report must explain that voltage_profile.csv contains modeled bus-level evidence used to assess the voltage side of candidate feasibility.",
-      "grader_inputs": ["report.md"]
+      "criterion": "Interprets feeder-loss and reverse-power decisions.",
+      "description": "The report must distinguish the nominal loss-minimizing candidate from the voltage/thermal hosting limit and explain that reverse-power onset marks export toward the substation that can motivate protection, regulator, or operational review.",
+      "grader_inputs": ["report.md", "answer.json", "hosting_summary.csv"]
     },
     {
       "id": 11,

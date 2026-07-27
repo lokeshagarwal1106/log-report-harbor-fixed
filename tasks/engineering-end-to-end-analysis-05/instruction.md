@@ -39,6 +39,8 @@ Count `voltage_violation_count` as the total number of individual (bus, time_ste
 
 The `critical_bus_id` in each hosting_summary row is the bus with the highest modeled voltage at that candidate scale (across all time steps). The `critical_line_id` in each row is the line with the highest loading fraction at that candidate scale (across all time steps).
 
+For every nominal and stress candidate, also derive loss and reverse-flow evidence from the converged complex branch currents. For each line and time step, compute resistive loss as `|I_pu|^2 * R_pu * base_mva * 1000` kW and sending-end real power as `Re(V_from_pu * conj(I_pu)) * base_mva * 1000` kW, with branch current oriented from `from_bus` to `to_bus`. Sum line losses over all time steps after multiplying by protocol `time_step_hours` to obtain `total_loss_kwh`. Set `max_reverse_power_kw` to the largest `max(0, -sending_end_real_power_kw)` over all lines and time steps. The `minimum_loss_scale` is the nominal candidate with the smallest `total_loss_kwh`, breaking ties by the smaller scale. The `reverse_power_onset_scale` is the smallest nominal candidate whose `max_reverse_power_kw` exceeds `1e-9` kW.
+
 ### 4. Stress scenarios
 
 For each stress scenario in `analysis_protocol.json`, multiply cleaned load `p_kw` and `q_kvar` by `load_multiplier`, multiply available PV by `pv_multiplier`, add `slack_voltage_delta_pu` to the slack voltage, and multiply every line ampacity by `ampacity_multiplier` for loading-fraction computation. Determine feasibility for every candidate PV scale under each scenario. Use the same per-row `critical_bus_id` and `critical_line_id` convention as `hosting_summary.csv`.
@@ -69,13 +71,13 @@ Write exactly these artifacts under `/home/agent/results/`:
 
 - `code/pipeline.py`: rerunnable script accepting `--data-dir` and `--output-dir` arguments that regenerates all outputs from inputs.
 - `cleaned_load.csv`: columns `time_index,bus_id,p_kw,q_kvar,quality_flag`. One row for every input load bus and time index after cleaning.
-- `hosting_summary.csv`: columns `pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. Exactly one row for every candidate PV scale in the protocol grid.
-- `stress_summary.csv`: columns `scenario_id,pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. One row for every combination of protocol stress scenario and candidate PV scale.
+- `hosting_summary.csv`: columns `pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,total_loss_kwh,max_reverse_power_kw,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. Exactly one row for every candidate PV scale in the protocol grid.
+- `stress_summary.csv`: columns `scenario_id,pv_scale,max_voltage_pu,min_voltage_pu,max_line_loading_fraction,total_loss_kwh,max_reverse_power_kw,voltage_violation_count,thermal_violation_count,critical_bus_id,critical_line_id,feasible`. One row for every combination of protocol stress scenario and candidate PV scale.
 - `voltage_profile.csv`: columns `time_index,pv_scale,bus_id,voltage_pu`. One row for every candidate PV scale, every time step, and every non-slack bus.
 - `validation_calibration.csv`: columns `bus_id,voltage_gain,voltage_offset_pu,raw_mean_voltage_pu,corrected_mean_voltage_pu,mean_correction_pu`. Exactly one row for every validation meter. For each meter, compute `raw_mean_voltage_pu` as the arithmetic mean of its raw validation rows, compute `corrected_mean_voltage_pu` as the arithmetic mean after applying `(voltage_pu - voltage_offset_pu) / voltage_gain` to every row, and set `mean_correction_pu = corrected_mean_voltage_pu - raw_mean_voltage_pu`.
 - `validation_residuals.csv`: columns `time_index,bus_id,raw_measured_voltage_pu,corrected_measured_voltage_pu,modeled_voltage_pu,residual_pu`. One row for every held-out validation measurement row.
 - `sensitivity.csv`: columns `bus_id,dv_dp_pu_per_kw`. Exactly one row for every non-slack bus (exclude substation), sorted by `bus_id`.
-- `answer.json`: strict JSON object containing exactly these eight keys and no others:
+- `answer.json`: strict JSON object containing exactly these ten keys and no others:
   - `hosting_capacity_scale`: numeric selected PV scale.
   - `robust_hosting_capacity_scale`: numeric robust PV scale.
   - `binding_constraint`: one of `voltage_high`, `thermal`, `voltage_and_thermal`, `none_within_grid`, or `infeasible_at_minimum_scale`.
@@ -84,7 +86,9 @@ Write exactly these artifacts under `/home/agent/results/`:
   - `critical_line_id`: string line ID with highest loading at selected scale.
   - `validation_rmse_pu`: numeric RMSE in per unit.
   - `max_sensitivity_bus_id`: string bus ID with largest absolute sensitivity.
-- `report.md`: engineering report explaining data cleaning; the power-flow method; how radial branch impedance and electrical distance affect downstream voltage deviations; line loading relative to ampacity and the overheating/protection significance of exceeding the thermal limit; why time-varying load and PV require screening every analyzed time step; the nominal hosting decision and planning implication of its binding constraint; why the critical bus and critical line are the voltage and thermal planning-focus locations; the robust stress-scenario decision; the calibration-aware validation result as post-decision screening evidence rather than certification of an interconnection limit; how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence; and limitations.
+  - `minimum_loss_scale`: numeric nominal candidate PV scale with minimum total resistive loss energy.
+  - `reverse_power_onset_scale`: numeric smallest nominal candidate PV scale with reverse real-power flow.
+- `report.md`: engineering report explaining data cleaning; the power-flow method; how radial branch impedance and electrical distance affect downstream voltage deviations; line loading relative to ampacity and the overheating/protection significance of exceeding the thermal limit; why time-varying load and PV require screening every analyzed time step; the nominal hosting decision and planning implication of its binding constraint; loss-minimizing and reverse-power-onset decisions and their planning meaning; why the critical bus and critical line are the voltage and thermal planning-focus locations; the robust stress-scenario decision; the calibration-aware validation result as post-decision screening evidence rather than certification of an interconnection limit; how `voltage_profile.csv` provides modeled bus-level voltage-feasibility evidence; and limitations.
 
 ## Sorting and formatting
 
