@@ -1,0 +1,30 @@
+{
+  "recommended_route": [
+    "alpha",
+    "beta",
+    "delta",
+    "eta"
+  ],
+  "bottleneck_edge": [
+    "alpha",
+    "beta"
+  ],
+  "bottleneck_cost": 13.0209500267,
+  "total_route_cost": 29.6352407814,
+  "endpoint_relation": {
+    "source_spacegroup": 221,
+    "target_spacegroup": 2,
+    "operation_index": 24
+  },
+  "robust_recommendation": {
+    "route": [
+      "alpha",
+      "beta",
+      "delta",
+      "eta"
+    ],
+    "worst_scenario": "step_limited",
+    "worst_bottleneck_cost": 16.4028221679,
+    "sum_scenario_total_costs": 96.9673624043
+  }
+}

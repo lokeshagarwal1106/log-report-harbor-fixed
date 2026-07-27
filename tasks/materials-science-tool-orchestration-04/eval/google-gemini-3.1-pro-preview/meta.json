@@ -1,0 +1,18 @@
+{
+  "task": "materials-science-tool-orchestration-04",
+  "model": "google/gemini-3.1-pro-preview",
+  "agent": "gemini-cli",
+  "harbor_version": "0.18.0",
+  "timestamp_utc": "2026-07-22T16:23:43Z",
+  "exit_code": 0,
+  "final_reward": 0.4494,
+  "task_fingerprint": "f3438ab1d1f388eb157164b32dae58ff9ff84d2ea0d7e66d2bdbeb3248c49165",
+  "found": {
+    "reward_details": "2026-07-22__16-18-16/eval_baseline_stage_hXnTj0__QHkaAEZ/verifier/reward_details.json",
+    "reward_txt": "2026-07-22__16-18-16/eval_baseline_stage_hXnTj0__QHkaAEZ/verifier/reward.txt",
+    "trajectory": "2026-07-22__16-18-16/eval_baseline_stage_hXnTj0__QHkaAEZ/agent/trajectory.json",
+    "agent_log": "2026-07-22__16-18-16/eval_baseline_stage_hXnTj0__QHkaAEZ/agent/gemini-cli.txt",
+    "harbor_stdout": "/tmp/harbor_baseline_materials-science-tool-orchestration-04__google-gemini-3.1-pro-preview.log",
+    "results_src": "2026-07-22__16-18-16/eval_baseline_stage_hXnTj0__QHkaAEZ/artifacts/home/agent/results"
+  }
+}

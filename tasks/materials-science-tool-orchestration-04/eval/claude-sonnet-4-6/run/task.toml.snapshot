@@ -1,0 +1,49 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "sci04-to-2026-04"
+domain = "SCI-04"
+domain_name = "Materials Science"
+tags = ["COG-02", "COG-04", "TOOL-01", "TOOL-02", "DATA-01", "DATA-03", "INT-03", "INT-05", "TSK-01", "TSK-06"]
+task_type = "tool_orchestration"
+
+[task]
+name = "sciagent/materials-science-tool-orchestration-04"
+description = "Select a persistent-symmetry solid-state transition route by chaining crystallographic normalization, correspondence, and constrained graph optimization."
+
+[input_data]
+description = "Frozen candidate crystal cells, energies, a normative transition protocol, and spglib provenance."
+data_path = "/home/agent/data/"
+files = [
+  { name = "structures.json", size_mb = 0.01, format = "JSON", description = "Candidate lattices, species, fractional sites, phase IDs, and energies" },
+  { name = "route_protocol.json", size_mb = 0.01, format = "JSON", description = "Tolerance grid, feasibility limits, costs, source/target, and ranking inputs" },
+  { name = "protocol.md", size_mb = 0.01, format = "Markdown", description = "Normative symmetry, correspondence, edge, and route procedure" },
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Upstream spglib project provenance" },
+]
+
+[expected_output]
+description = "A reproducible route decision with managed answer.json, report.md, code/, and intermediate/ outputs. In the schema below, code_files entries are basenames resolved under results/code/, while artifact_files is reserved for supplemental top-level files and is empty because the required evidence is the managed intermediate/ directory."
+
+[expected_output.schema]
+# Managed-interface convention: pipeline.py resolves to results/code/pipeline.py.
+# answer.json, report.md, and intermediate/ are declared by the Deliverables contract;
+# they are not supplemental top-level artifact_files entries.
+answer_json_keys = ["recommended_route", "bottleneck_edge", "bottleneck_cost", "total_route_cost", "endpoint_relation", "robust_recommendation"]
+code_files = ["pipeline.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.55
+llm_judge_weight = 0.45
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "tool_orchestration"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

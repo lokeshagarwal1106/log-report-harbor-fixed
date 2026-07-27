@@ -1,0 +1,12 @@
+{
+  "task_context": "You are an expert evaluator of computational crystallography and solid-state transition-route screening. Grade whether the submitted evidence demonstrates a correctly orchestrated ASE, spglib, SciPy-correspondence, and NetworkX workflow under the supplied protocol.",
+  "text_deliverables": [
+    {"label": "scientific report", "tag": "agent_report", "path": "report.md"},
+    {"label": "decision record", "tag": "agent_answer", "path": "answer.json", "note": "Exact values are graded programmatically; judge reasoning and cross-artifact consistency only."},
+    {"label": "orchestration code", "tag": "agent_code", "code_dir": "code", "required_files": ["pipeline.py"], "max_files": 4},
+    {"label": "workflow intermediates", "tag": "agent_intermediate", "code_dir": "intermediate", "required_files": ["symmetry_profile.json", "edge_audit.csv", "scenario_route_audit.json"], "globs": ["**/*.json", "**/*.csv"], "max_files": 4},
+    {"label": "agent trajectory", "tag": "trajectory", "path": "/logs/agent/trajectory.json", "optional": true}
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}

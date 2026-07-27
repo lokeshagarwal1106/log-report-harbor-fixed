@@ -1,0 +1,45 @@
+{
+  "energy_stress": {
+    "recommended_route": [
+      "alpha",
+      "gamma",
+      "delta",
+      "eta"
+    ],
+    "bottleneck_edge": [
+      "alpha",
+      "gamma"
+    ],
+    "bottleneck_cost": 12.6078172699,
+    "total_route_cost": 29.2475768718
+  },
+  "geometry_stress": {
+    "recommended_route": [
+      "alpha",
+      "kappa",
+      "beta",
+      "delta",
+      "eta"
+    ],
+    "bottleneck_edge": [
+      "alpha",
+      "kappa"
+    ],
+    "bottleneck_cost": 10.5350873618,
+    "total_route_cost": 29.6354669907
+  },
+  "step_limited": {
+    "recommended_route": [
+      "alpha",
+      "beta",
+      "delta",
+      "eta"
+    ],
+    "bottleneck_edge": [
+      "alpha",
+      "beta"
+    ],
+    "bottleneck_cost": 16.4028221679,
+    "total_route_cost": 37.6968808414
+  }
+}

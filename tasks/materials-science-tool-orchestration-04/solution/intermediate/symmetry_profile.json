@@ -1,0 +1,274 @@
+[
+  {
+    "id": "alpha",
+    "energy": 0.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 221,
+        "international": "Pm-3m",
+        "operations": 48
+      },
+      {
+        "symprec": 0.0005,
+        "number": 221,
+        "international": "Pm-3m",
+        "operations": 48
+      },
+      {
+        "symprec": 0.002,
+        "number": 221,
+        "international": "Pm-3m",
+        "operations": 48
+      },
+      {
+        "symprec": 0.01,
+        "number": 221,
+        "international": "Pm-3m",
+        "operations": 48
+      }
+    ],
+    "spacegroup_number": 221,
+    "symbol": "Pm-3m",
+    "operations": 48,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "beta",
+    "energy": 7.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      },
+      {
+        "symprec": 0.0005,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      },
+      {
+        "symprec": 0.002,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      },
+      {
+        "symprec": 0.01,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      }
+    ],
+    "spacegroup_number": 123,
+    "symbol": "P4/mmm",
+    "operations": 16,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "gamma",
+    "energy": 11.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 47,
+        "international": "Pmmm",
+        "operations": 8
+      },
+      {
+        "symprec": 0.0005,
+        "number": 47,
+        "international": "Pmmm",
+        "operations": 8
+      },
+      {
+        "symprec": 0.002,
+        "number": 47,
+        "international": "Pmmm",
+        "operations": 8
+      },
+      {
+        "symprec": 0.01,
+        "number": 47,
+        "international": "Pmmm",
+        "operations": 8
+      }
+    ],
+    "spacegroup_number": 47,
+    "symbol": "Pmmm",
+    "operations": 8,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "delta",
+    "energy": 14.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 10,
+        "international": "P2/m",
+        "operations": 4
+      },
+      {
+        "symprec": 0.0005,
+        "number": 10,
+        "international": "P2/m",
+        "operations": 4
+      },
+      {
+        "symprec": 0.002,
+        "number": 10,
+        "international": "P2/m",
+        "operations": 4
+      },
+      {
+        "symprec": 0.01,
+        "number": 10,
+        "international": "P2/m",
+        "operations": 4
+      }
+    ],
+    "spacegroup_number": 10,
+    "symbol": "P2/m",
+    "operations": 4,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "epsilon",
+    "energy": 16.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      },
+      {
+        "symprec": 0.0005,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      },
+      {
+        "symprec": 0.002,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      },
+      {
+        "symprec": 0.01,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      }
+    ],
+    "spacegroup_number": 2,
+    "symbol": "P-1",
+    "operations": 2,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "eta",
+    "energy": 18.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      },
+      {
+        "symprec": 0.0005,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      },
+      {
+        "symprec": 0.002,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      },
+      {
+        "symprec": 0.01,
+        "number": 2,
+        "international": "P-1",
+        "operations": 2
+      }
+    ],
+    "spacegroup_number": 2,
+    "symbol": "P-1",
+    "operations": 2,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "kappa",
+    "energy": 5.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      },
+      {
+        "symprec": 0.0005,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      },
+      {
+        "symprec": 0.002,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      },
+      {
+        "symprec": 0.01,
+        "number": 123,
+        "international": "P4/mmm",
+        "operations": 16
+      }
+    ],
+    "spacegroup_number": 123,
+    "symbol": "P4/mmm",
+    "operations": 16,
+    "selected_symprec": 0.0001
+  },
+  {
+    "id": "lambda",
+    "energy": 9.0,
+    "profile": [
+      {
+        "symprec": 0.0001,
+        "number": 1,
+        "international": "P1",
+        "operations": 1
+      },
+      {
+        "symprec": 0.0005,
+        "number": 1,
+        "international": "P1",
+        "operations": 1
+      },
+      {
+        "symprec": 0.002,
+        "number": 1,
+        "international": "P1",
+        "operations": 1
+      },
+      {
+        "symprec": 0.01,
+        "number": 1,
+        "international": "P1",
+        "operations": 1
+      }
+    ],
+    "spacegroup_number": 1,
+    "symbol": "P1",
+    "operations": 1,
+    "selected_symprec": 0.0001
+  }
+]

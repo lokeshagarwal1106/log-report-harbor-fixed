@@ -1,0 +1,12 @@
+{
+  "structures": [
+    {"id": "alpha", "energy_meV_atom": 0.0, "lattice": [[4.0,0,0],[0,4.0,0],[0,0,4.0]], "numbers": [55,17], "fractional_positions": [[0,0,0],[0.5,0.5,0.5]]},
+    {"id": "beta", "energy_meV_atom": 7.0, "lattice": [[4.0,0,0],[0,4.0,0],[0,0,4.24]], "numbers": [17,55], "fractional_positions": [[0.5,0.5,0.5],[0,0,0]]},
+    {"id": "gamma", "energy_meV_atom": 11.0, "lattice": [[3.91,0,0],[0,4.09,0],[0,0,4.24]], "numbers": [55,17], "fractional_positions": [[0,0,0],[0.5,0.5,0.5]]},
+    {"id": "delta", "energy_meV_atom": 14.0, "lattice": [[3.91,0,-0.148],[0,4.09,0],[0,0,4.237]], "numbers": [17,55], "fractional_positions": [[0.5,0.5,0.5],[0,0,0]]},
+    {"id": "epsilon", "energy_meV_atom": 16.0, "lattice": [[3.91,0.137,-0.148],[-0.071,4.089,0],[0,0,4.237]], "numbers": [55,17], "fractional_positions": [[0,0,0],[0.5,0.5,0.5]]},
+    {"id": "eta", "energy_meV_atom": 18.0, "lattice": [[3.85,0.168,-0.202],[-0.134,4.13,0.096],[0,0,4.31]], "numbers": [17,55], "fractional_positions": [[0.5,0.5,0.5],[0,0,0]]},
+    {"id": "kappa", "energy_meV_atom": 5.0, "lattice": [[4.0,0,0],[0,4.0,0],[0,0,4.62]], "numbers": [55,17], "fractional_positions": [[0,0,0],[0.5,0.5,0.5]]},
+    {"id": "lambda", "energy_meV_atom": 9.0, "lattice": [[3.76,0,0],[0,4.28,0],[0,0,4.50]], "numbers": [55,17], "fractional_positions": [[0.003,0.997,0.002],[0.514,0.487,0.523]]}
+  ]
+}
