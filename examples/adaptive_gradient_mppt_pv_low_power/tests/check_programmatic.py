@@ -295,7 +295,17 @@ def _import_agent_module(module_path: Path):
         if spec is None or spec.loader is None:
             return None, "could not build module spec"
         module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        # REQUIRED: dataclasses resolves string annotations through
+        # sys.modules[cls.__module__], so a @dataclass under
+        # `from __future__ import annotations` fails to import unless the module
+        # is registered first. See graders.md, "A correct submission must never
+        # fail a check", item 7.
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(spec.name, None)
+            raise
         return module, None
     except SystemExit as exc:
         return None, f"import raised SystemExit({exc.code!r})"
