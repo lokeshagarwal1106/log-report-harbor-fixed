@@ -1086,7 +1086,7 @@ class GraderSafetyTests(unittest.TestCase):
         prompt = (
             ROOT / ".github/scripts/qceval/projects/scicode/prompts/verifier/default.md"
         ).read_text(encoding="utf-8")
-        self.assertIn("## Eleven quality dimensions", prompt)
+        self.assertIn("## Twelve quality dimensions", prompt)
         self.assertIn("critical dimensions are **A, D, J, K, L**", prompt)
         self.assertIn("those relative weights do not need to sum to 1 in source", prompt)
         self.assertIn("the code proves the weights sum to 1", prompt)
