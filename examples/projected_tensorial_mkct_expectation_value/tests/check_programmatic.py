@@ -210,7 +210,17 @@ def _import_agent_module(code_dir: Path):
                 errors.append(f"{path.name}: could not build module spec")
                 continue
             module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)  # type: ignore[union-attr]
+            # REQUIRED: dataclasses resolves string annotations through
+            # sys.modules[cls.__module__], so a @dataclass under
+            # `from __future__ import annotations` fails to import unless the
+            # module is registered first. See graders.md, "A correct submission
+            # must never fail a check", item 7.
+            sys.modules[spec.name] = module
+            try:
+                spec.loader.exec_module(module)  # type: ignore[union-attr]
+            except BaseException:
+                sys.modules.pop(spec.name, None)
+                raise
         except SystemExit as exc:
             errors.append(f"{path.name}: import raised SystemExit({exc.code!r})")
             continue

@@ -216,7 +216,7 @@ formatting artifact, not a science error — and inverted the overall ranking ag
 programmatic score.
 
 Before submitting, take every check and ask: **could a submission that did the science
-correctly, but wrote it differently, fail this?** The six ways it happens, all found in
+correctly, but wrote it differently, fail this?** The seven ways it happens, all found in
 shipped tasks:
 
 1. **No substring may decide a score** (see below).
@@ -237,6 +237,17 @@ shipped tasks:
    residual, a machine-precision error) — that is meaningless and fires on correct work; use an
    absolute bound.
 6. **A checker may never contradict its own instruction.**
+7. **Never hand-roll the import of the agent's module.** Use `load_agent_module()` from the
+   `check_programmatic.py` template. A bare
+   `spec_from_file_location` / `module_from_spec` / `exec_module` sequence omits
+   `sys.modules[spec.name] = mod`, and `dataclasses` resolves string annotations through
+   `sys.modules[cls.__module__].__dict__` — so a submission declaring a `@dataclass` under
+   `from __future__ import annotations` dies at import with
+   `AttributeError: 'NoneType' object has no attribute '__dict__'`, every check records
+   "could not load agent code", and the entire programmatic component scores 0.0. It is
+   silent: the checker exits 0 and passes `grader_robustness`, so it reads as a real model
+   failure and lands straight in the calibration number. Observed in the wild taking a
+   frontier model from 0.7648 to 0.2458 on a task whose science it had solved.
 
 ### Never grade by keyword search
 

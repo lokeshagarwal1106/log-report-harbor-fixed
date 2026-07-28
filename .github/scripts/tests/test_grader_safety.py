@@ -340,6 +340,42 @@ class GraderSafetyTests(unittest.TestCase):
         self.assertAlmostEqual(1.0 / 6.0, supporting_score)
         self.assertEqual([5.0, 1.0], [c["weight"] for c in checks])
 
+    def test_programmatic_starter_contains_agent_system_exit(self) -> None:
+        starter_path = (
+            ROOT
+            / ".agents/skills/sci-agent-task-writer/templates/_common/tests/check_programmatic.py"
+        )
+        checker_name = "agent_import_boundary_checker"
+        checker = _load(checker_name, starter_path)
+        self.addCleanup(sys.modules.pop, checker_name, None)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            code_dir = str(root.resolve())
+            self.addCleanup(
+                lambda: sys.path.remove(code_dir) if code_dir in sys.path else None
+            )
+            agent_path = root / "agent.py"
+            agent_path.write_text("raise SystemExit(7)\n", encoding="utf-8")
+            agent_name = "agent_import_boundary_probe"
+
+            with self.assertRaises(checker.AgentModuleImportError) as raised:
+                checker.load_agent_module(agent_path, agent_name)
+
+            self.assertIsInstance(raised.exception.__cause__, SystemExit)
+            self.assertEqual(7, raised.exception.__cause__.code)
+            self.assertNotIn(agent_name, sys.modules)
+
+            result = checker._safe_check(
+                "agent_import",
+                lambda: checker.load_agent_module(agent_path, agent_name),
+                weight=1.0,
+            )
+            self.assertFalse(result["passed"])
+            self.assertIn("AgentModuleImportError", result["detail"])
+            self.assertIn("SystemExit: 7", result["detail"])
+            self.assertNotIn(agent_name, sys.modules)
+
     def test_all_criteria_with_failed_evidence_score_zero_without_api_call(self) -> None:
         judge_path = (
             ROOT / ".agents/skills/sci-agent-task-writer/templates/_common/tests/llm_judge.py"

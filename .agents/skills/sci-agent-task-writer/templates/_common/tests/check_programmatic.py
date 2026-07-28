@@ -11,8 +11,10 @@ must pass.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import math
+import sys
 from pathlib import Path
 
 # Include only fields whose substantive correctness is graded. Do not add free-choice
@@ -41,6 +43,10 @@ CHECK_WEIGHTS: dict[str, float] = {
 }
 
 
+class AgentModuleImportError(RuntimeError):
+    """An exception raised while importing agent-owned code."""
+
+
 def _weight_for(name: str) -> float:
     if name not in CHECK_WEIGHTS:
         raise KeyError(f"CHECK_WEIGHTS has no entry for {name!r}")
@@ -51,6 +57,54 @@ def _weight_for(name: str) -> float:
     if not math.isfinite(weight) or weight <= 0.0:
         raise ValueError(f"weight for {name!r} must be positive and finite")
     return weight
+
+
+def load_agent_module(module_path: Path, mod_name: str = "agent_module"):
+    """Import a module the agent wrote, from inside `results_dir`.
+
+    Use this instead of hand-rolling importlib. The `sys.modules` registration
+    below is REQUIRED for correctness, not hygiene: `dataclasses` resolves
+    string annotations through `sys.modules[cls.__module__].__dict__`, so a
+    submission that declares a `@dataclass` under
+    `from __future__ import annotations` (the default style in this repo, and
+    the first line of this file) raises
+
+        AttributeError: 'NoneType' object has no attribute '__dict__'
+
+    at import time when the module was never registered. Every check then fails
+    with "could not load agent code" and the whole programmatic component scores
+    0.0 for a submission whose science may be perfect. The failure is silent:
+    the checker does not crash, exits 0, and passes grader_robustness, so it
+    reads as a legitimate model failure and corrupts the calibration number.
+
+    The module's own directory is placed on `sys.path` so a multi-file
+    submission can import its own siblings.
+
+    Raises ImportError / any exception the agent's module raises at import.
+    Call it inside `_safe_check` so a bad submission fails only its own checks.
+    """
+    module_path = Path(module_path)
+    sys.dont_write_bytecode = True
+    code_dir = str(module_path.parent.resolve())
+    if code_dir not in sys.path:
+        sys.path.insert(0, code_dir)
+    spec = importlib.util.spec_from_file_location(mod_name, str(module_path))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot build a module spec for {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException as exc:
+        sys.modules.pop(spec.name, None)
+        # Convert control-flow exceptions such as SystemExit into an ordinary
+        # Exception at the untrusted-code boundary. _safe_check and main catch
+        # Exception deliberately; allowing the agent's SystemExit to escape
+        # either boundary can terminate the checker before it writes a result.
+        raise AgentModuleImportError(
+            f"agent module import raised {type(exc).__name__}: {exc}"
+        ) from exc
+    return module
 
 
 def _safe_check(name: str, fn, *, weight: float) -> dict:
@@ -100,8 +154,11 @@ def check(results_dir: Path) -> tuple[float, list[dict]]:
     for i, case in enumerate(HIDDEN_CASES):
         # Exercise the agent's work on this held-out case, isolated via _safe_check
         # so a crash on one case (or bad agent code) fails only this case.
-        # code_generation: import the module from results_dir / "code" (e.g.
-        #   importlib) and call the public entry point with case["inputs"].
+        # code_generation: load the module with load_agent_module() above, e.g.
+        #   mod = load_agent_module(results_dir / "code" / "<module>.py")
+        #   actual = mod.<entry_point>(**case["inputs"])
+        #   Always use load_agent_module rather than a hand-rolled importlib
+        #   block; see its docstring for the failure it prevents.
         # error_diagnosis: run the patched project command (subprocess) with
         #   case["inputs"] and parse the output it produces.
         name = case.get("name", f"hidden_case_{i}")
