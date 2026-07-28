@@ -1,0 +1,46 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI09-TOOL-2026-003"
+domain = "SCI-09"
+domain_name = "Physics Expansion"
+tags = ["COG-01", "COG-02", "COG-05", "COG-06", "COG-07", "TOOL-02", "DATA-03", "DATA-04", "INT-02", "INT-05", "TSK-01", "TSK-03", "TSK-06"]
+task_type = "tool_orchestration"
+
+[task]
+name = "sciagent/physics-expansion-tool-orchestration-03"
+description = "Orchestrate Pauli-operator construction, ordered-versus-reversed Floquet auditing, diagonalization, twist-state tracking, graph validation, and sensitivity scoring for a finite quantum spin ring."
+
+[input_data]
+description = "A quantum Floquet protocol, candidate phase rules, observable weights, and source provenance mounted under /home/agent/data/."
+data_path = "/home/agent/data/"
+files = [
+  { name = "protocol.json", size_mb = 0.01, format = "json", description = "Spin-ring size, Hamiltonian coefficients, drive and twist grids, tracking weights, scoring weights, and sensitivity scenarios." },
+  { name = "candidate_phase_rules.csv", size_mb = 0.01, format = "csv", description = "Candidate finite-size Floquet phase labels and target summary values." },
+  { name = "observable_weights.csv", size_mb = 0.01, format = "csv", description = "Authoritative schema listing the five required scoring observables with finite weights; the pipeline must validate this before scoring." },
+  { name = "source_url.txt", size_mb = 0.01, format = "text", description = "Provenance link for the quantum-computing source project." }
+]
+
+[expected_output]
+description = "A rerunnable quantum tool-orchestration workflow, five intermediate handoff tables, a compact final phase decision, and a scientific report."
+
+[expected_output.schema]
+answer_json_keys = ["selected_phase_id", "selected_drive_scale", "selected_score_margin", "selected_pi_fraction", "selected_winding_index"]
+code_files = ["code/pipeline.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.55
+llm_judge_weight = 0.45
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "tool_orchestration"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []
