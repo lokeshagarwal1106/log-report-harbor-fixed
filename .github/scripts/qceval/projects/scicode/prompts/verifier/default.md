@@ -32,7 +32,7 @@ Imagine **three concrete attempts** at this task:
 
 Hold these in mind. A good verifier should **PASS strong, partially fail partial, fail wrong**. A broken verifier passes everyone or rejects everyone.
 
-## Eleven quality dimensions
+## Twelve quality dimensions
 
 Each is scored 1–10 in bands at 1, 5, 6, 7, 8, 10. **7** = tasker-acceptable, **8** = reviewer-grade. The harness passes a dimension at score >= 7; the critical dimensions are **A, D, J, K, L** — a critical score of 5 or lower rejects the task outright, while a 6 flags it for human review. A low **C** (tolerance reasonableness) flags the task for human review rather than rejecting it. (Whether the golden solution passes the verifier is checked by actually running it in the oracle layer, not judged here.)
 
@@ -288,6 +288,49 @@ Do NOT fail L on a correctly normalized fraction merely because it is weighted o
 - 5: One path can emit a value outside [0, 1] (an early-return branch, an error case writing a raw count).
 - 1: The primary score is a raw count or an undivided sum — every reward built on it is inflated.
 
+### M. Safe Agent Module Loading  *(advisory; applicable when the checker imports agent Python)*
+Apply this dimension primarily to **code_generation**, and to any other task whose
+`check_programmatic.py` imports or executes an agent-owned Python module. If the checker does
+not execute agent-owned Python, score 10 with no findings.
+
+When the checker manually constructs a module with `importlib.util.module_from_spec`, it must
+put that exact module into the real `sys.modules` under the spec's name **before**
+`spec.loader.exec_module(module)` runs. This is required for correctness:
+`dataclasses` resolves string annotations through
+`sys.modules[cls.__module__].__dict__`, so a correct submission declaring a `@dataclass`
+under `from __future__ import annotations` fails during import when registration is absent
+or occurs only after execution.
+
+Trace semantics and control flow; do not keyword-match. Confirm that:
+
+- the registration is into `sys.modules`, not an unrelated object's `.modules`;
+- the registered key and module correspond to the spec and module actually executed;
+- registration dominates execution on every applicable path — an assignment after
+  `exec_module`, in an unrelated branch, or for a different module does not count;
+- delegated helpers are followed before judging the caller, and aliases or an equivalent
+  correct helper are accepted;
+- ordinary `import`, `importlib.import_module`, or subprocess execution is not flagged,
+  because Python's import machinery performs its own registration;
+- control-flow exceptions raised while importing agent-owned code cannot terminate the
+  whole checker before it writes a result; they are contained or converted at the
+  untrusted-code boundary.
+
+This dimension is advisory while existing tasks are being audited. A definite defect should
+score 5 or lower and produce a concrete finding, but it is intentionally not in the critical
+dimension set, so the layer yields NEEDS_REVIEW rather than REJECT.
+
+- 10: No agent-owned Python is executed, or every applicable loader registers the exact
+  module before execution and contains agent-owned import failures.
+- 8: Loading is correct on every path; one indirect helper takes careful tracing to verify.
+- 7: Registration and containment are correct, but the control flow is unnecessarily
+  difficult to audit.
+- 6: An unseen or dynamically selected helper prevents the loading behavior from being
+  established from the complete checker; request human review.
+- 5: At least one path executes an agent-owned module before matching `sys.modules`
+  registration, or lets an agent-owned control-flow exception terminate the checker.
+- 1: Agent code is broadly loaded through defective paths, so correct submissions commonly
+  fail import or malformed submissions can terminate grading.
+
 ---
 
 ## OUTPUT FORMAT
@@ -308,8 +351,8 @@ This binds hardest on **negative claims** — "it never executes the pipeline", 
   ]}
 ]}
 
-Use EXACTLY these `id` values, one entry each (11 total):
+Use EXACTLY these `id` values, one entry each (12 total):
 A_coverage_of_required_outputs, B_no_duplicate_checks, C_tolerance_reasonableness,
 D_critical_checks_load_bearing, E_calibrated_to_complexity, F_within_task_scope,
 H_determinism, I_discriminating_power, J_anchored_to_real_schema, K_no_false_negatives,
-L_score_normalized
+L_score_normalized, M_agent_module_loading

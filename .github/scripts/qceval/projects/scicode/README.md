@@ -10,8 +10,8 @@ adapter.py      classify_source_type, mutate_solution (oracle broken direction)
 layers/         the project's QC checks (the engine runs these):
                   static, llm_judges, execution, post, corpus, scicode_checks
                   (including per-task-type contracts). Registered via layers/__init__.py.
-prompts/        instruction/default.md (19-dim rubric), verifier/default.md (11 dimensions,
-                A-L excluding G),
+prompts/        instruction/default.md (19-dim rubric), verifier/default.md (12 dimensions,
+                A-M excluding G),
                 novelty.md, verifier_source/default.md, and reviewer-only
                 sourcing/<type>.md prompts
 ```

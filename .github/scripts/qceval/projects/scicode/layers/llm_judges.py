@@ -420,14 +420,14 @@ def source_suitability(ctx: Context) -> LayerResult:
     return checks(items, notes=f"{stype} anchor; {len(pdfs)} supporting paper(s) date-checked")
 
 
-# Full verifier-QC rubric (11 dimensions, A-L with G handled by execution) in
+# Full verifier-QC rubric (12 dimensions, A-M with G handled by execution) in
 # prompts/verifier/default.md. Critical dimensions (<= pass_at-2 rejects;
 # pass_at-1 is borderline -> NEEDS_REVIEW) are A, D, J, K, and L.
 _VERIFIER_DIMS = [
     "A_coverage_of_required_outputs", "B_no_duplicate_checks", "C_tolerance_reasonableness",
     "D_critical_checks_load_bearing", "E_calibrated_to_complexity", "F_within_task_scope",
     "H_determinism", "I_discriminating_power", "J_anchored_to_real_schema",
-    "K_no_false_negatives", "L_score_normalized",
+    "K_no_false_negatives", "L_score_normalized", "M_agent_module_loading",
 ]
 # G_golden_solution_passes dropped — the oracle_bidirectional layer runs the golden
 # through the verifier and gates on reward, which is authoritative.
@@ -464,10 +464,10 @@ _VERIFIER_CRITICAL = {
 def tasktype_verifier(ctx: Context) -> LayerResult:
     """Full verifier QC: deterministic-value/API coverage, tolerances, load-bearing
     checks, scope, determinism, discriminating power, schema anchoring, false-negative
-    safety, and score normalization. Exact required-file, bounded-size, required-JSON,
-    and required-PNG validity belong to deterministic preflight; rubric QC owns only
-    substantive deliverable-content coverage. Golden execution is checked separately by
-    oracle_bidirectional."""
+    safety, score normalization, and safe loading of agent-owned Python. Exact
+    required-file, bounded-size, required-JSON, and required-PNG validity belong to
+    deterministic preflight; rubric QC owns only substantive deliverable-content
+    coverage. Golden execution is checked separately by oracle_bidirectional."""
     # The verifier QCs the numerical grader (coverage, tolerances, discrimination).
     # A missing checker for any task type is a critical verifier-contract failure; skipping
     # it made a phase-local

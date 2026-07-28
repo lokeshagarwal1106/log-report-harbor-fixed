@@ -27,6 +27,19 @@ RUBRIC_PROMPT = (
 
 
 class TaskTypeVerifierApplicabilityTests(unittest.TestCase):
+    def test_agent_module_loading_is_an_advisory_verifier_dimension(self) -> None:
+        prompt = PROMPT.read_text(encoding="utf-8")
+
+        self.assertIn("M_agent_module_loading", llm_judges._VERIFIER_DIMS)
+        self.assertNotIn("M_agent_module_loading", llm_judges._VERIFIER_CRITICAL)
+        self.assertIn("### M. Safe Agent Module Loading", prompt)
+        self.assertIn("primarily to **code_generation**", prompt)
+        self.assertIn("**before**", prompt)
+        self.assertIn("registration dominates execution", prompt)
+        self.assertIn("not an unrelated object's `.modules`", prompt)
+        self.assertIn("ordinary `import`, `importlib.import_module`", prompt)
+        self.assertIn("intentionally not in the critical", prompt)
+
     def _run_without_checker(self, task_type: str):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
