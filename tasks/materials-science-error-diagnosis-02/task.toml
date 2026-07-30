@@ -1,0 +1,48 @@
+artifacts = ["/home/agent/results"]
+
+[metadata]
+task_id = "SCI04-ED-2026-02"
+domain = "SCI-04"
+domain_name = "Materials Science"
+tags = ["COG-03", "COG-04", "TOOL-01", "TOOL-02", "DATA-03", "DATA-06", "INT-01", "INT-02", "TSK-01", "TSK-06"]
+task_type = "error_diagnosis"
+
+[task]
+name = "sciagent/materials-science-error-diagnosis-02"
+description = "Diagnose and minimally repair a periodic coordinate-convention regression in skew-cell crystal site registration."
+
+[input_data]
+description = "A broken CP2K-style periodic site-audit project with two skew-cell failures and an orthogonal control."
+data_path = "/home/agent/data/"
+files = [
+  { name = "source_url.txt", size_mb = 0.001, format = "text", description = "Upstream CP2K repository provenance." },
+  { name = "broken_project/cp2k_cell_audit.py", size_mb = 0.005, format = "Python", description = "Broken periodic site-registration module." },
+  { name = "broken_project/case_factory.py", size_mb = 0.003, format = "Python", description = "Public crystal case definitions." },
+  { name = "broken_project/reproduce.py", size_mb = 0.002, format = "Python", description = "Deterministic symptom reproducer." },
+  { name = "broken_project/README.md", size_mb = 0.001, format = "Markdown", description = "Local project convention and execution notes." },
+  { name = "broken_project/LICENSE", size_mb = 0.002, format = "text", description = "Bundled project license." },
+]
+
+[expected_output]
+description = "A minimal patch, unchanged public harness, validation evidence, structured fix status, and bounded scientific diagnosis."
+
+[expected_output.schema]
+answer_json_keys = ["fixed"]
+code_files = ["code/cp2k_cell_audit.py", "code/case_factory.py", "code/reproduce.py"]
+figures = []
+artifact_files = []
+
+[eval_config]
+programmatic_weight = 0.65
+llm_judge_weight = 0.35
+judge_model = "claude-sonnet-5"
+rubric_file = "tests/rubric.json"
+
+[verifier.env]
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY}"
+SCICODE_TASK_TYPE = "error_diagnosis"
+
+[reference_solution]
+script = "solution/solve.py"
+golden_answer_json = "solution/answer.json"
+figures = []

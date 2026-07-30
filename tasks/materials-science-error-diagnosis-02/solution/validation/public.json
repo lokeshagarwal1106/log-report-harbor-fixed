@@ -1,0 +1,109 @@
+{
+  "all_public_matched": true,
+  "cases": [
+    {
+      "case": "triclinic_silicate_origin",
+      "forward": {
+        "coordination_preserved": true,
+        "mapping": [
+          4,
+          1,
+          3,
+          5,
+          0,
+          2
+        ],
+        "matched": true,
+        "max_residual": 1.1130438669019698e-15,
+        "reason": "ok",
+        "rms_residual": 8.493678130217242e-16,
+        "transferred_value_checksum": 443.625
+      },
+      "reverse": {
+        "coordination_preserved": true,
+        "mapping": [
+          4,
+          1,
+          5,
+          2,
+          0,
+          3
+        ],
+        "matched": true,
+        "max_residual": 1.1130438669019698e-15,
+        "reason": "ok",
+        "rms_residual": 8.493678130217242e-16,
+        "transferred_value_checksum": 280.625
+      }
+    },
+    {
+      "case": "monoclinic_oxide_origin",
+      "forward": {
+        "coordination_preserved": true,
+        "mapping": [
+          3,
+          5,
+          1,
+          6,
+          2,
+          4,
+          0
+        ],
+        "matched": true,
+        "max_residual": 1.9461864455156457e-15,
+        "reason": "ok",
+        "rms_residual": 1.4297943578282276e-15,
+        "transferred_value_checksum": 787.5
+      },
+      "reverse": {
+        "coordination_preserved": true,
+        "mapping": [
+          6,
+          2,
+          4,
+          0,
+          5,
+          1,
+          3
+        ],
+        "matched": true,
+        "max_residual": 1.9461864455156457e-15,
+        "reason": "ok",
+        "rms_residual": 1.4297943578282274e-15,
+        "transferred_value_checksum": 465.5
+      }
+    }
+  ],
+  "control": {
+    "case": "orthogonal_zero_shift_control",
+    "forward": {
+      "coordination_preserved": true,
+      "mapping": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "matched": true,
+      "max_residual": 0.0,
+      "reason": "ok",
+      "rms_residual": 0.0,
+      "transferred_value_checksum": 61.25
+    },
+    "reverse": {
+      "coordination_preserved": true,
+      "mapping": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "matched": true,
+      "max_residual": 0.0,
+      "reason": "ok",
+      "rms_residual": 0.0,
+      "transferred_value_checksum": 96.25
+    }
+  },
+  "control_matched": true
+}

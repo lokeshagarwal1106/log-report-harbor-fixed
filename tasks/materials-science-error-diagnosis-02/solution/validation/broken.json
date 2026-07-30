@@ -1,0 +1,67 @@
+{
+  "all_public_matched": false,
+  "cases": [
+    {
+      "case": "triclinic_silicate_origin",
+      "forward": {
+        "mapping": null,
+        "matched": false,
+        "max_residual": 2.143543478086232,
+        "reason": "periodic_residual"
+      },
+      "reverse": {
+        "mapping": null,
+        "matched": false,
+        "max_residual": 2.143543478086232,
+        "reason": "periodic_residual"
+      }
+    },
+    {
+      "case": "monoclinic_oxide_origin",
+      "forward": {
+        "mapping": null,
+        "matched": false,
+        "max_residual": 1.636972387524126,
+        "reason": "periodic_residual"
+      },
+      "reverse": {
+        "mapping": null,
+        "matched": false,
+        "max_residual": 1.636972387524126,
+        "reason": "periodic_residual"
+      }
+    }
+  ],
+  "control": {
+    "case": "orthogonal_zero_shift_control",
+    "forward": {
+      "coordination_preserved": true,
+      "mapping": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "matched": true,
+      "max_residual": 0.0,
+      "reason": "ok",
+      "rms_residual": 0.0,
+      "transferred_value_checksum": 61.25
+    },
+    "reverse": {
+      "coordination_preserved": true,
+      "mapping": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "matched": true,
+      "max_residual": 0.0,
+      "reason": "ok",
+      "rms_residual": 0.0,
+      "transferred_value_checksum": 96.25
+    }
+  },
+  "control_matched": true
+}

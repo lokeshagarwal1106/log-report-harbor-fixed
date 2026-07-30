@@ -1,0 +1,11 @@
+{
+  "task_context": "Evaluate a Materials Science Error Diagnosis submission about periodic site registration in skew crystal cells. Programmatic grading owns executable behavior. Judge the causal scientific diagnosis, evidence, impact, and bounded limitations.",
+  "text_deliverables": [
+    {"label":"diagnosis report","tag":"agent_report","path":"report.md"},
+    {"label":"structured result","tag":"agent_answer","path":"answer.json","note":"Boolean correctness is programmatically graded."},
+    {"label":"patched audit and public harness","tag":"agent_code","code_dir":"code","required_files":["cp2k_cell_audit.py","case_factory.py","reproduce.py"],"globs":["**/*.py"],"max_files":3},
+    {"label":"validation evidence","tag":"agent_validation","code_dir":"validation","required_files":["broken.json","public.json"],"globs":["**/*.json"],"max_files":2}
+  ],
+  "figure_files": [],
+  "figure_dir": "figures"
+}
